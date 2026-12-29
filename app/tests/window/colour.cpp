@@ -1262,8 +1262,9 @@ void ColourDialogRow::theColourDialogsAreOneUndoEntryEach()
          [](QDialog *d) {
              auto *list = d->findChild<QListWidget *>(QStringLiteral("effectsList"));
              QVERIFY(list);
-             // The sixteen 2D effects plus the two 3D entries.
-             QCOMPARE(list->count(), 18);
+             // The sixteen 2D effects, the Background Box (JAN-1080) and
+             // the two 3D entries.
+             QCOMPARE(list->count(), 19);
              list->item(0)->setCheckState(Qt::Checked); // Drop Shadow
              list->setCurrentRow(0);
              auto *blur = d->findChild<QDoubleSpinBox *>(QStringLiteral("effectBlur"));

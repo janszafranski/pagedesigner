@@ -215,8 +215,9 @@ QMarginsF reach(const Doc::Effects &effects, double scale)
             // afterwards, so a side that the shadow does not reach still needs
             // the blur's room — otherwise the fade is cut off against the edge
             // of the layer and the shadow has a straight line down it.
-            const double dx = e.offsetX * scale;
-            const double dy = e.offsetY * scale;
+            // An echo's farthest copy is `copies` offsets away.
+            const double dx = e.offsetX * scale * std::max(1, e.copies);
+            const double dy = e.offsetY * scale * std::max(1, e.copies);
             left = std::max(left, blur + 2 + std::max(0.0, -dx));
             right = std::max(right, blur + 2 + std::max(0.0, dx));
             top = std::max(top, blur + 2 + std::max(0.0, -dy));
@@ -226,6 +227,7 @@ QMarginsF reach(const Doc::Effects &effects, double scale)
         case EffectKind::OuterGlow:
         case EffectKind::OuterBevel:
         case EffectKind::Outline:
+        case EffectKind::BackgroundBox:
             left = std::max(left, size + blur + 2);
             right = std::max(right, size + blur + 2);
             top = std::max(top, size + blur + 2);
@@ -433,6 +435,29 @@ QImage apply(const QImage &object, const QRectF &localBox, const Doc::Effects &e
 
     // --- behind the object ------------------------------------------------
 
+    if (const Effect *e = effectOf(EffectKind::BackgroundBox)) {
+        // The object's own box, padded, with rounded corners: it follows the
+        // text's size because the box is the text's (hugArtisticText()).
+        const double pad = e->size * scale;
+        const QRectF box = localBox.adjusted(-pad, -pad, pad, pad);
+        const double radius = std::min(e->radius * scale,
+                                       std::min(box.width(), box.height()) / 2);
+        QImage plate(content.size(), QImage::Format_Grayscale8);
+        plate.fill(0);
+        {
+            QPainter bp(&plate);
+            bp.setRenderHint(QPainter::Antialiasing, true);
+            bp.setPen(Qt::NoPen);
+            bp.setBrush(Qt::white);
+            bp.drawRoundedRect(box, radius, radius);
+        }
+        if (e->blur > 0)
+            Paint::blur(plate, e->blur * scale);
+        p.setCompositionMode(Paint::compositionFor(e->blend));
+        p.drawImage(0, 0, Paint::tint(plate, Ink::display(e->colour, ink), e->opacity));
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    }
+
     if (const Effect *e = effectOf(EffectKind::Reflection)) {
         // A vertical reflection under the object, fading out: height, opacity,
         // offset and blur, the four settings `X5` p. 206 names.
@@ -533,11 +558,22 @@ QImage apply(const QImage &object, const QRectF &localBox, const Doc::Effects &e
         QImage shadow = mask;
         if (e->blur > 0)
             Paint::blur(shadow, e->blur * scale);
-        const QImage tinted = Paint::tint(shadow, Ink::display(e->colour, ink), e->opacity);
-        p.save();
-        p.setTransform(shadowTransform(*e, localBox, scale), true);
-        p.drawImage(0, 0, tinted);
-        p.restore();
+        // An echo (JAN-1080) is the same shadow drawn `copies` times, the
+        // farthest first so the nearer ones are on top of it, each one step of
+        // the offset further and one step fainter.
+        const int copies = std::max(1, e->copies);
+        for (int n = copies; n >= 1; --n) {
+            Effect step = *e;
+            step.offsetX = e->offsetX * n;
+            step.offsetY = e->offsetY * n;
+            const double fade = double(copies - n + 1) / copies;
+            const QImage tinted =
+                Paint::tint(shadow, Ink::display(e->colour, ink), e->opacity * fade);
+            p.save();
+            p.setTransform(shadowTransform(step, localBox, scale), true);
+            p.drawImage(0, 0, tinted);
+            p.restore();
+        }
     }
 
     // --- the object itself, with what changes it --------------------------
@@ -656,8 +692,11 @@ QImage apply(const QImage &object, const QRectF &localBox, const Doc::Effects &e
                              : inverted(mask);
         if (e.blur > 0)
             Paint::blur(source, std::max(1.0, e.blur * scale));
-        QImage layer = Paint::tint(intersect(source, mask), Ink::display(e.colour, ink),
-                                   e.opacity);
+        // The shadow is clipped once, after its offset: clipping it before as
+        // well left nothing to move for a hard (unblurred) inner shadow, which
+        // drew no shadow at all (JAN-1080's Glitch is one).
+        QImage layer = Paint::tint(glow ? intersect(source, mask) : source,
+                                   Ink::display(e.colour, ink), e.opacity);
         p.save();
         p.setCompositionMode(Paint::compositionFor(e.blend));
         if (!glow)

@@ -21,7 +21,8 @@
 // are two parts of one lighting calculation, not two coats of paint.
 namespace Doc {
 
-/** The sixteen 2D filter effects of `X5` p. 204, in its order. */
+/** The sixteen 2D filter effects of `X5` p. 204, in its order, and the
+ *  Background Box the text effects added after them (JAN-1080). */
 enum class EffectKind {
     DropShadow,
     InnerShadow,
@@ -39,6 +40,9 @@ enum class EffectKind {
     Feather,
     Outline,
     Reflection,
+    /** A padded, rounded box behind the object, the size of the object's own
+     *  box — the Background Box text effect. Ours, not `X5`'s. */
+    BackgroundBox,
 };
 
 QString effectKindToken(EffectKind kind);
@@ -77,9 +81,16 @@ struct Effect
     /** Degrees. The light's direction for a bevel or an emboss, the streak
      *  direction for a motion blur, the centre-out angle for a zoom blur. */
     double angle = 135.0;
-    /** Points — the width of a glow, a bevel, an outline or a feather. For a
-     *  reflection it is the height as a fraction of the object (0…1). */
+    /** Points — the width of a glow, a bevel, an outline or a feather, and a
+     *  background box's padding. For a reflection it is the height as a
+     *  fraction of the object (0…1). */
     double size = 4.0;
+    /** Points. A background box's corner radius. */
+    double radius = 0;
+    /** A drop shadow drawn this many times, the n-th at n times the offset
+     *  and fainter each time — the Echo text effect. 1 is an ordinary
+     *  shadow. */
+    int copies = 1;
     /** The Shadow tool's scaling, per cent (§9.28). */
     double scaleX = 100.0;
     double scaleY = 100.0;
@@ -299,5 +310,37 @@ struct Effects
     bool operator==(const Effects &o) const;
     bool operator!=(const Effects &o) const { return !(*this == o); }
 };
+
+/** The one-click text looks (JAN-1080). Each is a set of the effects above,
+ *  so once applied it is edited in the Filter Effects dialog like any other
+ *  and saved the same way; nothing about a look is stored apart from its
+ *  effects. */
+enum class TextEffect {
+    None,
+    Echo,
+    Hollow,
+    Splice,
+    Neon,
+    Glitch,
+    BackgroundBox,
+    /** Effects that are none of the looks — what textEffectOf() reports for
+     *  a stack someone has built or changed by hand. Not in the list. */
+    Custom,
+};
+
+/** None and the six looks, in the menu's order. */
+QVector<TextEffect> allTextEffects();
+QString textEffectName(TextEffect look);
+/** The 2D effects for @a look, coloured from @a ink — the text's own colour,
+ *  which Echo repeats and Hollow and Splice outline in. Empty for None. */
+QVector<Effect> textEffect(TextEffect look, const Ink::Colour &ink);
+/** Put @a look on @a effects: its 2D stack replaced by the look's, the 3D
+ *  effects left alone, and the stack switched on. None takes the 2D stack
+ *  off. */
+void applyTextEffect(Effects &effects, TextEffect look, const Ink::Colour &ink);
+/** Which look @a effects is, judged by which effects are on — so a look
+ *  whose colours or sizes have been adjusted is still that look. None when
+ *  no 2D effect is on, Custom when the stack is not one of the looks. */
+TextEffect textEffectOf(const Effects &effects);
 
 } // namespace Doc

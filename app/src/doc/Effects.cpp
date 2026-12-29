@@ -1,6 +1,8 @@
 #include "Effects.h"
 
+#include <QColor>
 #include <QHash>
+#include <QSet>
 #include <QJsonArray>
 #include <QtMath>
 
@@ -65,6 +67,8 @@ QString effectKindToken(EffectKind kind)
         return QStringLiteral("outline");
     case EffectKind::Reflection:
         return QStringLiteral("reflection");
+    case EffectKind::BackgroundBox:
+        return QStringLiteral("background-box");
     }
     return QStringLiteral("drop-shadow");
 }
@@ -116,6 +120,8 @@ QString effectKindName(EffectKind kind)
         return QStringLiteral("Outline");
     case EffectKind::Reflection:
         return QStringLiteral("Reflection");
+    case EffectKind::BackgroundBox:
+        return QStringLiteral("Background Box");
     }
     return QStringLiteral("Drop Shadow");
 }
@@ -127,7 +133,7 @@ QVector<EffectKind> allEffectKinds()
             EffectKind::Emboss,       EffectKind::PillowEmboss, EffectKind::GaussianBlur,
             EffectKind::ZoomBlur,     EffectKind::RadialBlur,   EffectKind::MotionBlur,
             EffectKind::ColourFill,   EffectKind::Feather,      EffectKind::Outline,
-            EffectKind::Reflection};
+            EffectKind::Reflection,   EffectKind::BackgroundBox};
 }
 
 bool isBehindObject(EffectKind kind)
@@ -138,6 +144,7 @@ bool isBehindObject(EffectKind kind)
     case EffectKind::OuterBevel:
     case EffectKind::Reflection:
     case EffectKind::Outline:
+    case EffectKind::BackgroundBox:
         return true;
     default:
         return false;
@@ -233,6 +240,15 @@ Effect Effect::defaults(EffectKind kind)
         e.blur = 1.5;
         e.offsetY = 2.0;
         break;
+    case EffectKind::BackgroundBox:
+        // A pale yellow box, 6pt of padding and 6pt corners: a label, not a
+        // shadow.
+        e.colour = Ink::Colour::rgb(1.0, 0.93, 0.55);
+        e.opacity = 1.0;
+        e.blur = 0.0;
+        e.size = 6.0;
+        e.radius = 6.0;
+        break;
     }
     return e;
 }
@@ -260,6 +276,10 @@ QJsonObject Effect::toJson() const
         o[QStringLiteral("angle")] = store(angle);
     if (!same(size, base.size))
         o[QStringLiteral("size")] = store(size);
+    if (!same(radius, base.radius))
+        o[QStringLiteral("radius")] = store(radius);
+    if (copies != base.copies)
+        o[QStringLiteral("copies")] = copies;
     if (!same(scaleX, base.scaleX))
         o[QStringLiteral("scaleX")] = store(scaleX);
     if (!same(scaleY, base.scaleY))
@@ -299,6 +319,10 @@ Effect Effect::fromJson(const QJsonObject &o)
         e.angle = o.value(QStringLiteral("angle")).toDouble();
     if (o.contains(QStringLiteral("size")))
         e.size = std::max(0.0, o.value(QStringLiteral("size")).toDouble());
+    if (o.contains(QStringLiteral("radius")))
+        e.radius = std::max(0.0, o.value(QStringLiteral("radius")).toDouble());
+    if (o.contains(QStringLiteral("copies")))
+        e.copies = std::clamp(o.value(QStringLiteral("copies")).toInt(), 1, 20);
     if (o.contains(QStringLiteral("scaleX")))
         e.scaleX = std::clamp(o.value(QStringLiteral("scaleX")).toDouble(), 10.0, 400.0);
     if (o.contains(QStringLiteral("scaleY")))
@@ -319,7 +343,8 @@ bool Effect::operator==(const Effect &o) const
 {
     return kind == o.kind && on == o.on && colour == o.colour && same(opacity, o.opacity)
         && same(blur, o.blur) && same(offsetX, o.offsetX) && same(offsetY, o.offsetY)
-        && same(angle, o.angle) && same(size, o.size) && same(scaleX, o.scaleX)
+        && same(angle, o.angle) && same(size, o.size) && same(radius, o.radius)
+        && copies == o.copies && same(scaleX, o.scaleX)
         && same(scaleY, o.scaleY) && same(shear, o.shear) && skewed == o.skewed
         && fill == o.fill && alignment == o.alignment && blend == o.blend;
 }
@@ -958,6 +983,164 @@ bool Effects::operator==(const Effects &o) const
         if (!(twoD[i] == o.twoD[i]))
             return false;
     return threeD == o.threeD;
+}
+
+// ------------------------------------------------------------ text effects
+
+QVector<TextEffect> allTextEffects()
+{
+    return {TextEffect::None,  TextEffect::Echo,   TextEffect::Hollow,
+            TextEffect::Splice, TextEffect::Neon,  TextEffect::Glitch,
+            TextEffect::BackgroundBox};
+}
+
+QString textEffectName(TextEffect look)
+{
+    switch (look) {
+    case TextEffect::None:
+        return QStringLiteral("None");
+    case TextEffect::Echo:
+        return QStringLiteral("Echo");
+    case TextEffect::Hollow:
+        return QStringLiteral("Hollow");
+    case TextEffect::Splice:
+        return QStringLiteral("Splice");
+    case TextEffect::Neon:
+        return QStringLiteral("Neon");
+    case TextEffect::Glitch:
+        return QStringLiteral("Glitch");
+    case TextEffect::BackgroundBox:
+        return QStringLiteral("Background Box");
+    case TextEffect::Custom:
+        return QStringLiteral("Custom");
+    }
+    return QStringLiteral("None");
+}
+
+QVector<Effect> textEffect(TextEffect look, const Ink::Colour &ink)
+{
+    const Ink::Colour text = ink.isSet() ? ink : Ink::Colour::defaultInk();
+
+    // Hollow is the letters' own coverage made invisible, which keeps the
+    // mask every other effect is drawn from, and an outline round it in the
+    // text's colour. Colour Fill at 0% is the existing effect that does the
+    // first half, so both halves still show in the dialog.
+    const auto knockOut = [] {
+        Effect e = Effect::defaults(EffectKind::ColourFill);
+        e.opacity = 0.0;
+        return e;
+    };
+    const auto outline = [&text] {
+        Effect e = Effect::defaults(EffectKind::Outline);
+        e.colour = text;
+        e.size = 1.5;
+        return e;
+    };
+    const auto hardShadow = [](const Ink::Colour &colour, double dx, double dy,
+                               double opacity) {
+        Effect e = Effect::defaults(EffectKind::DropShadow);
+        e.colour = colour;
+        e.opacity = opacity;
+        e.blur = 0.0;
+        e.offsetX = dx;
+        e.offsetY = dy;
+        return e;
+    };
+
+    switch (look) {
+    case TextEffect::None:
+    case TextEffect::Custom:
+        return {};
+    case TextEffect::Echo: {
+        // Three copies of the text in its own colour, each further away and
+        // fainter: 75%, 50%, 25%.
+        Effect e = hardShadow(text, 3.0, 3.0, 0.75);
+        e.copies = 3;
+        return {e};
+    }
+    case TextEffect::Hollow:
+        return {knockOut(), outline()};
+    case TextEffect::Splice:
+        // The outline, and a solid copy offset from it that shows through the
+        // hollow letters.
+        return {knockOut(), outline(),
+                hardShadow(Ink::Colour::rgb(0.25, 0.75, 0.95), 3.0, 3.0, 1.0)};
+    case TextEffect::Neon: {
+        // A pale core and a glow in the colour. Text in black or a grey has
+        // no colour to glow in, so it glows pink.
+        const QColor seen = text.rgbApproximation();
+        const Ink::Colour tube = seen.hsvSaturationF() < 0.2
+            ? Ink::Colour::rgb(1.0, 0.25, 0.75)
+            : text;
+        Effect core = Effect::defaults(EffectKind::ColourFill);
+        core.colour = tube.withTint(70);
+        Effect glow = Effect::defaults(EffectKind::OuterGlow);
+        glow.colour = tube;
+        glow.opacity = 0.95;
+        glow.size = 3.0;
+        glow.blur = 8.0;
+        return {core, glow};
+    }
+    case TextEffect::Glitch: {
+        // Two colour channels slipped sideways: a cyan copy out to the right
+        // and a magenta edge cut into the left of each letter.
+        Effect cut = Effect::defaults(EffectKind::InnerShadow);
+        cut.colour = Ink::Colour::rgb(1.0, 0.0, 0.6);
+        cut.opacity = 1.0;
+        cut.blur = 0.0;
+        cut.offsetX = 2.0;
+        cut.offsetY = 0.0;
+        return {hardShadow(Ink::Colour::rgb(0.0, 0.9, 1.0), 2.0, 0.0, 1.0), cut};
+    }
+    case TextEffect::BackgroundBox:
+        return {Effect::defaults(EffectKind::BackgroundBox)};
+    }
+    return {};
+}
+
+void applyTextEffect(Effects &effects, TextEffect look, const Ink::Colour &ink)
+{
+    effects.twoD = textEffect(look, ink);
+    effects.on = true;
+}
+
+TextEffect textEffectOf(const Effects &effects)
+{
+    QSet<int> on;
+    const Effect *shadow = nullptr;
+    const Effect *fill = nullptr;
+    for (const Effect &e : effects.twoD) {
+        if (!e.on)
+            continue;
+        on.insert(int(e.kind));
+        if (e.kind == EffectKind::DropShadow)
+            shadow = &e;
+        if (e.kind == EffectKind::ColourFill)
+            fill = &e;
+    }
+    if (on.isEmpty())
+        return TextEffect::None;
+    const auto only = [&on](std::initializer_list<EffectKind> kinds) {
+        QSet<int> want;
+        for (EffectKind k : kinds)
+            want.insert(int(k));
+        return on == want;
+    };
+    using K = EffectKind;
+    const bool knockedOut = fill && fill->opacity <= 0.0;
+    if (only({K::DropShadow}))
+        return shadow->copies > 1 ? TextEffect::Echo : TextEffect::Custom;
+    if (only({K::ColourFill, K::Outline}))
+        return knockedOut ? TextEffect::Hollow : TextEffect::Custom;
+    if (only({K::ColourFill, K::Outline, K::DropShadow}))
+        return knockedOut ? TextEffect::Splice : TextEffect::Custom;
+    if (only({K::ColourFill, K::OuterGlow}))
+        return knockedOut ? TextEffect::Custom : TextEffect::Neon;
+    if (only({K::DropShadow, K::InnerShadow}))
+        return TextEffect::Glitch;
+    if (only({K::BackgroundBox}))
+        return TextEffect::BackgroundBox;
+    return TextEffect::Custom;
 }
 
 } // namespace Doc

@@ -106,6 +106,8 @@ private Q_SLOTS:
     void aGradientTransparencyFadesTheObject();
     void aDropShadowIsDrawnOutsideTheObject();
     void anOutlineAndAGlowGrowTheObject();
+    void everyTextEffectSurvivesASaveAndReopen();
+    void theTextEffectsDrawWhatTheySay();
     void theThreeDSurfaceIsLitRatherThanFlat();
     void aPhotoBorderIsDrawnRoundTheObject();
     void aLineEndingIsDrawnAtTheEndOfTheLine();
@@ -1735,6 +1737,154 @@ void TestColour::anOutlineAndAGlowGrowTheObject()
     const QImage soft = render(p.data(), QSize(160, 160));
     QCOMPARE(soft.pixelColor(60, 60), QColor(0, 0, 0));
     QVERIFY(qGray(soft.pixel(60, 42)) > 40);
+}
+
+void TestColour::everyTextEffectSurvivesASaveAndReopen()
+{
+    // JAN-1080. Each look is a set of ordinary filter effects, so it survives
+    // the file the way any effect does — and is still recognised as that look
+    // once read back, even after its colours and sizes have been adjusted.
+    QScopedPointer<Doc::Publication> p(blank());
+    const Colour ink = Colour::cmykPercent(0, 80, 90, 0);
+    QHash<int, QString> ids;
+    double x = 20;
+    for (Doc::TextEffect look : Doc::allTextEffects()) {
+        Doc::PageObject o;
+        o.type = Doc::ObjectType::Rectangle;
+        o.box = QRectF(x, 40, 30, 20);
+        o.fill = Ink::Fill::solid(ink);
+        // A 3D bevel that a look must leave alone.
+        o.effects.threeD.instant = true;
+        Doc::applyTextEffect(o.effects, look, ink);
+        QCOMPARE(Doc::textEffectOf(o.effects), look);
+        QCOMPARE(o.effects.twoD.isEmpty(), look == Doc::TextEffect::None);
+        QVERIFY(o.effects.threeD.instant);
+        ids.insert(int(look), p->addObject(o));
+        x += 40;
+    }
+    // One adjusted after it was applied: a five-copy echo in a spot colour.
+    Doc::PageObject adjusted;
+    adjusted.type = Doc::ObjectType::Rectangle;
+    adjusted.box = QRectF(20, 100, 30, 20);
+    Doc::applyTextEffect(adjusted.effects, Doc::TextEffect::Echo, ink);
+    adjusted.effects.twoD[0].copies = 5;
+    adjusted.effects.twoD[0].colour = Colour::spotInk(QStringLiteral("House Gold"));
+    // And a background box with its own padding and corners.
+    Doc::PageObject boxed;
+    boxed.type = Doc::ObjectType::Rectangle;
+    boxed.box = QRectF(80, 100, 30, 20);
+    Doc::applyTextEffect(boxed.effects, Doc::TextEffect::BackgroundBox, ink);
+    boxed.effects.twoD[0].size = 11;
+    boxed.effects.twoD[0].radius = 2.5;
+    const QString adjustedId = p->addObject(adjusted);
+    const QString boxedId = p->addObject(boxed);
+
+    const QString path = QStringLiteral(PAGEDESIGNER_BINARY_DIR)
+        + QStringLiteral("/text-effects-test.pagc");
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(path, p.data(), &error), qPrintable(error));
+    QScopedPointer<Doc::Publication> read(new Doc::Publication());
+    const Doc::PagcFile::ReadResult result = Doc::PagcFile::read(path, read.data());
+    QVERIFY2(result.ok, qPrintable(result.error));
+
+    for (Doc::TextEffect look : Doc::allTextEffects()) {
+        const QString id = ids.value(int(look));
+        const Doc::PageObject *was = p->object(id);
+        const Doc::PageObject *back = read->object(id);
+        QVERIFY2(back, qPrintable(Doc::textEffectName(look)));
+        QVERIFY2(back->effects == was->effects, qPrintable(Doc::textEffectName(look)));
+        QCOMPARE(Doc::textEffectOf(back->effects), look);
+    }
+    const Doc::PageObject *echo = read->object(adjustedId);
+    QVERIFY(echo);
+    QCOMPARE(Doc::textEffectOf(echo->effects), Doc::TextEffect::Echo);
+    QCOMPARE(echo->effects.twoD[0].copies, 5);
+    QCOMPARE(echo->effects.twoD[0].colour.spot, QStringLiteral("House Gold"));
+    const Doc::PageObject *box = read->object(boxedId);
+    QVERIFY(box);
+    QCOMPARE(Doc::textEffectOf(box->effects), Doc::TextEffect::BackgroundBox);
+    QCOMPARE(box->effects.twoD[0].size, 11.0);
+    QCOMPARE(box->effects.twoD[0].radius, 2.5);
+
+    // None takes the look off and keeps the 3D.
+    Doc::Effects off = echo->effects;
+    off.threeD.instant = true;
+    Doc::applyTextEffect(off, Doc::TextEffect::None, ink);
+    QVERIFY(off.twoD.isEmpty());
+    QVERIFY(off.threeD.instant);
+    // A hand-built stack is none of the looks.
+    Doc::Effects custom;
+    custom.add(Doc::EffectKind::GaussianBlur);
+    QCOMPARE(Doc::textEffectOf(custom), Doc::TextEffect::Custom);
+    // And a switched-off look is no look at all.
+    Doc::Effects unchecked;
+    Doc::applyTextEffect(unchecked, Doc::TextEffect::Neon, ink);
+    for (Doc::Effect &e : unchecked.twoD)
+        e.on = false;
+    QCOMPARE(Doc::textEffectOf(unchecked), Doc::TextEffect::None);
+}
+
+void TestColour::theTextEffectsDrawWhatTheySay()
+{
+    QScopedPointer<Doc::Publication> p(blank());
+    Doc::PageObject o;
+    o.type = Doc::ObjectType::Rectangle;
+    o.box = QRectF(0, 0, 60, 40);
+    o.fill = Ink::Fill::solid(Colour::cmykPercent(0, 0, 0, 100));
+    const Colour ink = Colour::rgb(0, 0, 0);
+    const QString id = p->addObject(o);
+    const auto with = [&](Doc::TextEffect look) {
+        Doc::PageObject edited = *p->object(id);
+        Doc::applyTextEffect(edited.effects, look, ink);
+        p->updateObject(edited);
+        // 20pt of paper round the object, so (20,20) is its top left.
+        return renderObject(p.data(), id, 1.0, 20);
+    };
+    const QImage plain = with(Doc::TextEffect::None);
+    QCOMPARE(plain.pixelColor(50, 40), QColor(0, 0, 0));
+    QCOMPARE(plain.pixelColor(87, 67), QColor(Qt::white));
+
+    // Echo: copies at 3, 6 and 9pt, the farthest the faintest.
+    const QImage echo = with(Doc::TextEffect::Echo);
+    QCOMPARE(echo.pixelColor(50, 40), QColor(0, 0, 0));
+    const int near = qGray(echo.pixel(81, 61));
+    const int far = qGray(echo.pixel(87, 67));
+    QVERIFY2(near < far && far < 255, qPrintable(QStringLiteral("%1 %2").arg(near).arg(far)));
+
+    // Hollow: the middle is paper, the edge is ink.
+    const QImage hollow = with(Doc::TextEffect::Hollow);
+    QCOMPARE(hollow.pixelColor(50, 40), QColor(Qt::white));
+    QVERIFY(qGray(hollow.pixel(19, 40)) < 128);
+
+    // Splice: hollow, with the offset copy showing through it.
+    const QImage splice = with(Doc::TextEffect::Splice);
+    QVERIFY(qGray(splice.pixel(19, 40)) < 128);
+    const QColor through = splice.pixelColor(50, 40);
+    QVERIFY2(through.blue() > through.red() + 80, qPrintable(through.name()));
+    QCOMPARE(splice.pixelColor(21, 40), QColor(Qt::white));
+
+    // Neon: black text has no colour, so it glows pink round a pale core.
+    const QImage neon = with(Doc::TextEffect::Neon);
+    const QColor core = neon.pixelColor(50, 40);
+    QVERIFY2(qGray(core.rgb()) > 160, qPrintable(core.name()));
+    const QColor halo = neon.pixelColor(17, 40);
+    QVERIFY2(halo.red() > halo.green() + 40, qPrintable(halo.name()));
+
+    // Glitch: cyan out to the right, magenta cut into the left edge.
+    const QImage glitch = with(Doc::TextEffect::Glitch);
+    const QColor right = glitch.pixelColor(81, 40);
+    QVERIFY2(right.blue() > 200 && right.red() < 60, qPrintable(right.name()));
+    const QColor left = glitch.pixelColor(21, 40);
+    QVERIFY2(left.red() > 200 && left.green() < 60, qPrintable(left.name()));
+    QCOMPARE(glitch.pixelColor(50, 40), QColor(0, 0, 0));
+
+    // Background box: 6pt of yellow round the object, rounded at the corner.
+    const QImage box = with(Doc::TextEffect::BackgroundBox);
+    const QColor padding = box.pixelColor(17, 40);
+    QVERIFY2(padding.red() > 240 && padding.blue() < 180, qPrintable(padding.name()));
+    QCOMPARE(box.pixelColor(12, 40), QColor(Qt::white));
+    QCOMPARE(box.pixelColor(14, 14), QColor(Qt::white));
+    QCOMPARE(box.pixelColor(50, 40), QColor(0, 0, 0));
 }
 
 void TestColour::theThreeDSurfaceIsLitRatherThanFlat()

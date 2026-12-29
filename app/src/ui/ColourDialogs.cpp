@@ -1280,6 +1280,15 @@ bool filterEffects(QWidget *parent, Publication *publication, Doc::UndoStack *un
     auto *angle = new QDoubleSpinBox(&dialog);
     angle->setObjectName(QStringLiteral("effectAngle"));
     angle->setRange(0, 360);
+    // JAN-1080: an echo's number of copies, and a background box's corners.
+    // Shown only for the one effect each belongs to.
+    auto *copies = new QSpinBox(&dialog);
+    copies->setObjectName(QStringLiteral("effectCopies"));
+    copies->setRange(1, 20);
+    auto *radius = new QDoubleSpinBox(&dialog);
+    radius->setObjectName(QStringLiteral("effectRadius"));
+    radius->setRange(0, 200);
+    radius->setSuffix(QStringLiteral(" pt"));
     auto *depth = new QDoubleSpinBox(&dialog);
     depth->setObjectName(QStringLiteral("effect3dDepth"));
     depth->setRange(0, 200);
@@ -1317,6 +1326,8 @@ bool filterEffects(QWidget *parent, Publication *publication, Doc::UndoStack *un
     form->addRow(QStringLiteral("Offset X"), offsetX);
     form->addRow(QStringLiteral("Offset Y"), offsetY);
     form->addRow(QStringLiteral("Angle"), angle);
+    form->addRow(QStringLiteral("Copies"), copies);
+    form->addRow(QStringLiteral("Corner Radius"), radius);
     form->addRow(QStringLiteral("Depth"), depth);
     form->addRow(QStringLiteral("3D Blur"), threeDBlur);
     form->addRow(QStringLiteral("Surface"), surface);
@@ -1340,6 +1351,13 @@ bool filterEffects(QWidget *parent, Publication *publication, Doc::UndoStack *un
                            static_cast<QWidget *>(offsetX), static_cast<QWidget *>(offsetY),
                            static_cast<QWidget *>(angle)})
             w->setVisible(!is3D);
+        copies->setVisible(which == int(Doc::EffectKind::DropShadow));
+        radius->setVisible(which == int(Doc::EffectKind::BackgroundBox));
+        // A background box's Size is its padding, and the label says so.
+        if (auto *sizeLabel = qobject_cast<QLabel *>(form->labelForField(size)))
+            sizeLabel->setText(which == int(Doc::EffectKind::BackgroundBox)
+                                   ? QStringLiteral("Padding")
+                                   : QStringLiteral("Size"));
         for (QWidget *w : {static_cast<QWidget *>(depth),
                            static_cast<QWidget *>(threeDBlur),
                            static_cast<QWidget *>(surface),
@@ -1369,6 +1387,8 @@ bool filterEffects(QWidget *parent, Publication *publication, Doc::UndoStack *un
             offsetX->setValue(e.offsetX);
             offsetY->setValue(e.offsetY);
             angle->setValue(e.angle);
+            copies->setValue(e.copies);
+            radius->setValue(e.radius);
         } else {
             depth->setValue(work.threeD.depth);
             threeDBlur->setValue(int(work.threeD.blur));
@@ -1401,6 +1421,8 @@ bool filterEffects(QWidget *parent, Publication *publication, Doc::UndoStack *un
             e.offsetX = offsetX->value();
             e.offsetY = offsetY->value();
             e.angle = angle->value();
+            e.copies = copies->value();
+            e.radius = radius->value();
             work.set(e);
         } else {
             work.threeD.depth = depth->value();
@@ -1464,12 +1486,13 @@ bool filterEffects(QWidget *parent, Publication *publication, Doc::UndoStack *un
     for (QSlider *s : {opacity, threeDBlur, transparency3d, reflection})
         QObject::connect(s, &QSlider::valueChanged, &dialog, [&readFields] { readFields(); });
     for (QDoubleSpinBox *b :
-         {blur, size, offsetX, offsetY, angle, depth, lightAngle, elevation})
+         {blur, size, offsetX, offsetY, angle, radius, depth, lightAngle, elevation})
         QObject::connect(b, &QDoubleSpinBox::valueChanged, &dialog,
                          [&readFields] { readFields(); });
     for (QComboBox *b : {surface, function})
         QObject::connect(b, &QComboBox::currentIndexChanged, &dialog,
                          [&readFields] { readFields(); });
+    QObject::connect(copies, &QSpinBox::valueChanged, &dialog, [&readFields] { readFields(); });
 
     layout->addWidget(okCancel(&dialog));
     list->setCurrentRow(0);

@@ -2946,9 +2946,108 @@ private Q_SLOTS:
     void artisticTextIsClickedOnItsLettersNotItsBox();
     void aSideHandleScalesTheBoxWithTheType();
     void jansCoverReopensAsSeparatelySelectableObjects();
+    void theTextEffectsGoOnInOneClickAndComeOffWithNone();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(ArtisticTextRow, "text/ArtisticTextRow", 760, 5);
+PAGEDESIGNER_WINDOW_ROW_GROUP(ArtisticTextRow, "text/ArtisticTextRow", 760, 6);
+
+void ArtisticTextRow::theTextEffectsGoOnInOneClickAndComeOffWithNone()
+{
+    // JAN-1080: §9.9's Text Effects, picked off the bar the way a person picks
+    // them. Each look lands as filter effects in the text's own colour, is one
+    // undo step, shows as the bar's current look, and survives a save; None
+    // takes it off.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Doc::Publication *p = w.publication();
+    const QString id = p->addTextFrame(QRectF(80, 80, 320, 90), ObjectType::ArtisticText);
+    const QString storyId = p->object(id)->storyId;
+    const Ink::Colour red = Ink::Colour::cmykPercent(0, 90, 90, 0);
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("LOOK"));
+        Text::CharFormat format;
+        format.size = 54.0;
+        format.colour = red;
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+        p->setStory(story);
+    }
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    // The bar is rebuilt after every pick, so the button and its menu are
+    // found afresh each time.
+    const auto menu = [&w]() -> QMenu * {
+        auto *b = w.findChild<QToolButton *>(QStringLiteral("context:Text Effects"));
+        return b && b->isVisible() && b->isEnabled() ? b->menu() : nullptr;
+    };
+    const auto ticked = [&]() {
+        QMenu *m = menu();
+        if (m)
+            for (QAction *a : m->actions())
+                if (a->isChecked())
+                    return a->data().toInt();
+        return -1;
+    };
+    const auto pick = [&](Doc::TextEffect look) {
+        QMenu *m = menu();
+        QVERIFY2(m, qPrintable(Doc::textEffectName(look)));
+        QAction *want = nullptr;
+        for (QAction *a : m->actions())
+            if (a->data().toInt() == int(look))
+                want = a;
+        QVERIFY2(want, qPrintable(Doc::textEffectName(look)));
+        want->trigger();
+        QApplication::processEvents();
+        QApplication::processEvents();
+    };
+    QVERIFY(menu());
+    QCOMPARE(ticked(), int(Doc::TextEffect::None));
+
+    for (Doc::TextEffect look : Doc::allTextEffects()) {
+        if (look == Doc::TextEffect::None)
+            continue;
+        w.undoStack()->clear();
+        pick(look);
+        const Doc::PageObject *o = p->object(id);
+        QCOMPARE(Doc::textEffectOf(o->effects), look);
+        QCOMPARE(w.undoStack()->count(), 1);
+        // The rebuilt bar ticks the look the text has.
+        QCOMPARE(ticked(), int(look));
+    }
+
+    // Hollow outlines in the text's own colour.
+    pick(Doc::TextEffect::Hollow);
+    const Doc::Effect *outline = p->object(id)->effects.effect(Doc::EffectKind::Outline);
+    QVERIFY(outline);
+    QVERIFY(outline->colour == red);
+
+    // Adjusted in the effects stack, it is still Hollow; saved and reopened,
+    // it is the same stack.
+    Doc::PageObject edited = *p->object(id);
+    edited.effects.effect(Doc::EffectKind::Outline)->size = 4;
+    p->updateObject(edited);
+    const QString file = m_dir.filePath(QStringLiteral("text-effects.pagc"));
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(file, p, &error), qPrintable(error));
+    Doc::Publication reopened;
+    const Doc::PagcFile::ReadResult read = Doc::PagcFile::read(file, &reopened);
+    QVERIFY2(read.ok, qPrintable(read.error));
+    QVERIFY(reopened.object(id));
+    QVERIFY(reopened.object(id)->effects == p->object(id)->effects);
+    QCOMPARE(Doc::textEffectOf(reopened.object(id)->effects), Doc::TextEffect::Hollow);
+
+    // None takes it off, and Undo puts it back.
+    w.undoStack()->clear();
+    pick(Doc::TextEffect::None);
+    QVERIFY(p->object(id)->effects.twoD.isEmpty());
+    w.undoStack()->undo();
+    QApplication::processEvents();
+    QCOMPARE(Doc::textEffectOf(p->object(id)->effects), Doc::TextEffect::Hollow);
+}
 
 void ArtisticTextRow::jansCoverReopensAsSeparatelySelectableObjects()
 {
