@@ -673,6 +673,47 @@ bool CanvasView::fillLetters(const PageObject &object, const QPointF &page,
     return true;
 }
 
+bool CanvasView::explainHiddenFill(const QStringList &ids)
+{
+    if (!m_publication)
+        return false;
+    for (const QString &id : ids) {
+        const PageObject *o = m_publication->object(id);
+        if (!o || o->type != Doc::ObjectType::Picture || o->source.isEmpty())
+            continue;
+        // The frame's fill goes down under the picture (Render.cpp), so it
+        // shows wherever the picture does not: beside a letterboxed one, and
+        // through a transparent one. Only a picture that covers every point
+        // of its frame with solid pixels hides it all.
+        const QRectF frame(QPointF(0, 0), o->box.normalized().size());
+        const QRectF content =
+            Pic::contentRect(frame, Doc::pictureNaturalSize(m_publication, *o), o->picture);
+        if (!qFuzzyIsNull(o->picture.straighten) || o->picture.cutout.isOn()
+            || !content.adjusted(-0.01, -0.01, 0.01, 0.01).contains(frame))
+            continue;
+        const QImage image = Doc::pictureBits(m_publication, *o).image;
+        if (image.isNull())
+            continue;
+        if (image.hasAlphaChannel()) {
+            const QImage argb = image.convertToFormat(QImage::Format_ARGB32);
+            bool opaque = true;
+            for (int y = 0; y < argb.height() && opaque; ++y) {
+                const QRgb *line = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
+                for (int x = 0; x < argb.width() && opaque; ++x)
+                    opaque = qAlpha(line[x]) == 255;
+            }
+            if (!opaque)
+                continue;
+        }
+        Q_EMIT hint(QStringLiteral(
+            "The picture covers the whole of its frame, so the frame's fill is behind it "
+            "and cannot show. To colour the page beside the picture, click there with the "
+            "Fill tool, or drag the frame's edge over it."));
+        return true;
+    }
+    return false;
+}
+
 bool CanvasView::fillPicture(const PageObject &object, const QPointF &page,
                              const Ink::Colour &colour)
 {
@@ -794,6 +835,12 @@ bool CanvasView::fillRegion(const PageObject &object, const QPainterPath &region
     // happens to be underneath. It goes just above the text, where the box
     // behind the letters cannot hide it, and holds no ink of the letters, so
     // it covers nothing.
+    //
+    // The id is copied first: @a object is usually a reference into the
+    // page's own list, which addObject() can reallocate. Read after that, it
+    // matched nothing, the shape stayed on top of everything and covered the
+    // logo over Jan's "6" (JAN-1102).
+    const QString above = object.id;
     PageObject inside;
     inside.type = Doc::ObjectType::Curves;
     inside.layerId = object.layerId;
@@ -809,7 +856,7 @@ bool CanvasView::fillRegion(const PageObject &object, const QPainterPath &region
     const QString id = m_publication->addObject(inside);
     const QVector<PageObject> &objects = m_publication->objects();
     for (int i = 0; i < objects.size(); ++i) {
-        if (objects.at(i).id == object.id) {
+        if (objects.at(i).id == above) {
             m_publication->reorderObject(id, i + 1);
             break;
         }

@@ -374,6 +374,8 @@ bool ColourPanelBase::applyToTarget(Doc::Publication *publication, Doc::UndoStac
     if (selection.isEmpty())
         return false;
     const bool fill = s_target == Target::Fill;
+    if (fill && canvas)
+        canvas->explainHiddenFill(selection);
     return run(fill ? QStringLiteral("Fill Colour") : QStringLiteral("Line Colour"),
                [publication, &selection, &colour, fill] {
                    return (fill ? publication->setObjectFillColour(selection, colour)

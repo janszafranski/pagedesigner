@@ -401,6 +401,9 @@ void CanvasView::setPixelArea(const QString &pictureId, const QPainterPath &fram
     m_pixelPicture = pictureId;
     m_pixelArea = frameArea;
     m_pixelCoverage = coverage;
+    // Only a drag that reached past the picture has any; commitSelectionArea()
+    // sets it again after this.
+    m_pixelOverhang = QPainterPath();
     if (!m_antsTimer) {
         m_antsTimer = new QTimer(this);
         m_antsTimer->setInterval(150);
@@ -425,6 +428,7 @@ void CanvasView::clearPixelSelection()
     m_pixelPicture.clear();
     m_pixelArea = QPainterPath();
     m_pixelCoverage = QImage();
+    m_pixelOverhang = QPainterPath();
     m_pixelSmooth = false;
     if (m_antsTimer)
         m_antsTimer->stop();
@@ -502,7 +506,21 @@ bool CanvasView::fillPixelSelection(const Ink::Colour &colour)
         QPainter p(&pixels.image);
         p.drawImage(0, 0, paint);
     }
-    return replacePicture(*object, pixels.image, QStringLiteral("Fill Selection"));
+    if (m_pixelOverhang.isEmpty() || !m_undo)
+        return replacePicture(*object, pixels.image, QStringLiteral("Fill Selection"));
+
+    // Past the picture there are no pixels to paint, so that part becomes a
+    // filled shape just above the picture — the bucket's answer for a closed
+    // area (fillRegion()) — and both are one undo step (JAN-1102). Copied
+    // out first: replacePicture() changes the object the pointer is into.
+    const PageObject picture = *object;
+    const QPainterPath overhang = frameToPage(picture).map(m_pixelOverhang);
+    m_undo->begin();
+    replacePicture(picture, pixels.image, QStringLiteral("Fill Selection"));
+    fillRegion(picture, overhang, colour);
+    m_undo->commit(QStringLiteral("Fill Selection"));
+    m_undo->breakMerge();
+    return true;
 }
 
 bool CanvasView::copyPixels(bool cut)
@@ -1084,11 +1102,43 @@ void CanvasView::commitSelectionArea(const QPainterPath &area, QString picture,
         // Anti-alias smooths a loop's and an ellipse's edge; a box's edges
         // are straight (PhotoCraft's `select.rect` anti-aliases only the
         // ellipse). Feather softens the new area before it combines.
+        const QPainterPath hadOverhang =
+            picture == m_pixelPicture ? m_pixelOverhang : QPainterPath();
         selectPixels(picture, area, mode, m_selectAntiAlias && (ellipse || !box),
                      m_selectFeather);
-        if (hasPixelSelection())
-            Q_EMIT hint(QStringLiteral("Selected. Fill, Delete, Cut, Copy and the colour panels "
-                                       "now work inside the marching ants. Esc deselects."));
+        if (!hasPixelSelection())
+            return;
+        // What of the drag is beyond the picture is kept as well, so a box
+        // drawn over the edge of a logo and the page beside it fills both,
+        // not just the half that has pixels (JAN-1102). Clipping it away
+        // silently was a Fill that did nothing where the person was looking.
+        if (const PageObject *o = m_publication->object(picture)) {
+            const QPainterPath local = frameToPage(*o).inverted().map(area);
+            const QPainterPath outside = local.subtracted(visibleInFrame(m_publication, *o));
+            QPainterPath overhang;
+            switch (mode) {
+            case SelectionMode::Replace:
+                overhang = outside;
+                break;
+            case SelectionMode::Add:
+                overhang = hadOverhang.united(outside);
+                break;
+            case SelectionMode::Subtract:
+                overhang = hadOverhang.subtracted(local);
+                break;
+            case SelectionMode::Intersect:
+                overhang = hadOverhang.intersected(local);
+                break;
+            }
+            m_pixelOverhang = overhang.simplified();
+        }
+        Q_EMIT hint(m_pixelOverhang.isEmpty()
+                        ? QStringLiteral("Selected. Fill, Delete, Cut, Copy and the colour panels "
+                                         "now work inside the marching ants. Esc deselects.")
+                        : QStringLiteral("Selected, past the picture's edge too. A colour from "
+                                         "the Colour or Swatches panel fills all of it: the "
+                                         "picture's pixels, and the rest as a new shape. Esc "
+                                         "deselects."));
         return;
     }
 
@@ -1373,6 +1423,10 @@ void CanvasView::paintPixelSelection(QPainter &p)
             p.restore();
         }
         area = move.map(area);
+    } else if (!m_pixelOverhang.isEmpty()) {
+        // The part past the picture is selected too, and a Fill colours it.
+        if (const PageObject *object = m_publication->object(m_pixelPicture))
+            area = area.united(frameToPage(*object).map(m_pixelOverhang)).simplified();
     }
     // Marching ants: black dashes over white, the dashes walking round the
     // outline so the edge reads against any picture, light or dark.

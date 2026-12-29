@@ -3595,7 +3595,8 @@ void JanStoriesRow::brushPaintsAPicturesPixels()
     pixel->click();
     QVERIFY(!canvas->brushPixel());
 
-    // On bare page it paints nothing, adds nothing and says to pick a picture.
+    // On bare page it paints nothing, adds nothing, and says there is no
+    // picture there and what will colour the page instead (JAN-1102).
     {
         QSignalSpy hints(canvas, &CanvasView::hint);
         const int objects = s.pub()->objects().size();
@@ -3604,7 +3605,8 @@ void JanStoriesRow::brushPaintsAPicturesPixels()
         QCOMPARE(s.pub()->objects().size(), objects);
         QCOMPARE(s.w.undoStack()->count(), was);
         QVERIFY(!hints.isEmpty());
-        QVERIFY(hints.last().at(0).toString().startsWith(QStringLiteral("Pick a picture")));
+        QVERIFY(hints.last().at(0).toString().startsWith(QStringLiteral("No picture here")));
+        QVERIFY(hints.last().at(0).toString().contains(QStringLiteral("Fill tool")));
     }
 
     // The Pencil still draws a vector line object, not pixels.

@@ -539,6 +539,10 @@ bool MainWindow::applyFillChange(const QString &name,
     const QStringList ids = colourTargets();
     if (ids.isEmpty() || !m_publication || !m_undo)
         return false;
+    // Changed or not: a frame already that colour is the case that most
+    // needs telling why nothing shows (JAN-1102).
+    if (m_canvas)
+        m_canvas->explainHiddenFill(ids);
     m_undo->begin();
     int changed = 0;
     for (const QString &id : ids) {

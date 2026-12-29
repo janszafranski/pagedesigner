@@ -642,6 +642,12 @@ public:
     void selectAllPixels();
     /** Paint the selected pixels with @a colour, one undo entry. */
     bool fillPixelSelection(const Ink::Colour &colour);
+    /** Say on the Hintline when a fill given to @a ids cannot be seen: a
+     *  picture that covers the whole of its frame hides the frame's fill
+     *  (JAN-1102). Asked whether the fill changed or not — Fill on a frame
+     *  that was already that colour changes nothing and must still say why
+     *  nothing shows. True when it said so. */
+    bool explainHiddenFill(const QStringList &ids);
     /** Arrange ▸ Flip and Rotate with ants on show: turn the pixels inside
      *  them, about the middle of the ants, as one undo entry (JAN-1062). */
     bool flipPixelSelection(Qt::Orientation orientation);
@@ -1485,6 +1491,12 @@ private:
      *  (JAN-1063): a feather, a soft wand edge, a Modify. m_pixelArea is then
      *  the outline of its pixels at least half selected, for the ants. */
     QImage m_pixelCoverage;
+    /** The part of the area a selection tool dragged out that is beyond the
+     *  picture, in the same frame coordinates as m_pixelArea. There are no
+     *  pixels there, so a colour picked with the ants on show fills it as a
+     *  shape of its own (JAN-1102); Delete, Cut, Copy and the moves are the
+     *  pixels' and leave it alone. */
+    QPainterPath m_pixelOverhang;
     /** What Reselect brings back: the ants as they were last cleared. */
     struct LastPixels {
         QString picture;
@@ -1557,6 +1569,9 @@ private:
     QImage m_brushBefore;
     QTransform m_brushPageToPixel;
     QPainterPath m_brushVisible;
+    /** The stroke in progress went past m_brushVisible, where it paints
+     *  nothing (JAN-1102). */
+    bool m_brushLeftPicture = false;
     /** Where the last stroke ended, on which picture, in its pixels: a
      *  Shift-click draws a straight line from there. */
     QString m_brushLastPicture;
