@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PdfDevice.h"
+#include "PdfEncrypt.h"
 #include "PrintJob.h"
 
 #include <QString>
@@ -171,6 +172,11 @@ struct PdfOptions
     /** One file per plate rather than one composite file, for a job going to
      *  an imagesetter as PDF. The plate's name is added to the file name. */
     bool separateFiles = false;
+
+    /** A password to open the file and one to lift its restrictions
+     *  (JAN-1088). Never saved anywhere: the dialog asks each time. Refused
+     *  for the PDF/X profiles, which forbid encryption. */
+    PdfSecurity security;
 
     /** The settings each profile implies, applied over @a base — what the
      *  dialog does when the profile drop-down changes. */

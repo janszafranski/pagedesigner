@@ -102,6 +102,7 @@ private Q_SLOTS:
     void aPlacedPdfIsPassedThroughAsVectorAndNotRasterised();
     void curvedTextIsTheSameInThePdfAndAfterReopening();
     void aTaggedPdfCarriesItsStructureInReadingOrder();
+    void aPasswordProtectedPdfCannotBeReadWithoutIt();
 
     // ------------------------------------------- the other ways out
     void aZipRoundTripsThroughItsOwnReader();
@@ -2622,6 +2623,164 @@ void TestPublish::aTaggedPdfCarriesItsStructureInReadingOrder()
     QVERIFY(missing.ok);
     QCOMPARE(missing.warnings.size(), 1);
     QVERIFY(missing.warnings.first().contains(QStringLiteral("no alt text")));
+}
+
+namespace {
+
+/** qpdf run on @a path with @a arguments in front of it: its exit code and
+ *  what it said. */
+QPair<int, QString> qpdfSays(const QStringList &arguments, const QString &path)
+{
+    QProcess process;
+    process.start(QStandardPaths::findExecutable(QStringLiteral("qpdf")),
+                  QStringList(arguments) << path);
+    process.waitForFinished(60000);
+    return {process.exitCode(), QString::fromUtf8(process.readAllStandardOutput()
+                                                  + process.readAllStandardError())};
+}
+
+} // namespace
+
+void TestPublish::aPasswordProtectedPdfCannotBeReadWithoutIt()
+{
+    // JAN-1088's acceptance: the file asks for its password, it cannot be read
+    // without one, and a PDF/X profile refuses one.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QScopedPointer<Publication> p(cleanPublication());
+    p->setName(QStringLiteral("Harbour notes"));
+    textFrame(p.data(), QRectF(mm(20), mm(20), mm(100), mm(20)),
+              {{QStringLiteral("Body"), QStringLiteral("The boats come in at six.")}});
+
+    Out::PdfOptions options = Out::PdfOptions::forProfile(Out::PdfProfile::Standard);
+    options.title = p->name();
+    options.security.openPassword = QStringLiteral("tide-tables 7");
+    options.security.permissionsPassword = QStringLiteral("harbour master");
+    options.security.allowPrinting = false;
+    options.security.allowCopying = false;
+    const QString path = dir.filePath(QStringLiteral("locked.pdf"));
+
+    if (!Out::pdfEncryptionSupported()) {
+        // A build without libqpdf says so, and writes nothing unprotected.
+        const Out::PdfResult refused =
+            Out::publishPdf(p.data(), Out::Job::composite(), options, path);
+        QVERIFY(!refused.ok);
+        QVERIFY(refused.error.contains(QStringLiteral("qpdf")));
+        QVERIFY(!QFileInfo::exists(path));
+        return;
+    }
+
+    const Out::PdfResult result = Out::publishPdf(p.data(), Out::Job::composite(), options, path);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QVERIFY2(result.warnings.isEmpty(), qPrintable(result.warnings.join(QLatin1Char('\n'))));
+
+    // AES-256 with the PDF 2.0 standard security handler, revision 6, and
+    // nothing of the publication readable in the bytes — not the title in
+    // the Info dictionary and not the XMP.
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray raw = file.readAll();
+    file.close();
+    QVERIFY(raw.contains("/Encrypt"));
+    QVERIFY(raw.contains("/AESV3"));
+    QVERIFY(!raw.contains("Harbour notes"));
+    QVERIFY(!raw.contains("<x:xmpmeta"));
+    QVERIFY(!raw.contains("/Lang (en-GB)"));
+
+    // Qt PDF (PDFium) asks for it, and opens it with it.
+    {
+        QPdfDocument document;
+        QCOMPARE(document.load(path), QPdfDocument::Error::IncorrectPassword);
+        QCOMPARE(document.pageCount(), 0);
+    }
+    {
+        QPdfDocument document;
+        document.setPassword(QStringLiteral("harbour-wrong"));
+        QCOMPARE(document.load(path), QPdfDocument::Error::IncorrectPassword);
+    }
+    {
+        QPdfDocument document;
+        document.setPassword(options.security.openPassword);
+        QCOMPARE(document.load(path), QPdfDocument::Error::None);
+        QCOMPARE(document.pageCount(), 1);
+        QCOMPARE(document.metaData(QPdfDocument::MetaDataField::Title).toString(),
+                 QStringLiteral("Harbour notes"));
+    }
+
+    // qpdf: --check fails without the password and passes with either one,
+    // and the restrictions are the ones asked for.
+    if (!QStandardPaths::findExecutable(QStringLiteral("qpdf")).isEmpty()) {
+        const auto locked = qpdfSays({QStringLiteral("--check")}, path);
+        QVERIFY2(locked.first != 0, qPrintable(locked.second));
+        QVERIFY2(locked.second.contains(QStringLiteral("password")), qPrintable(locked.second));
+        const auto open = qpdfSays({QStringLiteral("--check"),
+                                    QStringLiteral("--password=tide-tables 7")}, path);
+        QVERIFY2(open.first == 0, qPrintable(open.second));
+        const auto owner = qpdfSays({QStringLiteral("--check"),
+                                     QStringLiteral("--password=harbour master")}, path);
+        QVERIFY2(owner.first == 0, qPrintable(owner.second));
+        const auto shown = qpdfSays({QStringLiteral("--show-encryption"),
+                                     QStringLiteral("--password=tide-tables 7")}, path);
+        QVERIFY2(shown.second.contains(QStringLiteral("R = 6")), qPrintable(shown.second));
+        QVERIFY2(shown.second.contains(QStringLiteral("print high resolution: not allowed")),
+                 qPrintable(shown.second));
+        QVERIFY2(shown.second.contains(QStringLiteral("extract for any purpose: not allowed")),
+                 qPrintable(shown.second));
+        QVERIFY2(shown.second.contains(QStringLiteral("modify other: allowed")),
+                 qPrintable(shown.second));
+        QVERIFY2(shown.second.contains(QStringLiteral("extract for accessibility: allowed")),
+                 qPrintable(shown.second));
+        QVERIFY2(shown.second.contains(QStringLiteral("modify forms: allowed")),
+                 qPrintable(shown.second));
+    }
+
+    // A permissions password alone: anyone can open it, nobody can edit it.
+    Out::PdfOptions restrictedOnly = Out::PdfOptions::forProfile(Out::PdfProfile::Standard);
+    restrictedOnly.security.permissionsPassword = QStringLiteral("harbour master");
+    restrictedOnly.security.allowEditing = false;
+    const QString restricted = dir.filePath(QStringLiteral("restricted.pdf"));
+    QVERIFY(Out::publishPdf(p.data(), Out::Job::composite(), restrictedOnly, restricted).ok);
+    {
+        QPdfDocument document;
+        QCOMPARE(document.load(restricted), QPdfDocument::Error::None);
+        QCOMPARE(document.pageCount(), 1);
+    }
+    if (!QStandardPaths::findExecutable(QStringLiteral("qpdf")).isEmpty()) {
+        const auto shown = qpdfSays({QStringLiteral("--show-encryption")}, restricted);
+        QVERIFY2(shown.second.contains(QStringLiteral("modify other: not allowed")),
+                 qPrintable(shown.second));
+        QVERIFY2(shown.second.contains(QStringLiteral("modify annotations: not allowed")),
+                 qPrintable(shown.second));
+        QVERIFY2(shown.second.contains(QStringLiteral("modify forms: allowed")),
+                 qPrintable(shown.second));
+        QVERIFY2(shown.second.contains(QStringLiteral("print high resolution: allowed")),
+                 qPrintable(shown.second));
+        QCOMPARE(qpdfCheck(restricted), QString());
+    }
+
+    // The same password twice protects nothing, and the result says so.
+    Out::PdfOptions same = options;
+    same.security.permissionsPassword = same.security.openPassword;
+    const Out::PdfResult twice = Out::publishPdf(p.data(), Out::Job::composite(), same, path);
+    QVERIFY(twice.ok);
+    QCOMPARE(twice.warnings.size(), 1);
+    QVERIFY(twice.warnings.first().contains(QStringLiteral("same as the password")));
+
+    // No password: no encryption.
+    const QString plain = dir.filePath(QStringLiteral("plain.pdf"));
+    QVERIFY(Out::publishPdf(p.data(), Out::Job::composite(),
+                            Out::PdfOptions::forProfile(Out::PdfProfile::Standard), plain)
+                .ok);
+    QVERIFY(!readPdf(plain).contains("/Encrypt"));
+
+    // PDF/X forbids encryption: refused, and nothing written.
+    Out::PdfOptions x4 = Out::PdfOptions::forProfile(Out::PdfProfile::X4);
+    x4.security.openPassword = QStringLiteral("tide-tables 7");
+    const QString press = dir.filePath(QStringLiteral("x4.pdf"));
+    const Out::PdfResult refused = Out::publishPdf(p.data(), Out::Job::composite(), x4, press);
+    QVERIFY(!refused.ok);
+    QVERIFY(refused.error.contains(QStringLiteral("PDF/X")));
+    QVERIFY(!QFileInfo::exists(press));
 }
 
 QTEST_MAIN(TestPublish)
