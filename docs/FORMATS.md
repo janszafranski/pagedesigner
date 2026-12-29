@@ -118,6 +118,14 @@ additions; `story`, `balanceColumns`, `wrap`, `path` and `anchor` are `P3`'s;
 written only when they are set. A key at its default is **left out**, which keeps a file readable and
 makes a diff of two saves show only what changed.
 
+`path` is text on a path: `{ "kind": "top-circle" }`, with `fit` and `points`
+when they are set. Its `kind` is `straight`, `top-circle`, `bottom-circle`,
+`freehand`, `curved` or `arc`. `arc` is §9.9's Curve slider, and only `arc`
+carries `curve`, a whole number from −100 to 100 (JAN-1081):
+`{ "kind": "arc", "curve": 40 }`. Positive bends the text up and negative bends
+it down. The circle is sized to the text, not to the box, so a reader takes
+the text's own length as the arc's. A value outside the range is clamped.
+
 `fill` and `line` are absent when there is none. That is a deliberate
 difference from version 1, which wrote `""` for "no fill" and used a zero
 stroke width to mean "no line" — two ways of saying the same thing, and a

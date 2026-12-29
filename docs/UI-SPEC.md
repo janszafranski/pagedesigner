@@ -821,6 +821,7 @@ caret in the text.
 | 13 | Character | `btn` | D | | | `panel-character`, shows the Character panel |
 | 14 | Instant 3D | `tgl` | D | | off | sel, `attr-instant-3d` |
 | 15 | Text Effects | `split` | D | None, Echo, Hollow, Splice, Neon, Glitch, Background Box | None | sel, `text-effects`; drops down the looks, the current one ticked; one click puts a look on the text, built from §14.6's filter effects in the text's colour, so Edit Effects adjusts it and None takes it off (JAN-1080) |
+| 16 | Curve | `slide` | D | −100 … 100 | 0 | sel; bends the text from straight (0) up over a circle (+) or down round one (−), all the way round at ±100, keeping its size and centred on the arc; a drag of its slider is one undo step (JAN-1081) |
 
 ### 9.10 Path Text
 
@@ -829,12 +830,12 @@ text object with a path applied. Zones A and B are §9.9's; only C differs.
 
 | # | Control | Type | Zone | Values | Default | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| 16 | Path Position | `slide` | C | 0 … 100% | 0 | sel, distance along the path |
-| 17 | Path Side | `radio` ×2 | C | Above, Below | Above | sel, `mode-path-above`, `mode-path-below` |
-| 18 | Flip Path | `btn` | C | | | sel |
-| 19 | Path Fit | `drop` | C | None, Stretch to Path, Fit to Path | None | sel, X9's intelligent text fitting |
-| 20 | Show Path | `tgl` | C | | off | sel; the path itself is normally invisible |
-| 21 | Path - None | `btn` | C | | | sel, removes the path and keeps the text (x5. 118) |
+| 17 | Path Position | `slide` | C | 0 … 100% | 0 | sel, distance along the path |
+| 18 | Path Side | `radio` ×2 | C | Above, Below | Above | sel, `mode-path-above`, `mode-path-below` |
+| 19 | Flip Path | `btn` | C | | | sel |
+| 20 | Path Fit | `drop` | C | None, Stretch to Path, Fit to Path | None | sel, X9's intelligent text fitting |
+| 21 | Show Path | `tgl` | C | | off | sel; the path itself is normally invisible |
+| 22 | Path - None | `btn` | C | | | sel, removes the path and keeps the text (x5. 118) |
 
 ### 9.11 Frame Text
 

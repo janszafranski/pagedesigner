@@ -19,6 +19,8 @@ QString pathKindToken(PathKind kind)
         return QStringLiteral("freehand");
     case PathKind::Curved:
         return QStringLiteral("curved");
+    case PathKind::Arc:
+        return QStringLiteral("arc");
     case PathKind::None:
         break;
     }
@@ -37,6 +39,8 @@ PathKind pathKindFromToken(const QString &token)
         return PathKind::Freehand;
     if (token == QLatin1String("curved"))
         return PathKind::Curved;
+    if (token == QLatin1String("arc"))
+        return PathKind::Arc;
     return PathKind::None;
 }
 
@@ -53,6 +57,8 @@ QString pathKindName(PathKind kind)
         return QStringLiteral("Freehand");
     case PathKind::Curved:
         return QStringLiteral("Curved");
+    case PathKind::Arc:
+        return QStringLiteral("Curve");
     case PathKind::None:
         break;
     }
@@ -91,6 +97,9 @@ QPainterPath pathFor(PathKind kind, const QRectF &box, const QVector<QPointF> &p
     switch (kind) {
     case PathKind::None:
     case PathKind::Straight:
+    // The arc is sized by the text, not the box, so it is arcPath()'s; from
+    // the box alone the most there is to say is the line it bends from.
+    case PathKind::Arc:
         path.moveTo(r.left(), r.center().y());
         path.lineTo(r.right(), r.center().y());
         break;
@@ -130,6 +139,65 @@ QPainterPath pathFor(PathKind kind, const QRectF &box, const QVector<QPointF> &p
             path.lineTo(points.at(i));
         break;
     }
+    return path;
+}
+
+QPainterPath arcPath(int curve, double length, double ascent, double descent,
+                     const QPointF &centre, QRectF *ink)
+{
+    QPainterPath path;
+    const double bend = qBound(-100, curve, 100) / 100.0;
+    if (length <= 0)
+        return path;
+    if (bend == 0) {
+        path.moveTo(-length / 2.0, 0);
+        path.lineTo(length / 2.0, 0);
+        const QRectF room(-length / 2.0, -ascent, length, ascent + descent);
+        path.translate(centre - room.center());
+        if (ink)
+            *ink = room.translated(centre - room.center());
+        return path;
+    }
+
+    // A circle whose arc of the swept angle is the text's own length, with
+    // its middle at the top for an upward bend and the bottom for a downward
+    // one. Both read left to right, so the letters stand on the outside of
+    // the circle going up and on the inside going down, upright either way.
+    const double sweep = qAbs(bend) * 360.0;
+    const double radius = length / (qAbs(bend) * 2.0 * M_PI);
+    const double start = bend > 0 ? 90.0 + sweep / 2.0 : 270.0 - sweep / 2.0;
+    const double turn = bend > 0 ? -sweep : sweep;
+    const auto arc = [&](double r) {
+        QPainterPath a;
+        const QRectF circle(-r, -r, 2 * r, 2 * r);
+        a.arcMoveTo(circle, start);
+        a.arcTo(circle, start, turn);
+        return a;
+    };
+    path = arc(radius);
+
+    // The letters' room either side of the line: tops outward going up and
+    // inward going down. The glyphs are straight and the circle is not, so
+    // their corners stand off it by a little more; a descent's worth along
+    // the line covers that.
+    const double outer = radius + (bend > 0 ? ascent : descent);
+    const double inner = radius - (bend > 0 ? descent : ascent);
+    QRectF room = arc(outer).boundingRect();
+    if (inner > 0) {
+        room = room.united(arc(inner).boundingRect());
+    } else {
+        // Type taller than the circle is wide: the letters meet in the middle.
+        room.setLeft(qMin(room.left(), 0.0));
+        room.setRight(qMax(room.right(), 0.0));
+        room.setTop(qMin(room.top(), 0.0));
+        room.setBottom(qMax(room.bottom(), 0.0));
+    }
+    room.adjust(-descent, -descent, descent, descent);
+
+    const QPointF shift = centre - room.center();
+    path.translate(shift);
+    if (ink)
+        *ink = room.translated(shift);
     return path;
 }
 

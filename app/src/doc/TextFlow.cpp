@@ -122,6 +122,8 @@ QJsonObject PathSettings::toJson() const
         o[QStringLiteral("fit")] = Text::pathFitToken(fit);
     if (!points.isEmpty())
         o[QStringLiteral("points")] = pointArray(points);
+    if (kind == Text::PathKind::Arc)
+        o[QStringLiteral("curve")] = curve;
     return o;
 }
 
@@ -133,6 +135,7 @@ PathSettings PathSettings::fromJson(const QJsonObject &o)
     path.kind = Text::pathKindFromToken(o.value(QStringLiteral("kind")).toString());
     path.fit = Text::pathFitFromToken(o.value(QStringLiteral("fit")).toString());
     path.points = pointsFrom(o.value(QStringLiteral("points")));
+    path.curve = qBound(-100, o.value(QStringLiteral("curve")).toInt(), 100);
     return path;
 }
 
@@ -837,12 +840,6 @@ Text::PathLayout Publication::pathTextLayout(const PageObject &object) const
     if (!story || story->isEmpty())
         return {};
 
-    const QSizeF size = object.box.normalized().size();
-    const QPainterPath path =
-        Text::pathFor(object.path.kind, QRectF(QPointF(0, 0), size), object.path.points);
-    if (path.isEmpty())
-        return {};
-
     // Path text is one paragraph: a path has one direction and a second line
     // would have nowhere to go.
     const Text::Paragraph &paragraph = story->paragraphs.first();
@@ -864,6 +861,32 @@ Text::PathLayout Publication::pathTextLayout(const PageObject &object) const
     if (text.isEmpty())
         return {};
 
+    const QRectF box(QPointF(0, 0), object.box.normalized().size());
+    if (object.path.kind == Text::PathKind::Arc) {
+        // The Curve slider (JAN-1081): the arc is as long as the text, so the
+        // type keeps its size and fitting has nothing to do, and the text is
+        // centred on it whatever its alignment says.
+        double length = 0;
+        for (double width : std::as_const(widths))
+            length += width;
+        double ascent = 0, descent = 0;
+        for (const Text::ResolvedChar &format : std::as_const(formats)) {
+            const QFontMetricsF metrics(format.font(1.0));
+            ascent = qMax(ascent, metrics.ascent());
+            descent = qMax(descent, metrics.descent());
+        }
+        QRectF ink;
+        const QPainterPath arc =
+            Text::arcPath(object.path.curve, length, ascent, descent, box.center(), &ink);
+        Text::PathLayout laid = Text::layoutOnPath(arc, text, widths, formats,
+                                                   Text::Align::Centre, Text::PathFit::None);
+        laid.ink = ink;
+        return laid;
+    }
+
+    const QPainterPath path = Text::pathFor(object.path.kind, box, object.path.points);
+    if (path.isEmpty())
+        return {};
     return Text::layoutOnPath(path, text, widths, formats,
                               Text::alignFromQt(object.style.align), object.path.fit);
 }
@@ -1076,7 +1099,26 @@ bool Publication::hugArtisticText(const QString &storyId)
     for (PageObject *candidate : allTextObjects())
         if (candidate->id == story->frames.first())
             object = candidate;
-    if (!object || object->type != ObjectType::ArtisticText || object->path.isOn())
+    if (!object || object->type != ObjectType::ArtisticText)
+        return false;
+    if (object->path.kind == Text::PathKind::Arc) {
+        // Bent by the Curve slider (JAN-1081): the box is the room the bent
+        // letters take, about the same middle, so the selection handles go
+        // round what is on the page and the text does not wander as it bends.
+        const QRectF ink = pathTextLayout(*object).ink;
+        QRectF box = object->box.normalized();
+        if (ink.isEmpty() || (qAbs(ink.width() - box.width()) < 0.01
+                              && qAbs(ink.height() - box.height()) < 0.01))
+            return false;
+        const QPointF centre = box.center();
+        box.setSize(ink.size());
+        box.moveCenter(centre);
+        object->box = box;
+        touch();
+        Q_EMIT storiesChanged();
+        return true;
+    }
+    if (object->path.isOn())
         return false;
 
     // Laid out with all the room in the world, so nothing wraps and no line

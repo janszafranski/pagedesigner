@@ -151,6 +151,7 @@
     "Cross Layers": "Let one selection pick up objects from more than one layer",
     "Current Format": "What the caret's text is formatted as right now",
     "Current Scheme": "Which colour scheme the publication is using",
+    "Curve": "Bend the text up over a circle or down round one — drag the slider, 0 is straight",
     "Curved Path Text": "Type along a curve you draw freehand",
     "Cut": "Move the selection to the clipboard",
     "Cutout": "Paint away a picture's background and keep the subject",

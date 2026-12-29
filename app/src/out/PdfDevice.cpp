@@ -378,10 +378,13 @@ private:
         QPainterPath path;
         for (const QRect &rect : region)
             path.addRect(rect);
-        // A region is already in device coordinates; a clip set as a region
-        // through setClipRegion is not transformed again.
-        Q_UNUSED(transform);
-        return path;
+        // A region comes in the painter's own coordinates, as a path does, and
+        // goes through the transform the same way — Qt's own PDF engine does
+        // too. QPainter turns a QRectF clip whose edges are whole numbers into
+        // a region, so a page with no bleed and a size in whole points (US
+        // Letter, a 400 pt square) came here, was taken as device dots, and
+        // clipped the page to its top-left 72/150ths (JAN-1081).
+        return transform.map(path);
     }
 
     static bool isGradient(const QBrush &brush)

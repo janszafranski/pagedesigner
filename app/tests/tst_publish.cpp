@@ -23,6 +23,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPainter>
+#include <QPdfDocument>
 #include <QBuffer>
 #include <QDir>
 #include <QElapsedTimer>
@@ -98,6 +99,7 @@ private Q_SLOTS:
     void aPressReadyBookletPassesAnExternalCheck();
     void thePdfReaderFollowsBothKindsOfCrossReference();
     void aPlacedPdfIsPassedThroughAsVectorAndNotRasterised();
+    void curvedTextIsTheSameInThePdfAndAfterReopening();
 
     // ------------------------------------------- the other ways out
     void aZipRoundTripsThroughItsOwnReader();
@@ -2052,6 +2054,123 @@ void TestPublish::thePdfReaderFollowsBothKindsOfCrossReference()
     Out::PdfIn::Document bad;
     QVERIFY(!bad.load(notPdf, &error));
     QVERIFY(!error.isEmpty());
+}
+
+void TestPublish::curvedTextIsTheSameInThePdfAndAfterReopening()
+{
+    // JAN-1081: text bent by §9.9's Curve slider is saved in the .pagc and
+    // drawn in the PDF where the canvas draws it. A red headline on white,
+    // bent into an arch, then the red ink found in the app's own picture of
+    // the page and in the PDF's.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QScopedPointer<Publication> p(Publication::createDefault());
+    PageSetup setup = p->setup();
+    setup.width = 400;
+    setup.height = 400;
+    setup.bleed = 0;
+    p->setSetup(setup);
+    // A blue square in the far corner: a page of whole points with no bleed
+    // is the one the PDF used to clip to its top-left 48% (JAN-1081).
+    PageObject corner;
+    corner.type = ObjectType::Rectangle;
+    corner.box = QRectF(340, 340, 40, 40);
+    corner.fill = Ink::Fill::solid(Ink::Colour::rgb8(0, 0, 220));
+    p->addObject(corner);
+    const QString id = p->addTextFrame(QRectF(60, 160, 280, 60), ObjectType::ArtisticText);
+    const QString storyId = p->object(id)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("ROUND THE TOP"));
+        Text::CharFormat format;
+        format.size = 36.0;
+        format.colour = Ink::Colour::rgb8(220, 0, 0);
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+        p->setStory(story);
+    }
+    p->hugArtisticText(storyId);
+    const QRectF flat = p->object(id)->box;
+    PageObject bent = *p->object(id);
+    bent.path.kind = Text::PathKind::Arc;
+    bent.path.curve = 60;
+    p->updateObject(bent);
+    p->hugArtisticText(storyId);
+    const QRectF box = p->object(id)->box;
+    // Bent, the text is narrower and taller than it was straight.
+    QVERIFY(box.width() < flat.width() && box.height() > flat.height() * 2);
+
+    // The file keeps the bend, and reopened it is laid out the same.
+    const QString file = dir.filePath(QStringLiteral("curved.pagc"));
+    QString error;
+    QVERIFY2(PagcFile::write(file, p.data(), &error), qPrintable(error));
+    Publication reopened;
+    const PagcFile::ReadResult read = PagcFile::read(file, &reopened);
+    QVERIFY2(read.ok, qPrintable(read.error));
+    const PageObject *again = reopened.object(id);
+    QVERIFY(again);
+    QCOMPARE(again->path.kind, Text::PathKind::Arc);
+    QCOMPARE(again->path.curve, 60);
+    QCOMPARE(again->box, box);
+    const Text::PathLayout before = p->pathTextLayout(*p->object(id));
+    const Text::PathLayout after = reopened.pathTextLayout(*again);
+    QCOMPARE(after.glyphs.size(), before.glyphs.size());
+    for (int i = 0; i < before.glyphs.size(); ++i) {
+        QVERIFY(QLineF(after.glyphs.at(i).position, before.glyphs.at(i).position).length()
+                < 0.01);
+        QVERIFY(qAbs(after.glyphs.at(i).angle - before.glyphs.at(i).angle) < 0.01);
+    }
+
+    const auto redInk = [](const QImage &image) {
+        QRect ink;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x) {
+                const QColor c = image.pixelColor(x, y);
+                if (c.red() > 150 && c.green() < 110 && c.blue() < 110)
+                    ink = ink.united(QRect(x, y, 1, 1));
+            }
+        return ink;
+    };
+
+    // The app's own picture of the page, one pixel a point.
+    Out::PictureRequest request;
+    request.format = QStringLiteral("png");
+    request.sizeBy = Out::SizeBy::Scale;
+    request.scale = 100;
+    const QString png = dir.filePath(QStringLiteral("page.png"));
+    const Out::PictureResult picture = Out::exportPicture(&reopened, request, png);
+    QVERIFY2(picture.ok, qPrintable(picture.error));
+    const QRect drawn = redInk(QImage(png));
+    QVERIFY(!drawn.isEmpty());
+
+    // And the PDF's, rendered at the same size.
+    const QString pdf = dir.filePath(QStringLiteral("curved.pdf"));
+    const Out::PdfResult made = Out::publishPdf(
+        &reopened, Out::Job(), Out::PdfOptions::forProfile(Out::PdfProfile::Standard), pdf);
+    QVERIFY2(made.ok, qPrintable(made.error));
+    QPdfDocument document;
+    QCOMPARE(document.load(pdf), QPdfDocument::Error::None);
+    const QImage rendered = document.render(0, QSize(400, 400));
+    QVERIFY(!rendered.isNull());
+    const QRect printed = redInk(rendered.convertToFormat(QImage::Format_RGB32));
+
+    QVERIFY(!printed.isEmpty());
+
+    const auto near = [](const QRect &a, const QRect &b) {
+        return qAbs(a.left() - b.left()) <= 3 && qAbs(a.top() - b.top()) <= 3
+            && qAbs(a.right() - b.right()) <= 3 && qAbs(a.bottom() - b.bottom()) <= 3;
+    };
+    const auto describe = [](const QRect &r) {
+        return QStringLiteral("%1,%2 %3x%4").arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+    };
+    QVERIFY2(near(drawn, printed),
+             qPrintable(QStringLiteral("drawn %1, printed %2").arg(describe(drawn), describe(printed))));
+    // And the ink is the arch the box says, not a straight line through it.
+    QVERIFY2(box.adjusted(-2, -2, 2, 2).contains(QRectF(printed)),
+             qPrintable(describe(printed)));
+    QVERIFY(printed.height() > box.height() * 0.7);
+    const QColor far = rendered.pixelColor(360, 360);
+    QVERIFY2(far.blue() > 150 && far.red() < 80,
+             qPrintable(QStringLiteral("the corner square printed as %1").arg(far.name())));
 }
 
 void TestPublish::aPlacedPdfIsPassedThroughAsVectorAndNotRasterised()

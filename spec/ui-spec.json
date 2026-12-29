@@ -5647,6 +5647,20 @@
           "icons": [
             "text-effects"
           ]
+        },
+        {
+          "kind": "control",
+          "n": 16,
+          "label": "Curve",
+          "type": "slide",
+          "count": 1,
+          "zone": "D",
+          "values": "−100 … 100",
+          "default": "0",
+          "notes": "sel; bends the text from straight (0) up over a circle (+) or down round one (−), all the way round at ±100, keeping its size and centred on the arc; a drag of its slider is one undo step (JAN-1081)",
+          "selectionOnly": true,
+          "subSelectionOnly": false,
+          "icons": []
         }
       ]
     },
@@ -5660,7 +5674,7 @@
       "controls": [
         {
           "kind": "control",
-          "n": 16,
+          "n": 17,
           "label": "Path Position",
           "type": "slide",
           "count": 1,
@@ -5674,7 +5688,7 @@
         },
         {
           "kind": "control",
-          "n": 17,
+          "n": 18,
           "label": "Path Side",
           "type": "radio",
           "count": 2,
@@ -5691,7 +5705,7 @@
         },
         {
           "kind": "control",
-          "n": 18,
+          "n": 19,
           "label": "Flip Path",
           "type": "btn",
           "count": 1,
@@ -5707,7 +5721,7 @@
         },
         {
           "kind": "control",
-          "n": 19,
+          "n": 20,
           "label": "Path Fit",
           "type": "drop",
           "count": 1,
@@ -5721,7 +5735,7 @@
         },
         {
           "kind": "control",
-          "n": 20,
+          "n": 21,
           "label": "Show Path",
           "type": "tgl",
           "count": 1,
@@ -5737,7 +5751,7 @@
         },
         {
           "kind": "control",
-          "n": 21,
+          "n": 22,
           "label": "Path - None",
           "type": "btn",
           "count": 1,
@@ -14036,7 +14050,7 @@
   "counts": {
     "menuItems": 315,
     "contextToolbars": 39,
-    "contextControls": 462,
+    "contextControls": 463,
     "toolsRailSlots": 19,
     "iconsNamed": 422
   }

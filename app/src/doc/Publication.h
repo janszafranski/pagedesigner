@@ -151,6 +151,8 @@ struct PathSettings
     /** The points of a freehand or edited path, in the object's own
      *  coordinates. Empty means "derive the path from the box". */
     QVector<QPointF> points;
+    /** The Curve slider, −100…100, for `PathKind::Arc` (JAN-1081). */
+    int curve = 0;
 
     bool isOn() const { return kind != Text::PathKind::None; }
     QJsonObject toJson() const;
@@ -952,8 +954,9 @@ public:
     bool applyAutofit(const QString &storyId);
     /** Size the box of the artistic-text object showing @a storyId to the
      *  text in it — no wrap, no dropped line — keeping the edge its text is
-     *  aligned to. Artistic text on a path, a frame, an empty story: nothing
-     *  to do. Returns true when the box changed. */
+     *  aligned to. Bent by the Curve slider, the box is the bent text's room
+     *  about the same middle. Artistic text on any other path, a frame, an
+     *  empty story: nothing to do. Returns true when the box changed. */
     bool hugArtisticText(const QString &storyId);
     /** The one-off fitting operations on the Text menu: scale the text in
      *  @a storyId's frames so it exactly fills them. Unlike autofit this
