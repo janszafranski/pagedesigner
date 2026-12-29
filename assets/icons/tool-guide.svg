@@ -2,4 +2,5 @@
 .b{stroke:var(--icon-base,#5a646f)}
 .a{stroke:var(--icon-accent,#3d7ad6)}
 .bf{fill:var(--icon-base,#5a646f);stroke:none}
-.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><rect class="b" x="2.5" y="2.5" width="11" height="11" rx="1"/><path class="a" d="M6.5 1.6L6.5 14.4" stroke-dasharray="2 1.6"/><rect class="af" x="5.5" y="7" width="2" height="2"/></svg>
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}
+.dash{stroke-dasharray:2 1.6}</style><rect class="b" x="2.5" y="2.5" width="11" height="11" rx="1"/><path class="a dash" d="M6.5 1.6L6.5 14.4"/><rect class="af" x="5.5" y="7" width="2" height="2"/></svg>
