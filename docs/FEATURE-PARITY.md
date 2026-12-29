@@ -743,7 +743,7 @@ window.
 - [x] Import: PNG, JPEG, TIFF, BMP, GIF, **WebP** (import *and* export — X9 new feature), SVG, PDF, PSD, camera RAW
 - [x] Embed or link a placed picture; relink, update and the embedded/linked report
 - [x] **Place a DrawPlus X8 design as its project file**, embedded or linked, updating without re-import (X9 new feature) — our equivalent is **just a... GRAPHICartist**'s `.jai`, not `.dpp`. *A helper process, not a second renderer: `graphicartist --export page.svg drawing.jai`, placed as a linked picture (`docs/FORMATS.md` §6, `pic/JaiRender.cpp`, `tst_jai`). SVG, so a vector design stays vector, and measured off the exported `viewBox` at 96 dpi. The export command itself was [JAN-215](/JAN/issues/JAN-215), on GRAPHICartist's board where it belonged; this side is [JAN-207](/JAN/issues/JAN-207). Effects SVG cannot express are left out by that exporter and named by it — `docs/FORMATS.md` §6.4.*
-- [x] **Cropping**: square crop, irregular crop, crop to shape; crop outline separate from wrap outline
+- [x] **Cropping**: square crop, irregular crop, crop to shape; crop outline separate from wrap outline; Shift-drag a selected picture's handle with the Pointer to crop it ([JAN-1105](/JAN/issues/JAN-1105)); crop to the marching ants with Arrange ▸ Crop to Selection ([JAN-1066](/JAN/issues/JAN-1066)); a crop hides what it cuts off and never squashes the picture ([JAN-1049](/JAN/issues/JAN-1049))
 - [x] **Cutout** (PagePlus's Image Cutout Studio): brush to keep or discard, uniform-background removal, feather and matte
 - [x] **Photo Filters** (PhotoLab): non-destructive adjustment and effect filters — brightness, contrast, levels, curves, hue/saturation with colourise, white balance, red-eye, plus creative/artistic effects; brush-based masking to apply a filter to part of a picture; savable favourite filter combinations
 - [x] Retouching: straighten, crop, red-eye, spot repair
@@ -1233,3 +1233,27 @@ toolbar (§6.1) and the five audited notes in **A**; OpenType features in
 same reason the owed-commands list is: an empty list that something still
 points at is the only way "nothing is owed" reads as a fact rather than as a
 tidy-up.*
+
+## N. Added since the book was built (25–29 December 2026)
+
+What changed for the person using it between the Lulu book's build
+(25 Dec 2026, 12:41 UTC) and [JAN-1110](/JAN/issues/JAN-1110). Each is in the
+How To panel and the User Guide as well as here.
+
+- [x] **Right-click menu** on canvas objects and the empty page; the Menu key opens it too ([JAN-1028](/JAN/issues/JAN-1028))
+- [x] **Fill tool fills by clicking**: what is under the pointer, foreground colour on a click, background on a right-click, with Tolerance, Contiguous and Anti-alias ([JAN-1029](/JAN/issues/JAN-1029), [JAN-1046](/JAN/issues/JAN-1046), [JAN-1058](/JAN/issues/JAN-1058)); a strip of page beside a picture fills too, and Frame Fill and the Brush say why when they cannot show ([JAN-1102](/JAN/issues/JAN-1102))
+- [x] A colour picked for selected text goes to its letters ([JAN-1027](/JAN/issues/JAN-1027)); every canvas tool has its own cursor ([JAN-1035](/JAN/issues/JAN-1035))
+- [x] **Pixel selections** on pictures: Lasso, Polygonal Lasso, Rectangle Select, Ellipse Select and Magic Wand, with Shift/Alt/Ctrl to add, subtract and intersect ([JAN-1047](/JAN/issues/JAN-1047), [JAN-1054](/JAN/issues/JAN-1054), [JAN-1059](/JAN/issues/JAN-1059), [JAN-1060](/JAN/issues/JAN-1060), [JAN-1061](/JAN/issues/JAN-1061)); move, flip and turn the selected pixels ([JAN-1062](/JAN/issues/JAN-1062)); Anti-alias, Feather, Modify Selection, Grow, Similar and Reselect ([JAN-1063](/JAN/issues/JAN-1063)); an area selected over a picture is a region to fill or delete, not the object ([JAN-1105](/JAN/issues/JAN-1105))
+- [x] **Brush**, **Pencil** pixel mode and **Eraser** on a picture's own pixels ([JAN-1064](/JAN/issues/JAN-1064), [JAN-1065](/JAN/issues/JAN-1065)); **Eyedropper** reads the picture's own pixels ([JAN-1067](/JAN/issues/JAN-1067))
+- [x] Photo Filters change only the area inside the marching ants ([JAN-1068](/JAN/issues/JAN-1068)); **Hue/Saturation** with Lightness and Colourise ([JAN-1069](/JAN/issues/JAN-1069)); % parameters shown as percentages ([JAN-1079](/JAN/issues/JAN-1079))
+- [x] Every crop control crops or says why; Crop to Selection on the bars ([JAN-1076](/JAN/issues/JAN-1076))
+- [x] The Picture tool asks for its picture, then places it ([JAN-1051](/JAN/issues/JAN-1051)); a connector follows the shapes it joins ([JAN-1052](/JAN/issues/JAN-1052))
+- [x] **Text boxes**: word keys, double/triple click, size from the panel, drag to move ([JAN-1055](/JAN/issues/JAN-1055), [JAN-1072](/JAN/issues/JAN-1072), [JAN-1073](/JAN/issues/JAN-1073), [JAN-1071](/JAN/issues/JAN-1071)); **Convert to Artistic Text** ([JAN-1070](/JAN/issues/JAN-1070))
+- [x] **Artistic Text**: a drawn box sets the capitals' height, a click types at a caret with no box, right-click **Properties…** for font, size, fill and letter outline ([JAN-1106](/JAN/issues/JAN-1106)); **Text Effects** Echo, Hollow, Splice, Neon, Glitch, Background Box ([JAN-1080](/JAN/issues/JAN-1080)); **Curve** bends the line up to a full circle ([JAN-1081](/JAN/issues/JAN-1081))
+- [x] A new shape is never the desktop theme's colour; Format ▸ Fill has a Colour row with Choose… ([JAN-1107](/JAN/issues/JAN-1107))
+- [x] **Turn knob** on a stalk above the selection, soft snap on the quarters, Shift for 15° steps, Ctrl-drag the centre block to move the pivot ([JAN-1103](/JAN/issues/JAN-1103), replaced by [JAN-1112](/JAN/issues/JAN-1112)); all eight handles resize
+- [x] **Layers panel** opens under Colour, with eye/lock/printer columns, drag to restack and Move to ([JAN-1104](/JAN/issues/JAN-1104)); **Flatten Layers** and **Flatten All** with Ctrl/Shift multi-select ([JAN-1108](/JAN/issues/JAN-1108)); each object listed under its layer ([JAN-1045](/JAN/issues/JAN-1045))
+- [x] **File ▸ Resize Publication…** ([JAN-1082](/JAN/issues/JAN-1082)); **Insert ▸ Picture Grid…** and dragging picture files in from a file manager ([JAN-1083](/JAN/issues/JAN-1083))
+- [x] **Arrange ▸ Tidy Up** ([JAN-1084](/JAN/issues/JAN-1084)); **Arrange ▸ Lock Position** ([JAN-1085](/JAN/issues/JAN-1085)); **Format ▸ Brand Kit…** ([JAN-1086](/JAN/issues/JAN-1086))
+- [x] **Alt text**, accessibility checks in Preflight and tagged PDF ([JAN-1087](/JAN/issues/JAN-1087)); a password on an exported PDF ([JAN-1088](/JAN/issues/JAN-1088))
+- [x] File ▸ Export ▸ As Picture asks once ([JAN-1050](/JAN/issues/JAN-1050)); the name has no "(rebuild)" suffix ([JAN-1114](/JAN/issues/JAN-1114))

@@ -9,7 +9,7 @@
   {"name": "tool-pan", "category": "tool", "label": "Pan", "hint": "Drag to scroll the page."},
   {"name": "tool-zoom", "category": "tool", "label": "Zoom", "hint": "Click to zoom in, Shift-click out, or drag a region."},
   {"name": "tool-guide", "category": "tool", "label": "Guide", "hint": "Click a guide to select it. Drag from a ruler to make a new one."},
-  {"name": "tool-artistic-text", "category": "tool", "label": "Artistic Text", "hint": "Click to type, or drag to set the size. Artistic text scales as artwork."},
+  {"name": "tool-artistic-text", "category": "tool", "label": "Artistic Text", "hint": "Drag a box and the capitals fill its height, or click to type. Artistic text scales as artwork."},
   {"name": "tool-frame-text", "category": "tool", "label": "Frame Text", "hint": "Drag to draw a text frame, then type. Text wraps and flows."},
   {"name": "tool-straight-path-text", "category": "tool", "label": "Straight Path Text", "hint": "Click a line to run text along it."},
   {"name": "tool-curved-path-text", "category": "tool", "label": "Curved Path Text", "hint": "Click a curve to run text along it."},

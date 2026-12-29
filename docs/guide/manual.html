@@ -86,7 +86,7 @@
 <tr><td>Zoom</td><td><kbd>Z</kbd></td><td>Click to zoom in, Shift-click out, or drag a region.</td><td>—</td></tr>
 <tr><td>Guide</td><td><kbd>G</kbd></td><td>Click a guide to select it. Drag from a ruler to make a new one.</td><td>—</td></tr>
 <tr><td></td><td></td><td></td><td>—</td></tr>
-<tr><td>Artistic Text</td><td><kbd>A</kbd></td><td>Click to type, or drag to set the size. Artistic text scales as artwork.</td><td>Artistic Text, Straight Path Text, Curved Path Text, Freehand Path Text</td></tr>
+<tr><td>Artistic Text</td><td><kbd>A</kbd></td><td>Drag a box and the capitals fill its height, or click to type. Artistic text scales as artwork.</td><td>Artistic Text, Straight Path Text, Curved Path Text, Freehand Path Text</td></tr>
 <tr><td>Frame Text</td><td><kbd>T</kbd></td><td>Drag to draw a text frame, then type. Text wraps and flows.</td><td>—</td></tr>
 <tr><td></td><td></td><td></td><td>—</td></tr>
 <tr><td>Table</td><td><kbd>B</kbd></td><td>Drag to place a table, then pick a format.</td><td>Table, Chart, Calendar</td></tr>
@@ -136,6 +136,12 @@
 <p>To crop a picture to the marching ants, choose <b>Square Crop</b>: the frame closes in on the ants' edges and the ants go. Nothing is deleted. The picture stays where it was, and the handles still move every edge, outwards as well as in. <b>Irregular Crop</b> does the same and takes the ants' shape for its outline, so a lasso loop becomes the crop. <b>Crop to Selection</b> does it from any tool: it is on the Crop button, on the selection tools' bar while the ants are showing, and on the Arrange menu. If a crop control cannot act on what is selected, the hint line at the bottom of the window says why.</p>
 <p>The <b>Eyedropper</b>, beside the Fill tool, picks a colour from the page. Over a picture it reads the picture's own pixels, whatever the zoom, so a photograph gives the colour of its pixel and not a blend of what the screen shows; <b>Sample Size</b> averages a square of them. Over a shape it gives the shape's own colour. A click makes it the foreground colour and gives it to what is selected, as the Colour panel's Fill, Line or Text switch says; Alt-click makes it the background colour. Drag to keep picking. With the Fill tool or the Brush, hold Alt and click to pick without changing tools. <b>Pick from Screen</b> on the Colour panel is still there for other windows.</p>
 <p><b>Right-drag</b> pans instead, whatever tool you are holding, like dragging with the middle button. Once the pointer has moved a few pixels with the button down, it is a pan and no menu opens.</p>
+<h3>Text, shapes and layers</h3>
+<p>With the <b>Artistic Text</b> tool, drag a box and the capitals fill its height: the top edge is the top of the capitals and the bottom edge is the line they stand on. The width follows the text as you type, and Enter adds lines at the same size. Or click once and type at the blinking caret; no box is drawn until you click away or press Esc. Resizing the box afterwards rescales the letters. <b>Right-click</b> any text and choose <b>Properties…</b> for its font, size, fill, outline colour and width, bold, italic, alignment and line spacing. Each change shows at once and is one Undo; with letters selected only they change.</p>
+<p>The Artistic Text bar's <b>Text Effects</b> button, also on the Frame Text bar, gives one-click looks: Echo, Hollow, Splice, Neon, Glitch and Background Box, each in the text's own colour, and None to take it off. Edit Effects then adjusts the look. <b>Curve</b>, on the same bar, bends the line from straight (0) up over a circle or down round one, all the way round at ±100, and the letters keep their size.</p>
+<p>A new shape is drawn in the last fill colour you picked — the bar's Fill swatch, Format ▸ Fill, or the Colour or Swatches panel with nothing selected — and until you pick one, in pale blue with a dark outline, whatever the desktop's colours. A selected shape has Fill, Line Colour, Line Width and Line Style on its bar. Format ▸ Fill has a <b>Colour</b> row: No Fill, the publication's colours, and <b>Choose…</b> for the Colour Selector.</p>
+<p>A picture frame's Fill shows only where the picture does not cover the frame; when the picture covers all of it, the hint line says so and what will work. To colour a strip of page beside a picture, use the Fill tool on the page, or select an area that runs past the picture's edge and pick a colour: the part off the picture is filled as a shape. The Brush paints only a picture's pixels, and on bare page it says to use the Fill tool.</p>
+<p>The <b>Layers</b> panel opens in the right-hand column under Colour. Each layer is a row with its objects listed under it, front to back; the eye, lock and printer columns show, lock and print the layer, and the current layer is in bold. Drag a layer row up or down to restack it, as one Undo. <b>Move to</b> puts the selected objects on the layer you choose. Ctrl-click or Shift-click several layers and <b>Flatten Layers</b> merges them into the top one; <b>Flatten All</b> merges every layer of the page. Both are also on the panel's right-click menu, keep every object where it was on the page, and ask first when a hidden, locked or not-printed layer would be merged.</p>
 <h2 id="how-do-i">How do I…?</h2>
 <p>The same topics the <b>How To</b> panel carries — <b>Help ▸ How To Panel</b> — where each one also has a <b>Do It</b> button that runs the command it is about.</p>
 <h3>Starting out</h3>
@@ -158,6 +164,12 @@
 <li>File ▸ New gives you an A4 page.</li>
 <li>Open Publication Setup to change the paper size, orientation, margins and bleed.</li>
 <li>Facing Pages makes it read as spreads; Dual Master Pages lets a background run across the fold.</li>
+</ol>
+<p><b>Put the design on another size of page</b></p>
+<ol>
+<li>File ▸ Resize Publication… and pick the new paper size and orientation.</li>
+<li>Make a resized copy opens the copy in a new window and leaves this one as it was; Resize this publication changes it, as one undo step.</li>
+<li>Everything is scaled by one amount and centred, so nothing is distorted; text frames are refitted so the words fall on the same lines.</li>
 </ol>
 <p><b>Open a PagePlus publication</b></p>
 <ol>
@@ -187,8 +199,9 @@
 </ol>
 <p><b>Make a headline with artistic text</b></p>
 <ol>
-<li>Choose the Artistic Text tool. Click to type, or drag to set the size: artistic text scales as artwork.</li>
-<li>Select it with the Pointer and the Character panel sets the face, size and colour for all of it; a colour from Swatches colours its letters too.</li>
+<li>Choose the Artistic Text tool. Drag a box and the capitals fill its height, or click and type at the caret; the box shows when you click away. Artistic text scales as artwork.</li>
+<li>Right-click the text and choose Properties… for its font, size, fill, outline colour and width; the Character panel and Swatches colour it too.</li>
+<li>On the Artistic Text bar, Text Effects gives one-click looks — Echo, Hollow, Splice, Neon, Glitch, Background Box — and Curve bends the line from straight to a full circle.</li>
 <li>The path text tools in the same flyout run text along a line, a curve or a freehand path.</li>
 <li>Tools ▸ Convert to ▸ Text Frame lets it wrap in a frame; ▸ Artistic Text turns a frame back, each line where it was.</li>
 </ol>
@@ -224,9 +237,24 @@
 </ol>
 <p><b>Crop a picture</b></p>
 <ol>
-<li>Choose the Square Crop tool and drag the handles to take the edges in.</li>
-<li>The Irregular Crop tool crops to a path you draw.</li>
-<li>Cropping never changes the file: the whole picture is still there, and the crop can be dragged back out.</li>
+<li>Select the picture with the Pointer, hold Shift and drag one of its handles: that edge moves in or out and the picture stays put. While Shift is held the handles show as crop marks. A drag without Shift resizes.</li>
+<li>Or choose the Square Crop tool and drag the handles to take the edges in. The Irregular Crop tool crops to a path you draw.</li>
+<li>To crop to an area, select it with Rectangle Select or the Lasso, then choose Arrange ▸ Crop to Selection.</li>
+<li>Cropping never changes the file: what is cut off is hidden, not deleted, and the crop can be dragged back out.</li>
+</ol>
+<p><b>Select, paint or erase part of a picture</b></p>
+<ol>
+<li>Choose Rectangle Select, Ellipse Select, the Lasso, the Polygonal Lasso or the Magic Wand from the Pointer's flyout and drag, click or loop on the picture. Marching ants show the area; Shift adds to it and Alt takes away.</li>
+<li>Feather on the bar softens the edge of the next area, and Edit ▸ Modify Selection expands, contracts, feathers or smooths the one you have.</li>
+<li>A colour from the Colour panel or a click with the Fill tool fills the area, Delete clears it to transparent, and a Photo Filter changes only that area. Drag the knob above the ants to turn the pixels.</li>
+<li>The Brush, on the Pencil's flyout, paints the picture's pixels in the foreground colour; the Eraser beside it rubs them out. With ants on show both stay inside them.</li>
+<li>The Eyedropper, beside the Fill tool, picks a colour from the picture's own pixels.</li>
+</ol>
+<p><b>Make a picture grid or collage</b></p>
+<ol>
+<li>Insert ▸ Picture Grid… and pick a plain grid or one of the collages. Set the gap between the cells and the margin round them.</li>
+<li>Each cell is an empty picture frame. Drag pictures in from the file manager, or press Fill Cells on the grid's bar to fill the empty cells in reading order.</li>
+<li>Gap and Margin on the grid's bar reflow the cells, as one undo step.</li>
 </ol>
 <p><b>Take the background out of a photograph</b></p>
 <ol>
@@ -275,8 +303,8 @@
 </ol>
 <p><b>Work with layers</b></p>
 <ol>
-<li>The Layers panel shows the publication's layers.</li>
-<li>Edit ▸ Select ▸ Objects on Layer selects everything on the current layer.</li>
+<li>The Layers panel, open in the right-hand column, lists the layers with each object under its layer. The eye, lock and printer columns show, lock and print each one; the current layer is in bold.</li>
+<li>Drag a layer up or down to restack it. Move to puts the selected objects on another layer, and Edit ▸ Select ▸ Objects on Layer selects everything on the current one.</li>
 <li>To merge layers, Ctrl-click or Shift-click them and press Flatten Layers, or right-click: they become the top one, every object kept where it was. Flatten All does the whole page.</li>
 </ol>
 <h3>Objects</h3>
@@ -285,6 +313,7 @@
 <li>Pick a shape from the Smart Shapes flyout on the Tools rail and drag on the page. Drag the diamond handles to change the shape.</li>
 <li>For a line, choose the Pencil to draw freehand, the Pen for corners and curves, or Straight Line.</li>
 <li>The Pointer selects it again: drag a handle to resize it, and Shift keeps its proportions.</li>
+<li>A new shape is drawn in the last fill colour you picked, or pale blue with a dark outline until you pick one. Its bar has Fill and Line Colour, and Format ▸ Fill has a Colour row with No Fill and Choose….</li>
 </ol>
 <p><b>Colour, outline, transparency and shadow</b></p>
 <ol>
@@ -297,8 +326,9 @@
 <ol>
 <li>Select with the Pointer, or drag a loop round several objects with the Lasso, click corner to corner round them with the Polygonal Lasso, or drag a box across them with Rectangle Select.</li>
 <li>The Transform panel sets position, size and angle exactly. To turn an object by hand, drag the round knob on the line above it: it catches on 0°, 90°, 180° and 270°, and Shift turns it in 15° steps.</li>
-<li>The Align panel, or Arrange ▸ Align, lines several objects up.</li>
+<li>The Align panel, or Arrange ▸ Align, lines several objects up; Arrange ▸ Tidy Up snaps a loose row, column or grid into line with even gaps.</li>
 <li>Arrange ▸ Group keeps them together as one.</li>
+<li>Arrange ▸ Lock Position fixes where an object sits, its size and angle, and leaves it editable; Lock Object fixes everything.</li>
 </ol>
 <p><b>Add a table, chart or calendar</b></p>
 <ol>

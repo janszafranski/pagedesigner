@@ -71,7 +71,7 @@ void addTools(Table& t)
       {frame("b"), l("a", 6.5, 1.6, 6.5, 14.4, DASH), r("af", 5.5, 7, 2, 2)});
 
     I(t, "tool-artistic-text", "tool", "Artistic Text",
-      "Click to type, or drag to set the size. Artistic text scales as artwork.",
+      "Drag a box and the capitals fill its height, or click to type. Artistic text scales as artwork.",
       {p("b", "M3.4 13.4 7.6 2.6 11.8 13.4"), l("b", 5.1, 9.6, 10.1, 9.6),
        p("a", "M11.6 14.4h2.8v-2.8M12.8 13.2l1.6 1.2")});
 

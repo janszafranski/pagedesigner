@@ -13858,7 +13858,7 @@
     {
       "tool": "Artistic Text",
       "id": "artistic-text",
-      "hint": "Click to type, or drag to set the size. Artistic text scales as artwork."
+      "hint": "Drag a box and the capitals fill its height, or click to type. Artistic text scales as artwork."
     },
     {
       "tool": "Frame Text",
