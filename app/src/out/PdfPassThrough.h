@@ -52,6 +52,13 @@ public:
      *  that could not be passed through. */
     QSizeF boxSize(const QString &path, int page);
 
+    /** For a tagged export (JAN-1087): take the source's own marked content
+     *  out of every form, so its MCIDs and artifacts do not end up nested
+     *  inside ours. Optional content (`/OC` sequences) is kept, because
+     *  taking it out would show layers the source hides. Before the first
+     *  form(). */
+    void setStripMarkedContent(bool on) { m_strip = on; }
+
     /** Why the last `form()` returned zero. Empty when it did not. */
     QString reason() const { return m_reason; }
     /** Every reason this export has given, each once, for the warnings. */
@@ -76,7 +83,15 @@ private:
     QHash<QString, QSizeF> m_boxes;
     QString m_reason;
     QStringList m_reasons;
+    bool m_strip = false;
 };
+
+/** @a content with its marked-content operators — `BMC`, `BDC`, `EMC`,
+ *  `MP`, `DP` and their operands — taken out, except an `/OC` sequence's,
+ *  which says what is shown rather than what it means. Strings, dictionaries,
+ *  comments and inline images are stepped over, so a `BDC` inside a string
+ *  is not mistaken for one. */
+QByteArray stripMarkedContent(const QByteArray &content);
 
 } // namespace PassThrough
 } // namespace Out

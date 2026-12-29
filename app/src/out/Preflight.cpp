@@ -1,6 +1,7 @@
 #include "Preflight.h"
 
 #include "../colour/Pipeline.h"
+#include "../content/Toc.h"
 #include "../pic/ImageStore.h"
 #include "../text/FontCatalogue.h"
 
@@ -9,6 +10,7 @@
 #include <QtMath>
 
 #include <algorithm>
+#include <optional>
 
 namespace Out {
 namespace {
@@ -21,6 +23,7 @@ const QString kPictures = QStringLiteral("Pictures");
 const QString kColour = QStringLiteral("Colour");
 const QString kGeometry = QStringLiteral("Geometry");
 const QString kOutput = QStringLiteral("Output");
+const QString kAccessibility = QStringLiteral("Accessibility");
 
 /** Where an object lives, so an Issue can be anchored without the collector
  *  passing three parameters to every check. */
@@ -960,7 +963,165 @@ void checkOutput(Collector &c)
     }
 }
 
+/** What is behind @a site's text: the frame's own solid fill, else the first
+ *  solid-filled object under the frame's centre, else the paper. Empty when
+ *  what is behind it is a picture or a gradient, where one colour cannot be
+ *  measured and guessing would be worse than saying nothing. */
+std::optional<QColor> backgroundOf(const Doc::Publication *publication, const Site &site,
+                                   const Ink::Context &ink)
+{
+    const auto solid = [&](const Doc::PageObject &o) -> std::optional<QColor> {
+        if (o.fill.type != Ink::FillType::Solid || o.opacity < 0.99
+            || o.transparency.isSet())
+            return std::nullopt;
+        const QColor colour = Ink::display(o.fill.colour(), ink);
+        if (!colour.isValid() || colour.alphaF() < 0.99)
+            return std::nullopt;
+        return colour;
+    };
+    const Doc::PageObject &frame = *site.object;
+    if (frame.fill.isSet())
+        return solid(frame);
+
+    QVector<Doc::PageObject> below;
+    if (site.page >= 0) {
+        below = publication->masterObjectsForPage(site.page);
+        below += publication->objectsInPaintOrder(site.page);
+    } else if (const Doc::Master *master = publication->master(site.masterId)) {
+        below = master->objects;
+    }
+    int at = -1;
+    for (int i = 0; i < below.size(); ++i)
+        if (below.at(i).id == frame.id)
+            at = i;
+    const QPointF centre = frame.bounds().center();
+    for (int i = at - 1; i >= 0; --i) {
+        const Doc::PageObject &o = below.at(i);
+        if (o.hidden || !o.contains(centre))
+            continue;
+        switch (o.type) {
+        case Doc::ObjectType::Picture:
+        case Doc::ObjectType::Pdf:
+        case Doc::ObjectType::Chart:
+        case Doc::ObjectType::QrCode:
+            return std::nullopt;
+        default:
+            break;
+        }
+        if (o.fill.isNone())
+            continue; // a line, or a frame with no fill: see through it
+        return solid(o);
+    }
+    return QColor(Qt::white);
+}
+
+void checkAccessibility(Collector &c)
+{
+    const Doc::Publication *publication = c.publication();
+    const Profile &profile = c.profile();
+    const QVector<Site> all = sites(publication);
+    const Ink::Context ink = publication->inkContext();
+
+    if (c.enabled(QStringLiteral("accessibility.missing-alt-text"))) {
+        for (const Site &site : all) {
+            const Doc::PageObject &o = *site.object;
+            if (!isPrinted(publication, site) || !o.wantsAltText() || o.decorative
+                || !o.altText.trimmed().isEmpty())
+                continue;
+            c.add(QStringLiteral("accessibility.missing-alt-text"),
+                  QStringLiteral("The %1 on %2 has no alt text.")
+                      .arg(nameOf(o), whereOf(publication, site)),
+                  QStringLiteral("A screen reader has nothing to say for it. Give it alt "
+                                 "text in Format ▸ Alt Text…, or tick Decorative there if it "
+                                 "carries no meaning."),
+                  site);
+        }
+    }
+
+    const bool contrast = c.enabled(QStringLiteral("accessibility.low-contrast"));
+    const bool bodySize = c.enabled(QStringLiteral("accessibility.small-body-text"));
+    if (!contrast && !bodySize)
+        return;
+    const Text::StyleSheet &styles = publication->textStyles();
+    for (const Site &site : all) {
+        if (!isPrinted(publication, site))
+            continue;
+        const Doc::PageObject &o = *site.object;
+        const Text::Story *story = publication->storyForFrame(o.id);
+        if (!story || story->isEmpty())
+            continue;
+        const std::optional<QColor> background =
+            contrast ? backgroundOf(publication, site, ink) : std::nullopt;
+        double worst = 0;      // the lowest ratio that fails, or 0 for none
+        double worstNeeded = 0;
+        double smallest = 0;   // the smallest body text size, or 0 for none
+        for (const Text::Paragraph &paragraph : story->paragraphs) {
+            if (paragraph.text.trimmed().isEmpty())
+                continue;
+            const bool heading = Content::headingLevel(paragraph.style) > 0;
+            for (const Text::Run &run : paragraph.runs) {
+                const Text::ResolvedChar resolved =
+                    styles.resolve(*story, paragraph, run.format);
+                const double size = resolved.size * story->fitScale / 100.0;
+                if (!heading && size >= profile.minimumTextSize
+                    && size < profile.minimumBodyTextSize && (smallest == 0 || size < smallest))
+                    smallest = size;
+                if (!background)
+                    continue;
+                // The highlight is what is directly behind highlighted letters.
+                QColor behind = *background;
+                if (resolved.highlight.isSet())
+                    behind = Ink::display(resolved.highlight, ink);
+                const QColor letters = Ink::display(resolved.colour, ink);
+                if (!letters.isValid() || !behind.isValid())
+                    continue;
+                const bool large = size >= 18.0 || (resolved.bold && size >= 14.0);
+                const double needed = large ? 3.0 : profile.minimumContrast;
+                const double ratio = contrastRatio(letters, behind);
+                if (ratio < needed && (worst == 0 || ratio < worst)) {
+                    worst = ratio;
+                    worstNeeded = needed;
+                }
+            }
+        }
+        if (contrast && worst > 0)
+            c.add(QStringLiteral("accessibility.low-contrast"),
+                  QStringLiteral("Text on %1 has a contrast of %2:1 against its background.")
+                      .arg(whereOf(publication, site))
+                      .arg(worst, 0, 'f', 1),
+                  QStringLiteral("WCAG AA asks for %1:1 at this size. Darken the text or "
+                                 "lighten what is behind it.")
+                      .arg(worstNeeded, 0, 'f', 1),
+                  site);
+        if (bodySize && smallest > 0)
+            c.add(QStringLiteral("accessibility.small-body-text"),
+                  QStringLiteral("Body text as small as %1pt on %2.")
+                      .arg(smallest, 0, 'f', 1)
+                      .arg(whereOf(publication, site)),
+                  QStringLiteral("Below %1pt it is hard to read for anyone with less than "
+                                 "perfect sight.")
+                      .arg(profile.minimumBodyTextSize, 0, 'f', 1),
+                  site);
+    }
+}
+
 } // namespace
+
+double contrastRatio(const QColor &a, const QColor &b)
+{
+    // WCAG 2.x relative luminance, from sRGB.
+    const auto luminance = [](const QColor &colour) {
+        const QColor rgb = colour.toRgb();
+        const auto channel = [](double v) {
+            return v <= 0.04045 ? v / 12.92 : qPow((v + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * channel(rgb.redF()) + 0.7152 * channel(rgb.greenF())
+            + 0.0722 * channel(rgb.blueF());
+    };
+    const double la = luminance(a);
+    const double lb = luminance(b);
+    return (qMax(la, lb) + 0.05) / (qMin(la, lb) + 0.05);
+}
 
 // --------------------------------------------------------------- severity
 
@@ -1001,7 +1162,7 @@ QString severityName(Severity severity)
 
 QStringList categories()
 {
-    return {kDocument, kText, kPictures, kColour, kGeometry, kOutput};
+    return {kDocument, kText, kPictures, kColour, kGeometry, kOutput, kAccessibility};
 }
 
 // --------------------------------------------------------------- profiles
@@ -1260,6 +1421,14 @@ const QVector<Check> &checks()
          QStringLiteral("A CMYK job with colour management switched off")},
         {QStringLiteral("output.linked-pictures"), kOutput, Severity::Info,
          QStringLiteral("Pictures linked rather than embedded, which have to travel too")},
+
+        // Accessibility (JAN-1087)
+        {QStringLiteral("accessibility.low-contrast"), kAccessibility, Severity::Warning,
+         QStringLiteral("Text with less contrast against its background than WCAG AA asks for")},
+        {QStringLiteral("accessibility.small-body-text"), kAccessibility, Severity::Warning,
+         QStringLiteral("Body text too small to read comfortably")},
+        {QStringLiteral("accessibility.missing-alt-text"), kAccessibility, Severity::Warning,
+         QStringLiteral("A picture or graphic with no alt text that is not marked decorative")},
     };
     return all;
 }
@@ -1287,6 +1456,7 @@ Report run(const Doc::Publication *publication, const Profile &profile,
     checkColour(collector);
     checkGeometry(collector);
     checkOutput(collector);
+    checkAccessibility(collector);
     Report report = collector.take();
     report.profileId = profile.id;
     return report;

@@ -10,6 +10,7 @@
 #include "CanvasView.h"
 #include "Dialogs.h"
 #include "ObjectPanels.h"
+#include "PictureDialogs.h"
 #include "PanelCensus.h"
 #include "TextDialogs.h"
 #include "TextEditor.h"
@@ -268,6 +269,17 @@ void MainWindow::connectObjectActions()
         });
         m_implemented.insert(QStringLiteral("arrange.lock-position"));
     }
+    // Format ▸ Alt Text… (JAN-1087): one dialog for every kind of object.
+    wire(QStringLiteral("format.alt-text"), [this] {
+        const QStringList ids = objectTargets();
+        if (ids.isEmpty()) {
+            showHint(QStringLiteral("Select a picture or graphic first, then give it alt text."));
+            return;
+        }
+        if (PictureDialogs::altText(this, m_publication, m_undo, ids))
+            showHint(QStringLiteral("Alt text saved. It goes into a tagged PDF, and Preflight "
+                                    "stops asking for it."));
+    });
     wire(QStringLiteral("arrange.unlock-all"), [this] {
         if (!m_publication || !m_undo)
             return;
@@ -791,6 +803,7 @@ void MainWindow::showCanvasMenu(const QString &id, const QPoint &global)
         m_canvasMenu->addSeparator();
         add("format.fill");
         add("format.line-and-border");
+        add("format.alt-text");
         m_canvasMenu->addSeparator();
         if (QWidget *panel = m_panels.value(QStringLiteral("transform")))
             own(QStringLiteral("transform"), QStringLiteral("Transform"),
@@ -1129,6 +1142,7 @@ void MainWindow::refreshObjectActions()
                               QStringLiteral("arrange.convert-to-curves"),
                               QStringLiteral("arrange.lock-object"),
                               QStringLiteral("arrange.lock-position"),
+                              QStringLiteral("format.alt-text"),
                               QStringLiteral("arrange.split"),
                               QStringLiteral("arrange.crop-to-selection"),
                               QStringLiteral("edit.replicate"),

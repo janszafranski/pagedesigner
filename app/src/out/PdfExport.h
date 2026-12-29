@@ -149,6 +149,12 @@ struct PdfOptions
     bool forms = true;
     /** Write a link annotation over every object with a `link`. */
     bool links = true;
+    /** **Tagged PDF** (JAN-1087): a structure tree in reading order —
+     *  headings from the paragraph styles, paragraphs, figures with their alt
+     *  text, links and form fields — the document's language, and everything
+     *  else marked as an artifact. On by default and off for the PDF/X
+     *  profiles, which are for a press. */
+    bool tagged = true;
     /** **PDF pass-through** (parity C, `docs/FORMATS.md` §5): a placed PDF
      *  written as the vector content it is rather than as a raster of it. On
      *  by default and ignored for the PDF/X profiles, which make claims about

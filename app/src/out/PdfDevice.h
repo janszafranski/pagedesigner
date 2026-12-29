@@ -151,6 +151,37 @@ public:
      *  name. Valid after the page has been ended. */
     Pdf::Ref pageRef(int index) const;
 
+    // --- tagged PDF (JAN-1087) ---------------------------------------------
+    /** Write a tagged PDF: a structure tree, marked content, `/MarkInfo`.
+     *
+     *  Once on, **everything painted is marked**: a primitive drawn while no
+     *  tagged sequence is open goes into an `/Artifact` sequence the builder
+     *  opens for it, so a frame's fill, a crop mark or a page background can
+     *  never be untagged real content. That is PDF/UA's first rule, and it is
+     *  kept here rather than by every caller remembering it. Before the first
+     *  page. */
+    void setTagged(bool on);
+    bool isTagged() const;
+    /** Add a structure element — "P", "H1", "Figure", "Link" — under
+     *  @a parent (another element's index, or −1 for the top of the tree),
+     *  and return its index. Elements are read in the order they are added,
+     *  so a caller adds them in reading order; content is attached in paint
+     *  order, which need not be the same. */
+    int addElement(const QString &type, int parent = -1, const QString &alt = {},
+                   const QString &actualText = {}, const QString &lang = {});
+    /** Open a marked-content sequence on the page being drawn that belongs to
+     *  @a element. Anything open is closed first. */
+    void beginElementContent(int element);
+    /** Open an `/Artifact` sequence: page furniture and decoration. */
+    void beginArtifact();
+    /** Close whatever beginElementContent() or beginArtifact() opened. */
+    void endMarkedContent();
+    /** An annotation belonging to @a element, on page @a pageIndex: returns
+     *  the `/StructParent` key the annotation's dictionary must carry. Call
+     *  after the last page; then name the annotation with setAnnotation(). */
+    int annotationKey(int element, int pageIndex);
+    void setAnnotation(int key, Pdf::Ref annotation);
+
     // --- the file ---------------------------------------------------------
     /** Write the page tree, the catalogue and the trailer.
      *
@@ -186,6 +217,9 @@ public:
     struct Private;
 
 private:
+    /** The structure tree, written by finish() when tagging is on. */
+    Pdf::Ref writeStructure();
+
     std::unique_ptr<Private> d;
 };
 

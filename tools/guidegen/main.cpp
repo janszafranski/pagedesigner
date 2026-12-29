@@ -387,7 +387,8 @@ void theWindow(Guide &g)
     g.prose(QStringLiteral(
         "<b>Right-click</b> anything on the page for a menu of what you can do to it: "
         "Cut, Copy, Paste, Delete and Duplicate; Bring to Front and Send to Back; "
-        "Group, Ungroup, Lock Object and Lock Position; Fill… and Line and Border…; "
+        "Group, Ungroup, Lock Object and Lock Position; Fill…, Line and Border… and "
+        "Alt Text…; "
         "and Transform, which shows the Transform panel. Lock Object fixes "
         "everything about an object. Lock Position fixes only where it sits, its "
         "size and its angle, so you can still retype it, recolour it and give it "
@@ -693,6 +694,21 @@ void assetsAndTemplates(Guide &g)
         "subheading or body text in that font when nothing is selected. Insert a logo "
         "as you would any asset. A logo is copied into the publication, so the file "
         "does not need the kit to open."));
+
+    g.section(QStringLiteral("Alt text and accessible PDFs"));
+    g.prose(QStringLiteral(
+        "<b>Format ▸ Alt Text…</b>, also on the right-click menu and in Picture Frame "
+        "Properties, says in words what a picture or graphic shows. A screen reader "
+        "reads it out in place of the picture. Tick <i>Decorative</i> for a rule, a "
+        "border or a flourish that carries no meaning, and it is skipped. Both are "
+        "saved in the publication. <b>Preflight</b> has an <i>Accessibility</i> "
+        "group that lists every picture with no alt text, text too pale against what "
+        "is behind it to meet WCAG AA, and body text too small to read comfortably. "
+        "Double-click one to select it. <b>File ▸ Export ▸ PDF</b> writes a "
+        "<i>tagged</i> PDF in every profile but the PDF/X ones: headings from the "
+        "paragraph styles, paragraphs in reading order, each picture with its alt "
+        "text, the document's language, and the master page's running heads and "
+        "page numbers marked as page furniture. The box is on the Options tab."));
 
     g.section(QStringLiteral("PagePlus templates"));
     g.prose(QStringLiteral(

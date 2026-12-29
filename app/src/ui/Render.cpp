@@ -235,8 +235,13 @@ void paintStory(QPainter &p, const Doc::Publication *publication, const PageObje
     if (!mine)
         return;
 
-    for (const Text::Line &line : mine->lines)
+    for (const Text::Line &line : mine->lines) {
+        if (options.tagger)
+            options.tagger->beginLine(frame, line);
         paintLine(p, line, options);
+        if (options.tagger)
+            options.tagger->endLine(frame);
+    }
 
     // The footnotes and endnotes that landed in this frame (§14.43). Their
     // lines are ordinary `Text::Line`s in page coordinates, so the same
@@ -984,7 +989,11 @@ void paintPage(QPainter &p, const Doc::Publication *publication, int pageIndex,
         for (const PageObject &o : publication->masterObjectsForPage(pageIndex)) {
             if (o.hidden || options.skip.contains(o.id))
                 continue;
+            if (options.tagger)
+                options.tagger->beginObject(o, true);
             paintObject(p, publication, o, options);
+            if (options.tagger)
+                options.tagger->endObject(o);
         }
     }
 
@@ -993,7 +1002,11 @@ void paintPage(QPainter &p, const Doc::Publication *publication, int pageIndex,
     for (const PageObject &o : publication->objectsInPaintOrder(pageIndex)) {
         if (o.hidden || options.skip.contains(o.id))
             continue;
+        if (options.tagger)
+            options.tagger->beginObject(o, false);
         paintObject(p, publication, o, pageOptions);
+        if (options.tagger)
+            options.tagger->endObject(o);
     }
 }
 

@@ -168,6 +168,8 @@ struct PageBuild
     /** Spot ink colour spaces used on this page: resource name -> ink name. */
     QHash<QString, QString> separations;
     int nextName = 0;
+    /** The structure element each MCID on this page belongs to, by MCID. */
+    QVector<int> mcids;
 };
 
 struct PdfBuilder::Private
@@ -203,6 +205,56 @@ struct PdfBuilder::Private
     QHash<QString, Pdf::Ref> separationSpaces;
     bool transparency = false;
     QString error;
+
+    // --- tagged PDF ------------------------------------------------------
+    bool tagged = false;
+    /** One child of a structure element: another element, a marked-content
+     *  reference on a page, or an annotation. */
+    struct Kid
+    {
+        int element = -1;
+        Pdf::Ref page = 0;
+        int mcid = -1;
+        int annotationKey = -1;
+    };
+    struct Element
+    {
+        QString type;
+        int parent = -1;
+        QString alt;
+        QString actualText;
+        QString lang;
+        QVector<Kid> kids;
+    };
+    QVector<Element> elements;
+    /** Per finished page, what its MCIDs belong to — the parent tree. */
+    QVector<QVector<int>> pageMcids;
+    struct Annotation
+    {
+        int element = -1;
+        int page = 0;
+        Pdf::Ref ref = 0;
+    };
+    /** By `/StructParent` key, less the page count. */
+    QVector<Annotation> annotations;
+    enum class Open { None, Auto, Explicit };
+    Open open = Open::None;
+
+    /** Called before every painting operator: in a tagged file, paint with
+     *  nothing open goes into an artifact. */
+    void markPainting()
+    {
+        if (tagged && open == Open::None) {
+            page.content += "/Artifact BMC\n";
+            open = Open::Auto;
+        }
+    }
+    void closeMarked()
+    {
+        if (open != Open::None)
+            page.content += "EMC\n";
+        open = Open::None;
+    }
 };
 
 /** The engine. Every primitive is written inside its own `q … Q`, with the
@@ -286,6 +338,7 @@ public:
         if (!fills && !strokes)
             return;
 
+        d->markPainting();
         QByteArray &out = d->page.content;
         out += "q\n";
         writeClip(out);
@@ -359,6 +412,7 @@ public:
         if (name.isEmpty())
             return;
 
+        d->markPainting();
         QByteArray &out = d->page.content;
         out += "q\n";
         writeClip(out);
@@ -932,6 +986,7 @@ void PdfBuilder::drawForm(Pdf::Ref form, const QTransform &transform)
 
     const QString name = QStringLiteral("Pt%1").arg(d->page.nextName++);
     d->page.images.insert(name, form);
+    d->markPainting();
     d->page.content += "q\n";
     d->page.content += num(toDots.m11()) + " " + num(toDots.m12()) + " " + num(toDots.m21())
         + " " + num(toDots.m22()) + " " + num(toDots.dx()) + " " + num(toDots.dy()) + " cm\n";
@@ -948,6 +1003,9 @@ void PdfBuilder::endPage()
         d->painter.reset();
     }
     d->paintDevice.reset();
+    d->closeMarked();
+    if (d->tagged)
+        d->pageMcids.append(d->page.mcids);
 
     const Pdf::Ref content = d->writer->addStream(d->page.content);
 
@@ -987,6 +1045,86 @@ void PdfBuilder::endPage()
     d->page = PageBuild();
 }
 
+void PdfBuilder::setTagged(bool on)
+{
+    d->tagged = on;
+}
+
+bool PdfBuilder::isTagged() const
+{
+    return d->tagged;
+}
+
+int PdfBuilder::addElement(const QString &type, int parent, const QString &alt,
+                           const QString &actualText, const QString &lang)
+{
+    Private::Element element;
+    element.type = type;
+    element.parent = parent >= 0 && parent < d->elements.size() ? parent : -1;
+    element.alt = alt;
+    element.actualText = actualText;
+    element.lang = lang;
+    const int index = d->elements.size();
+    d->elements.append(element);
+    if (element.parent >= 0) {
+        Private::Kid kid;
+        kid.element = index;
+        d->elements[element.parent].kids.append(kid);
+    }
+    return index;
+}
+
+void PdfBuilder::beginElementContent(int element)
+{
+    if (!d->tagged || !d->pageOpen || element < 0 || element >= d->elements.size())
+        return;
+    d->closeMarked();
+    const int mcid = d->page.mcids.size();
+    d->page.mcids.append(element);
+    Private::Kid kid;
+    kid.page = d->page.ref;
+    kid.mcid = mcid;
+    d->elements[element].kids.append(kid);
+    d->page.content += Pdf::name(d->elements.at(element).type).bytes()
+        + " <</MCID " + QByteArray::number(mcid) + ">> BDC\n";
+    d->open = Private::Open::Explicit;
+}
+
+void PdfBuilder::beginArtifact()
+{
+    if (!d->tagged || !d->pageOpen)
+        return;
+    d->closeMarked();
+    d->page.content += "/Artifact BMC\n";
+    d->open = Private::Open::Explicit;
+}
+
+void PdfBuilder::endMarkedContent()
+{
+    if (d->open == Private::Open::Explicit)
+        d->closeMarked();
+}
+
+int PdfBuilder::annotationKey(int element, int pageIndex)
+{
+    if (!d->tagged || element < 0 || element >= d->elements.size())
+        return -1;
+    const int key = d->pageRefs.size() + d->annotations.size();
+    d->annotations.append({element, pageIndex, 0});
+    Private::Kid kid;
+    kid.annotationKey = key;
+    kid.page = pageRef(pageIndex);
+    d->elements[element].kids.append(kid);
+    return key;
+}
+
+void PdfBuilder::setAnnotation(int key, Pdf::Ref annotation)
+{
+    const int at = key - d->pageRefs.size();
+    if (at >= 0 && at < d->annotations.size())
+        d->annotations[at].ref = annotation;
+}
+
 int PdfBuilder::pageCount() const
 {
     return d->pageRefs.size();
@@ -1005,6 +1143,85 @@ QStringList PdfBuilder::spotInksUsed() const
 bool PdfBuilder::usedTransparency() const
 {
     return d->transparency;
+}
+
+Pdf::Ref PdfBuilder::writeStructure()
+{
+    Pdf::Writer &writer = *d->writer;
+    const Pdf::Ref treeRoot = writer.reserve();
+    QVector<Pdf::Ref> refs;
+    for (int i = 0; i < d->elements.size(); ++i)
+        refs.append(writer.reserve());
+
+    QList<Pdf::Value> top;
+    for (int i = 0; i < d->elements.size(); ++i) {
+        const Private::Element &element = d->elements.at(i);
+        if (element.parent < 0)
+            top.append(Pdf::reference(refs.at(i)));
+        QList<Pdf::Value> kids;
+        for (const Private::Kid &kid : element.kids) {
+            if (kid.element >= 0) {
+                kids.append(Pdf::reference(refs.at(kid.element)));
+            } else if (kid.annotationKey >= 0) {
+                const int at = kid.annotationKey - d->pageRefs.size();
+                const Pdf::Ref annotation = d->annotations.value(at).ref;
+                if (annotation == 0)
+                    continue;
+                kids.append(Pdf::dictionary({
+                    {QStringLiteral("Type"), Pdf::name(QStringLiteral("OBJR"))},
+                    {QStringLiteral("Obj"), Pdf::reference(annotation)},
+                    {QStringLiteral("Pg"), Pdf::reference(kid.page)},
+                }));
+            } else {
+                kids.append(Pdf::dictionary({
+                    {QStringLiteral("Type"), Pdf::name(QStringLiteral("MCR"))},
+                    {QStringLiteral("Pg"), Pdf::reference(kid.page)},
+                    {QStringLiteral("MCID"), Pdf::integer(kid.mcid)},
+                }));
+            }
+        }
+        QList<QPair<QString, Pdf::Value>> entries{
+            {QStringLiteral("Type"), Pdf::name(QStringLiteral("StructElem"))},
+            {QStringLiteral("S"), Pdf::name(element.type)},
+            {QStringLiteral("P"),
+             Pdf::reference(element.parent >= 0 ? refs.at(element.parent) : treeRoot)},
+            {QStringLiteral("K"), Pdf::array(kids)},
+        };
+        if (!element.alt.isEmpty())
+            entries.append({QStringLiteral("Alt"), Pdf::textString(element.alt)});
+        if (!element.actualText.isEmpty())
+            entries.append({QStringLiteral("ActualText"), Pdf::textString(element.actualText)});
+        if (!element.lang.isEmpty())
+            entries.append({QStringLiteral("Lang"), Pdf::textString(element.lang)});
+        writer.write(refs.at(i), Pdf::dictionary(entries));
+    }
+
+    // The parent tree: for each page, the element each MCID belongs to; for
+    // each annotation, the element it belongs to.
+    QList<Pdf::Value> nums;
+    for (int page = 0; page < d->pageMcids.size(); ++page) {
+        QList<Pdf::Value> owners;
+        for (int element : d->pageMcids.at(page))
+            owners.append(Pdf::reference(refs.at(element)));
+        nums.append(Pdf::integer(page));
+        nums.append(Pdf::array(owners));
+    }
+    for (int i = 0; i < d->annotations.size(); ++i) {
+        if (d->annotations.at(i).ref == 0)
+            continue;
+        nums.append(Pdf::integer(d->pageRefs.size() + i));
+        nums.append(Pdf::reference(refs.at(d->annotations.at(i).element)));
+    }
+    const Pdf::Ref parentTree =
+        writer.add(Pdf::dictionary({{QStringLiteral("Nums"), Pdf::array(nums)}}));
+    writer.write(treeRoot, Pdf::dictionary({
+                               {QStringLiteral("Type"), Pdf::name(QStringLiteral("StructTreeRoot"))},
+                               {QStringLiteral("K"), Pdf::array(top)},
+                               {QStringLiteral("ParentTree"), Pdf::reference(parentTree)},
+                               {QStringLiteral("ParentTreeNextKey"),
+                                Pdf::integer(d->pageRefs.size() + d->annotations.size())},
+                           }));
+    return treeRoot;
 }
 
 QString PdfBuilder::error() const
@@ -1048,6 +1265,11 @@ bool PdfBuilder::finish(const QList<QPair<QString, Pdf::Value>> &catalogue,
             {QStringLiteral("Contents"), Pdf::reference(entry.content)},
             {QStringLiteral("Resources"), entry.resources},
         };
+        if (d->tagged) {
+            page.append({QStringLiteral("StructParents"), Pdf::integer(i)});
+            // PDF/UA 7.18.3: annotations are visited in structure order.
+            page.append({QStringLiteral("Tabs"), Pdf::name(QStringLiteral("S"))});
+        }
         for (const auto &extra : perPage.value(i))
             page.append(extra);
         d->writer->write(entry.page, Pdf::dictionary(page));
@@ -1064,6 +1286,11 @@ bool PdfBuilder::finish(const QList<QPair<QString, Pdf::Value>> &catalogue,
         {QStringLiteral("Type"), Pdf::name(QStringLiteral("Catalog"))},
         {QStringLiteral("Pages"), Pdf::reference(pages)},
     };
+    if (d->tagged) {
+        root.append({QStringLiteral("MarkInfo"),
+                     Pdf::dictionary({{QStringLiteral("Marked"), Pdf::boolean(true)}})});
+        root.append({QStringLiteral("StructTreeRoot"), Pdf::reference(writeStructure())});
+    }
     root.append(catalogue);
     const Pdf::Ref catalogueRef = d->writer->add(Pdf::dictionary(root));
 

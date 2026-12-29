@@ -527,6 +527,7 @@ void CanvasContextMenuRow::aRightClickOnAnObjectSelectsItAndOffersItsCommands()
                           QStringLiteral("Group"), QStringLiteral("Ungroup"),
                           QStringLiteral("Lock Object"), QStringLiteral("Lock Position"),
                           QStringLiteral("-"), QStringLiteral("Fill…"), QStringLiteral("Line and Border…"),
+                          QStringLiteral("Alt Text…"),
                           QStringLiteral("-"), QStringLiteral("Transform")}));
     // The menu bar's own actions, so they are in the state the menu bar is in:
     // one object can be brought forward and cannot be grouped on its own.

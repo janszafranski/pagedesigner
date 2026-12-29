@@ -747,6 +747,7 @@
     "format.align-centre": "Centre each line in its column",
     "format.align-left": "Line the text up on the left, leaving the right ragged",
     "format.align-right": "Line the text up on the right, leaving the left ragged",
+    "format.alt-text": "Say what a picture or graphic shows, for screen readers and tagged PDFs, or mark it decorative",
     "format.brand-kit": "Set up your brand's colours, fonts and logos once and use them in every publication",
     "format.bullets-and-numbering": "Set how the list is marked and where it indents",
     "format.case.lower": "Every letter small",

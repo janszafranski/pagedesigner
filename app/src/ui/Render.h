@@ -23,6 +23,22 @@ class QPainter;
 // would drift.
 namespace Render {
 
+/** Tagged PDF's hooks (JAN-1087). The renderer says where each object and
+ *  each line of text begins and ends, in paint order, and the PDF writer
+ *  turns that into marked content. Nothing else sets one; the canvas and the
+ *  thumbnails leave it null and pay one pointer test per object. */
+class Tagger
+{
+public:
+    virtual ~Tagger() = default;
+    /** @a fromMaster: the object shows through from the page's master. */
+    virtual void beginObject(const Doc::PageObject &object, bool fromMaster) = 0;
+    virtual void endObject(const Doc::PageObject &object) = 0;
+    /** One line of @a frame's own story — not a footnote's. */
+    virtual void beginLine(const Doc::PageObject &frame, const Text::Line &line) = 0;
+    virtual void endLine(const Doc::PageObject &frame) = 0;
+};
+
 /** Where and how big. A page point maps to `origin + point * scale` in the
  *  painter's own coordinates. */
 struct Options
@@ -71,6 +87,8 @@ struct Options
      *  carries the sheet's imposition and the object's own rotation and flips
      *  — and @a box, the object's rectangle in the painter's coordinates. */
     std::function<bool(QPainter &, const Doc::PageObject &, const QRectF &box)> passThrough;
+    /** Tagged PDF's hooks, or null. */
+    Tagger *tagger = nullptr;
 
     QPointF map(const QPointF &pagePoint) const;
     QRectF map(const QRectF &pageRect) const;

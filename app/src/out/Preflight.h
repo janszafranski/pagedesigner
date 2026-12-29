@@ -110,6 +110,13 @@ struct Profile
      *  press may not hold. */
     double richBlackTextSize = 12.0;
 
+    /** Body text — any paragraph not in a heading style — smaller than this
+     *  is hard to read for anyone with less than perfect sight (JAN-1087). */
+    double minimumBodyTextSize = 9.0;
+    /** Text against what is behind it below this contrast ratio fails WCAG
+     *  2.x AA. Large text — 18pt, or 14pt bold — needs only 3:1. */
+    double minimumContrast = 4.5;
+
     /** Total ink coverage above this — 1.0 per plate — is more ink than the
      *  stock takes. 3.0 is 300%. */
     double maximumInkCoverage = 3.0;
@@ -181,6 +188,9 @@ struct Check
     /** What it looks for, as one line. */
     QString what;
 };
+
+/** The WCAG 2.x contrast ratio between two colours, 1…21. */
+double contrastRatio(const QColor &a, const QColor &b);
 
 /** Every check, in category order. */
 const QVector<Check> &checks();

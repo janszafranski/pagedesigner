@@ -365,6 +365,18 @@ struct PageObject
      *  action with a `/NewWindow` entry. */
     bool linkNewWindow = false;
 
+    /** Alternative text (JAN-1087): what a screen reader says in place of a
+     *  picture or graphic, written into a tagged PDF as the figure's `/Alt`.
+     *  `decorative` says the object carries no meaning — a rule, a flourish —
+     *  so a tagged PDF marks it as an artifact and Preflight does not ask for
+     *  words it should not have. */
+    QString altText;
+    bool decorative = false;
+    /** True for the objects a reader would need described: pictures, placed
+     *  PDFs, QR codes and charts. Shapes and curves count only once someone
+     *  has given them alt text, because most are decoration. */
+    bool wantsAltText() const;
+
     /** What generated this object's text, for a text frame that holds a
      *  contents list or an index rather than something a person typed. The
      *  settings beside it are what Update rebuilds from (`X5` p. 165's "run
@@ -1252,6 +1264,9 @@ public:
     /** Arrange ▸ Lock Position: fix @a ids where they are, keeping them
      *  editable (JAN-1085). */
     void setObjectsPositionLocked(const QStringList &ids, bool locked);
+    /** Format ▸ Alt Text… (JAN-1087): what a screen reader says for @a ids,
+     *  or that they are decorative and say nothing. Returns how many changed. */
+    int setAltText(const QStringList &ids, const QString &text, bool decorative);
     /** Unlock every locked object on the current page — both locks. Returns
      *  how many. */
     int unlockAll();

@@ -1,5 +1,6 @@
 #include "PdfExport.h"
 
+#include "../content/Toc.h"
 #include "../doc/Hyperlink.h"
 #include "PdfPassThrough.h"
 #include "../ui/Render.h"
@@ -10,6 +11,9 @@
 #include <QFileInfo>
 #include <QPainter>
 #include <QUuid>
+#include <QtMath>
+
+#include <algorithm>
 
 namespace Out {
 namespace {
@@ -97,7 +101,7 @@ const TransitionEntry kTransitions[] = {
  *  written from the same strings, here, and there is no second place either
  *  can be set. */
 QByteArray xmpPacket(const PdfOptions &options, const QString &producer,
-                     const QDateTime &when)
+                     const QDateTime &when, bool tagged)
 {
     const auto escape = [](const QString &text) {
         QString out = text;
@@ -119,7 +123,8 @@ QByteArray xmpPacket(const PdfOptions &options, const QString &producer,
                           "      xmlns:pdf=\"http://ns.adobe.com/pdf/1.3/\"\n"
                           "      xmlns:pdfx=\"http://ns.adobe.com/pdfx/1.3/\"\n"
                           "      xmlns:pdfaid=\"http://www.aiim.org/pdfa/ns/id/\"\n"
-                          "      xmlns:pdfxid=\"http://www.npes.org/pdfx/ns/id/\">\n");
+                          "      xmlns:pdfxid=\"http://www.npes.org/pdfx/ns/id/\"\n"
+                          "      xmlns:pdfuaid=\"http://www.aiim.org/pdfua/ns/id/\">\n");
     if (!options.title.isEmpty())
         xmp += QStringLiteral("   <dc:title><rdf:Alt><rdf:li xml:lang=\"x-default\">%1"
                               "</rdf:li></rdf:Alt></dc:title>\n")
@@ -151,6 +156,9 @@ QByteArray xmpPacket(const PdfOptions &options, const QString &producer,
                                   "</pdfx:GTS_PDFXConformance>\n")
                        .arg(QLatin1String(entry.xConform));
     }
+    // A tagged file says which PDF/UA part it is written to (ISO 14289-1 §5).
+    if (tagged)
+        xmp += QStringLiteral("   <pdfuaid:part>1</pdfuaid:part>\n");
     xmp += QStringLiteral("  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n");
     // The trailing whitespace is the convention: a packet with room in it can
     // be rewritten in place by a tool that only wants to change the date.
@@ -248,7 +256,8 @@ Pdf::Ref writeOutline(Pdf::Writer &writer, const QVector<Bookmark> &bookmarks,
 /** One form field's annotation, as a widget. Returns 0 for an object that is
  *  not a field. */
 Pdf::Ref writeFormField(Pdf::Writer &writer, const Doc::PageObject &object,
-                        const QRectF &pdfRect, Pdf::Ref page, Pdf::Ref acroForm)
+                        const QRectF &pdfRect, Pdf::Ref page, Pdf::Ref acroForm,
+                        const QList<QPair<QString, Pdf::Value>> &extra = {})
 {
     const Content::FormField &field = object.form;
     if (!field.isSet())
@@ -263,6 +272,7 @@ Pdf::Ref writeFormField(Pdf::Writer &writer, const Doc::PageObject &object,
         {QStringLiteral("F"), Pdf::integer(4)}, // printable
     };
     Q_UNUSED(acroForm);
+    annotation.append(extra);
     if (!field.tooltip.isEmpty())
         annotation.append({QStringLiteral("TU"), Pdf::textString(field.tooltip)});
 
@@ -387,7 +397,8 @@ QString namedAction(const QString &token)
 }
 
 Pdf::Ref writeLink(Pdf::Writer &writer, const Doc::PageObject &object, const QRectF &pdfRect,
-                   const QVector<Pdf::Ref> &pages)
+                   const QVector<Pdf::Ref> &pages,
+                   const QList<QPair<QString, Pdf::Value>> &extra = {})
 {
     // An anchor — a link to a named object — has already been resolved to the
     // page that object is on by the caller, because this function has the
@@ -407,7 +418,8 @@ Pdf::Ref writeLink(Pdf::Writer &writer, const Doc::PageObject &object, const QRe
     // §9.32's Tooltip. `/Contents` is the key a viewer shows for an
     // annotation with no appearance of its own, which is what a link is.
     if (!object.linkTooltip.isEmpty())
-        annotation.append({QStringLiteral("Contents"), Pdf::string(object.linkTooltip)});
+        annotation.append({QStringLiteral("Contents"), Pdf::textString(object.linkTooltip)});
+    annotation.append(extra);
 
     const QString target = Doc::linkTarget(link);
     switch (Doc::linkKind(link)) {
@@ -604,6 +616,7 @@ PdfOptions PdfOptions::forProfile(PdfProfile profile, const PdfOptions &base)
         // a contradiction, and so is a form.
         options.slideshow = false;
         options.forms = false;
+        options.tagged = false;
     }
     return options;
 }
@@ -644,6 +657,260 @@ QVector<Bookmark> headingBookmarks(const Doc::Publication *publication)
 // ----------------------------------------------------------------- publish
 
 namespace {
+
+/** "en_GB" as PDF wants a language: "en-GB". */
+QString pdfLanguage(const QString &locale)
+{
+    QString out = locale.trimmed();
+    out.replace(QLatin1Char('_'), QLatin1Char('-'));
+    return out;
+}
+
+/** Tagged PDF (JAN-1087): the structure tree, and the hooks that put the
+ *  page's marks into it.
+ *
+ *  build() adds every structure element first, in reading order — the page
+ *  order of the job, and on each page down then across, with a story's
+ *  paragraphs read where its first frame is. The renderer then calls the
+ *  hooks in **paint** order, and each hook attaches what is being drawn to an
+ *  element that already exists. That split is the point: the order a page is
+ *  painted in (masters, then layers, back to front) is not the order it is
+ *  read in, and a tagged PDF has to give the second while drawing the first.
+ *
+ *  What is not real content is an artifact: everything from the master page
+ *  (running heads, page numbers, the furniture), objects marked decorative,
+ *  shapes nobody gave alt text, a frame's own fill and border. The builder
+ *  makes anything painted outside a tagged sequence an artifact, so this
+ *  class only has to say what *is* content. */
+class PdfTagger : public Render::Tagger
+{
+public:
+    PdfTagger(PdfBuilder &builder, const Doc::Publication *publication)
+        : m_builder(builder), m_publication(publication)
+    {
+    }
+
+    /** The document's language: the first text's, or British English. */
+    QString language() const { return m_language; }
+    /** Pictures and graphics written as figures with no alt text. */
+    int figuresWithoutAlt() const { return m_figuresWithoutAlt; }
+    /** The Link element for an object's annotation, or −1. */
+    int linkElement(const QString &objectId) const { return m_links.value(objectId, -1); }
+    int formElement(const QString &objectId) const { return m_forms.value(objectId, -1); }
+    /** A Link element for an annotation nothing was planned for — a note
+     *  reference mark's — at the end of the document. */
+    int addLateLink(const QString &description)
+    {
+        return m_builder.addElement(QStringLiteral("Link"), m_document, description);
+    }
+
+    void build(const QVector<Sheet> &sheets, const QSet<QString> &skip, bool links, bool forms)
+    {
+        const Text::StyleSheet &styles = m_publication->textStyles();
+        m_language = QStringLiteral("en-GB");
+        for (const QString &id : m_publication->storyIds()) {
+            const Text::Story *story = m_publication->story(id);
+            if (!story || story->isEmpty())
+                continue;
+            const Text::Paragraph &first = story->paragraphs.first();
+            m_language = pdfLanguage(styles.resolve(*story, first, first.formatAt(0)).language);
+            break;
+        }
+        m_document = m_builder.addElement(QStringLiteral("Document"));
+
+        // The pages in the file, in the order they come out.
+        QVector<int> pages;
+        for (const Sheet &sheet : sheets)
+            for (int page : sheet.layout.pages())
+                if (page >= 0 && page < m_publication->pageCount() && !pages.contains(page))
+                    pages.append(page);
+        QSet<QString> published;
+        for (int page : pages)
+            for (const Doc::PageObject &o : m_publication->objectsOfPage(page))
+                published.insert(o.id);
+
+        int previousHeading = 0;
+        QSet<QString> storiesDone;
+        for (int page : pages) {
+            QVector<const Doc::PageObject *> objects;
+            for (const Doc::PageObject &o : m_publication->objectsOfPage(page))
+                if (!o.hidden && !skip.contains(o.id))
+                    objects.append(&o);
+            // Down the page in bands of a few points, then across: two columns
+            // whose tops are nearly level read left one first.
+            std::stable_sort(objects.begin(), objects.end(),
+                             [](const Doc::PageObject *a, const Doc::PageObject *b) {
+                                 const QRectF ra = a->bounds();
+                                 const QRectF rb = b->bounds();
+                                 const int ba = qFloor(ra.top() / 6.0);
+                                 const int bb = qFloor(rb.top() / 6.0);
+                                 if (ba != bb)
+                                     return ba < bb;
+                                 return ra.left() < rb.left();
+                             });
+
+            for (const Doc::PageObject *o : objects) {
+                const Text::Story *story =
+                    o->storyId.isEmpty() ? nullptr : m_publication->story(o->storyId);
+                const bool flowing = story && Doc::isTextual(o->type) && !o->path.isOn();
+                if (flowing) {
+                    if (!storiesDone.contains(o->storyId)) {
+                        storiesDone.insert(o->storyId);
+                        addStory(o->storyId, *story, published, &previousHeading);
+                    }
+                    m_flowing.insert(o->id);
+                } else if (story && Doc::isTextual(o->type)) {
+                    // Text on a path is laid out by its own code, a glyph at a
+                    // time, so the whole object is one paragraph.
+                    m_objects.insert(o->id, m_builder.addElement(
+                                                QStringLiteral("P"), m_document, QString(),
+                                                storyText(*story), QString()));
+                } else if (o->hasTable()) {
+                    const QString text = tableText(o->table);
+                    if (!text.isEmpty() && !o->decorative)
+                        m_objects.insert(o->id,
+                                         m_builder.addElement(QStringLiteral("P"), m_document,
+                                                              QString(), text, QString()));
+                } else if (!o->decorative && (o->wantsAltText() || !o->altText.isEmpty())) {
+                    const QString alt = o->altText.trimmed();
+                    if (alt.isEmpty())
+                        ++m_figuresWithoutAlt;
+                    m_objects.insert(o->id, m_builder.addElement(QStringLiteral("Figure"),
+                                                                 m_document, alt));
+                }
+                if (links && !o->link.isEmpty())
+                    m_links.insert(o->id, m_builder.addElement(
+                                              QStringLiteral("Link"), m_document,
+                                              o->linkTooltip.isEmpty()
+                                                  ? Doc::linkDescription(o->link)
+                                                  : o->linkTooltip));
+                if (forms && o->form.isSet())
+                    m_forms.insert(o->id, m_builder.addElement(
+                                              QStringLiteral("Form"), m_document,
+                                              o->form.tooltip.isEmpty() ? o->form.name
+                                                                        : o->form.tooltip));
+            }
+        }
+    }
+
+    void beginObject(const Doc::PageObject &object, bool fromMaster) override
+    {
+        m_mode = Mode::None;
+        if (fromMaster) {
+            m_builder.beginArtifact();
+            m_mode = Mode::Marked;
+            return;
+        }
+        if (m_flowing.contains(object.id)) {
+            m_mode = Mode::Lines;
+            return;
+        }
+        const int element = m_objects.value(object.id, -1);
+        if (element >= 0)
+            m_builder.beginElementContent(element);
+        else
+            m_builder.beginArtifact();
+        m_mode = Mode::Marked;
+    }
+
+    void endObject(const Doc::PageObject &) override
+    {
+        if (m_mode == Mode::Marked)
+            m_builder.endMarkedContent();
+        m_mode = Mode::None;
+    }
+
+    void beginLine(const Doc::PageObject &frame, const Text::Line &line) override
+    {
+        if (m_mode != Mode::Lines)
+            return;
+        const int element = m_paragraphs.value({frame.storyId, line.paragraph}, -1);
+        if (element >= 0)
+            m_builder.beginElementContent(element);
+    }
+
+    void endLine(const Doc::PageObject &) override
+    {
+        if (m_mode == Mode::Lines)
+            m_builder.endMarkedContent();
+    }
+
+private:
+    void addStory(const QString &storyId, const Text::Story &story,
+                  const QSet<QString> &published, int *previousHeading)
+    {
+        // Only the paragraphs that are on a page in this file: a page range
+        // that stops half way through a story stops its structure there too.
+        QSet<int> shown;
+        const Text::Result &flow = m_publication->layoutFor(storyId);
+        for (const QString &frame : story.frames) {
+            if (!published.contains(frame))
+                continue;
+            if (const Text::FrameResult *mine = flow.frame(frame))
+                for (const Text::Line &line : mine->lines)
+                    shown.insert(line.paragraph);
+        }
+        const Text::StyleSheet &styles = m_publication->textStyles();
+        for (int i = 0; i < story.paragraphs.size(); ++i) {
+            const Text::Paragraph &paragraph = story.paragraphs.at(i);
+            if (!shown.contains(i) || paragraph.text.trimmed().isEmpty())
+                continue;
+            int level = Content::headingLevel(paragraph.style);
+            QString type = QStringLiteral("P");
+            if (level > 0) {
+                // PDF/UA: the first heading is H1 and no level is skipped on
+                // the way down, whatever the styles are called.
+                level = qMin(level, *previousHeading + 1);
+                *previousHeading = level;
+                type = QStringLiteral("H%1").arg(level);
+            }
+            const QString lang = pdfLanguage(
+                styles.resolve(story, paragraph, paragraph.formatAt(0)).language);
+            m_paragraphs.insert({storyId, i},
+                                m_builder.addElement(type, m_document, QString(), paragraph.text,
+                                                     lang == m_language ? QString() : lang));
+        }
+    }
+
+    static QString storyText(const Text::Story &story)
+    {
+        QStringList lines;
+        for (const Text::Paragraph &paragraph : story.paragraphs)
+            lines << paragraph.text;
+        return lines.join(QLatin1Char('\n')).trimmed();
+    }
+
+    /** A table read row by row, a cell at a time. */
+    static QString tableText(const Content::Table &table)
+    {
+        QStringList rows;
+        for (const QVector<Content::Cell> &row : table.cells) {
+            QStringList cells;
+            for (const Content::Cell &cell : row) {
+                const QString text = cell.text().simplified();
+                if (!text.isEmpty())
+                    cells << text;
+            }
+            if (!cells.isEmpty())
+                rows << cells.join(QStringLiteral("; "));
+        }
+        return rows.join(QLatin1Char('\n'));
+    }
+
+    enum class Mode { None, Marked, Lines };
+
+    PdfBuilder &m_builder;
+    const Doc::Publication *m_publication;
+    QString m_language;
+    int m_document = -1;
+    int m_figuresWithoutAlt = 0;
+    QSet<QString> m_flowing;
+    QHash<QString, int> m_objects;
+    QHash<QPair<QString, int>, int> m_paragraphs;
+    QHash<QString, int> m_links;
+    QHash<QString, int> m_forms;
+    Mode m_mode = Mode::None;
+};
 
 PdfResult publishOne(const Doc::Publication *publication, const Job &job,
                      const PdfOptions &options, const QString &path,
@@ -686,6 +953,20 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
     Ink::Context ink = sheetJob.inkContext(source, plate);
     builder.setInk(ink);
 
+    // Tagged PDF (JAN-1087): the structure goes in before the first page.
+    const bool tagged = options.tagged && !isPdfX(options.profile);
+    builder.setTagged(tagged);
+    PdfTagger tagger(builder, source);
+    if (tagged) {
+        QSet<QString> skip;
+        if (sheetJob.selectionOnly && !selection.isEmpty())
+            for (int page = 0; page < source->pageCount(); ++page)
+                for (const Doc::PageObject &o : source->objectsOfPage(page))
+                    if (!selection.contains(o.id))
+                        skip.insert(o.id);
+        tagger.build(sheets, skip, options.links, options.forms);
+    }
+
     // The trim and the bleed are the same on every sheet of a job, so they are
     // worked out once from the first.
     const double bleed = sheetJob.printBleed ? source->setup().bleed : 0.0;
@@ -721,6 +1002,7 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
     // claiming a conformance it does not have, so for those profiles a placed
     // PDF is drawn, as it has been all along.
     PassThrough::Forms forms(builder.writer());
+    forms.setStripMarkedContent(options.tagged && !isPdfX(options.profile));
     const bool allowPassThrough = options.passThrough && !isPdfX(options.profile);
     PassThroughHook hook;
     if (allowPassThrough) {
@@ -779,7 +1061,8 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
         // carrying the spot registry, and a sheet drawn without it has had
         // its spot inks flattened before the writer ever sees them.
         const Ink::Context pageInk = builder.ink();
-        paintSheet(*painter, source, sheetJob, sheet, selection, &pageInk, hook);
+        paintSheet(*painter, source, sheetJob, sheet, selection, &pageInk, hook,
+                   tagged ? &tagger : nullptr);
         builder.endPage();
 
         if (!options.forms && !options.links)
@@ -967,8 +1250,28 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
     for (const Annotated &entry : annotated) {
         const Doc::PageObject &object = entry.object;
         Pdf::Ref ref = 0;
+        // In a tagged file every annotation belongs to an element — Form for
+        // a field, Link for a link — and says which by `/StructParent`.
+        int key = -1;
+        QList<QPair<QString, Pdf::Value>> structParent;
+        if (tagged) {
+            int element = -1;
+            if (options.forms && object.form.isSet())
+                element = tagger.formElement(object.id);
+            else if (options.links && !object.link.isEmpty()) {
+                element = tagger.linkElement(object.id);
+                if (element < 0)
+                    element = tagger.addLateLink(object.linkTooltip.isEmpty()
+                                                     ? Doc::linkDescription(object.link)
+                                                     : object.linkTooltip);
+            }
+            key = builder.annotationKey(element, entry.sheet);
+            if (key >= 0)
+                structParent.append({QStringLiteral("StructParent"), Pdf::integer(key)});
+        }
         if (options.forms && object.form.isSet()) {
-            ref = writeFormField(writer, object, entry.inPdf, pageRefs.value(entry.sheet), 0);
+            ref = writeFormField(writer, object, entry.inPdf, pageRefs.value(entry.sheet), 0,
+                                 structParent);
             if (ref)
                 allFields.append(Pdf::reference(ref));
         } else if (options.links && !object.link.isEmpty()) {
@@ -982,8 +1285,13 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
                                                          QString::number(page))
                                          : QString();
             }
-            ref = writeLink(writer, resolved, entry.inPdf, linkTargets);
+            // PDF/UA 7.18.5: a link says where it goes in words.
+            if (tagged && resolved.linkTooltip.isEmpty())
+                resolved.linkTooltip = Doc::linkDescription(object.link);
+            ref = writeLink(writer, resolved, entry.inPdf, linkTargets, structParent);
         }
+        if (key >= 0)
+            builder.setAnnotation(key, ref);
         if (ref)
             annotationsPerPage[entry.sheet].append(Pdf::reference(ref));
     }
@@ -1006,11 +1314,18 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
     if (metadata.title.isEmpty())
         metadata.title = source->name();
     const Pdf::Ref xmp = writer.addStream(
-        xmpPacket(metadata, producer, now),
+        xmpPacket(metadata, producer, now, builder.isTagged()),
         {{QStringLiteral("Type"), Pdf::name(QStringLiteral("Metadata"))},
          {QStringLiteral("Subtype"), Pdf::name(QStringLiteral("XML"))}},
         false);
     catalogue.append({QStringLiteral("Metadata"), Pdf::reference(xmp)});
+    if (tagged) {
+        catalogue.append({QStringLiteral("Lang"), Pdf::textString(tagger.language())});
+        // PDF/UA 7.1: the window shows the title, not the file name.
+        catalogue.append({QStringLiteral("ViewerPreferences"),
+                          Pdf::dictionary({{QStringLiteral("DisplayDocTitle"),
+                                            Pdf::boolean(true)}})});
+    }
 
     QList<QPair<QString, Pdf::Value>> info{
         {QStringLiteral("Title"), Pdf::textString(metadata.title)},
@@ -1041,6 +1356,16 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
     file.close();
 
     // What the author needs to be told.
+    if (tagged && tagger.figuresWithoutAlt() > 0)
+        result.warnings << QStringLiteral(
+            "%1 picture%2 or graphic%2 %3 no alt text, so a screen reader has nothing to say "
+            "for %4. Preflight lists them; Format ▸ Alt Text… fixes them.")
+                               .arg(tagger.figuresWithoutAlt())
+                               .arg(tagger.figuresWithoutAlt() == 1 ? QString() : QStringLiteral("s"))
+                               .arg(tagger.figuresWithoutAlt() == 1 ? QStringLiteral("has")
+                                                                    : QStringLiteral("have"))
+                               .arg(tagger.figuresWithoutAlt() == 1 ? QStringLiteral("it")
+                                                                    : QStringLiteral("them"));
     if (!carriesTransparency(options.profile) && builder.usedTransparency())
         result.warnings << QStringLiteral(
             "%1 cannot carry transparency, so the transparent objects were flattened "

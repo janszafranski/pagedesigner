@@ -853,6 +853,15 @@ PdfChoice publishPdf(QWidget *parent, Doc::Publication *publication, const Out::
     forms->setObjectName(QStringLiteral("pdfForms"));
     forms->setChecked(options.forms);
     optionsForm->addRow(QString(), forms);
+    auto *tagged = new QCheckBox(QStringLiteral("Tagged for screen readers (accessible PDF)"),
+                                 optionsPage);
+    tagged->setObjectName(QStringLiteral("pdfTagged"));
+    tagged->setChecked(options.tagged);
+    tagged->setToolTip(QStringLiteral(
+        "Headings, paragraphs and pictures marked up in reading order, with each "
+        "picture's alt text and the document's language — what a screen reader "
+        "needs. Not in the PDF/X profiles, which are for a press."));
+    optionsForm->addRow(QString(), tagged);
     auto *passThrough = new QCheckBox(
         QStringLiteral("Pass a placed PDF through, rather than drawing it"), optionsPage);
     passThrough->setObjectName(QStringLiteral("pdfPassThrough"));
@@ -906,6 +915,8 @@ PdfChoice publishPdf(QWidget *parent, Doc::Publication *publication, const Out::
         seconds->setEnabled(!x);
         transition->setEnabled(!x);
         forms->setEnabled(!x);
+        tagged->setEnabled(!x);
+        tagged->setChecked(suggested.tagged);
         if (x) {
             slideshow->setChecked(false);
             forms->setChecked(false);
@@ -944,6 +955,7 @@ PdfChoice publishPdf(QWidget *parent, Doc::Publication *publication, const Out::
     choice.options.bookmarks = bookmarks->isChecked();
     choice.options.links = links->isChecked();
     choice.options.forms = forms->isChecked();
+    choice.options.tagged = tagged->isChecked() && !Out::isPdfX(choice.options.profile);
     choice.options.passThrough = passThrough->isChecked();
     choice.options.slideshow = slideshow->isChecked();
     choice.options.slideSeconds = seconds->value();
