@@ -4663,6 +4663,7 @@ void MainWindow::connectActions()
     wire(QStringLiteral("file.import.picture"), [this] { insertPicture(); });
     wire(QStringLiteral("file.import.pdf"), [this] { placePdf(); });
     wire(QStringLiteral("file.publication-setup"), [this] { publicationSetupDialog(); });
+    wire(QStringLiteral("file.resize-publication"), [this] { resizePublicationDialog(); });
     wire(QStringLiteral("file.layout-guides"), [this] {
         if (Dialogs::layoutGuides(this, m_publication, m_undo))
             refreshStatusBar();
@@ -7006,6 +7007,69 @@ void MainWindow::publicationSetupDialog()
                      .arg(Doc::Impose::modeName(m_publication->setup().imposition))
                      .arg(imposed.paperCount())
                      .arg(imposed.paperCount() == 1 ? QString() : QStringLiteral("s")));
+}
+
+void MainWindow::resizePublicationDialog()
+{
+    if (!m_publication || !m_undo)
+        return;
+    const Dialogs::ResizeChoice choice = Dialogs::resizePublication(this, m_publication);
+    if (!choice.ok)
+        return;
+
+    const auto said = [&](const Doc::Publication::ResizeResult &r) {
+        QString text = QStringLiteral("Resized to %1: everything at %2%")
+                           .arg(choice.sizeName)
+                           .arg(qRound(r.scale * 100));
+        text += r.offset.isNull() ? QStringLiteral(".") : QStringLiteral(", centred.");
+        if (r.stretched > 0)
+            text += QStringLiteral(" %1 that ran edge to edge %2 stretched to the new edges.")
+                        .arg(r.stretched == 1 ? QStringLiteral("One background or band")
+                                              : QStringLiteral("%1 backgrounds and bands")
+                                                    .arg(r.stretched),
+                             r.stretched == 1 ? QStringLiteral("was")
+                                              : QStringLiteral("were"));
+        return text;
+    };
+
+    if (!choice.copy) {
+        m_undo->begin();
+        const Doc::Publication::ResizeResult r =
+            m_publication->resizePublication(choice.size, choice.stockId);
+        m_undo->commit(QStringLiteral("Resize Publication"));
+        m_undo->breakMerge();
+        m_canvas->zoomToDefault();
+        refreshTitle();
+        refreshStatusBar();
+        showHint(said(r));
+        return;
+    }
+
+    // The copy is the whole publication — pictures, stories, styles — through
+    // the same JSON undo and saving use, so nothing can be left behind, and it
+    // has no file yet: Ctrl+S in its window asks where, and cannot overwrite
+    // the original (JAN-1082's "the copy option leaves the original
+    // untouched").
+    auto *target = new MainWindow();
+    target->setAttribute(Qt::WA_DeleteOnClose);
+    target->resize(size());
+    auto *copy = new Doc::Publication(target);
+    QString error;
+    if (!copy->loadJson(m_publication->toJson(), &error)) {
+        delete target;
+        showHint(QStringLiteral("Could not copy the publication: %1").arg(error));
+        return;
+    }
+    const QString base = m_publication->filePath().isEmpty()
+        ? m_publication->name()
+        : QFileInfo(m_publication->filePath()).completeBaseName();
+    copy->setName(QStringLiteral("%1 (%2)").arg(base, choice.sizeName));
+    copy->setFilePath(QString());
+    const Doc::Publication::ResizeResult r = copy->resizePublication(choice.size, choice.stockId);
+    copy->setModified(true);
+    target->adopt(copy);
+    target->show();
+    target->showHint(said(r) + QStringLiteral(" This is a copy; the original is unchanged."));
 }
 
 // ------------------------------------------------------- masters and fields

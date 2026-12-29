@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QSizeF>
 #include <QString>
 #include <QStringList>
 
@@ -37,6 +38,25 @@ QString pictureFilter();
 /** §14.2 Publication Setup: the publication type, the stock size, orientation,
  *  facing and dual master pages, bleed, and the margins. */
 bool publicationSetup(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
+/** What §14.44 Resize Publication was asked for. The dialog changes
+ *  nothing itself: making a copy means a new window, which is the main
+ *  window's to open. */
+struct ResizeChoice
+{
+    bool ok = false;
+    QSizeF size;      // points
+    /** The paper size it came from, or empty for a custom size. */
+    QString stockId;
+    /** "A5", "Letter" or "210 × 210 mm" — what the copy is named after. */
+    QString sizeName;
+    /** Open a resized copy and leave this publication as it is. */
+    bool copy = true;
+};
+
+/** §14.44 Resize Publication (JAN-1082): the new size, and whether to change
+ *  this publication or make a copy. */
+ResizeChoice resizePublication(QWidget *parent, const Doc::Publication *publication);
 
 /** §14.3 Layout Guides: the margin, row and column guides, and the two grids
  *  they are measured against. */

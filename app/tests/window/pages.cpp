@@ -5,6 +5,7 @@
 #include "WindowTest.h"
 
 #include <QMenu>
+#include <QRadioButton>
 
 namespace {
 
@@ -1389,6 +1390,94 @@ void PageSetupDialogRow::theLayoutGuidesAndSetupDialogsAreReachable()
     orientation->click();
     QApplication::processEvents();
     QVERIFY(w.publication()->setup().isLandscape());
+}
+
+// §14.44 Resize Publication (JAN-1082)
+class ResizePublicationRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void resizePublicationMakesACopyOrChangesThisOne();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(ResizePublicationRow, "pages/ResizePublicationRow", 675, 1);
+
+void ResizePublicationRow::resizePublicationMakesACopyOrChangesThisOne()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *original = w.publication();
+    const QString rect = addRect(original, QRectF(100, 100, 200, 100));
+    original->setModified(false);
+    const QJsonObject before = original->toJson();
+    const QSizeF a4 = original->setup().size();
+
+    QAction *resize = w.action(QStringLiteral("file.resize-publication"));
+    QVERIFY(resize);
+    QVERIFY(resize->isEnabled());
+    QCOMPARE(resize->text(), QStringLiteral("Resize Publication…"));
+
+    // Choose a size and answer the dialog the way a person would.
+    const auto answer = [&](const QString &stockId, bool landscape, bool copy) {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("resizePublicationDialog"));
+        QVERIFY(dialog);
+        auto *stock = dialog->findChild<QComboBox *>(QStringLiteral("resizeStock"));
+        QVERIFY(stock);
+        if (landscape)
+            dialog->findChild<QRadioButton *>(QStringLiteral("resizeLandscape"))->setChecked(true);
+        stock->setCurrentIndex(stock->findData(stockId));
+        dialog->findChild<QRadioButton *>(QString::fromLatin1(copy ? "resizeCopy" : "resizeThis"))
+            ->setChecked(true);
+        auto *summary = dialog->findChild<QLabel *>(QStringLiteral("resizeSummary"));
+        QVERIFY(summary && summary->text().startsWith(QStringLiteral("Everything is scaled")));
+        dialog->accept();
+    };
+
+    // The copy is the default, and it leaves this publication exactly as it
+    // was: not one byte of it changes and it is not even marked modified.
+    const QWidgetList tops = QApplication::topLevelWidgets();
+    const QSet<QWidget *> windowsBefore(tops.cbegin(), tops.cend());
+    QTimer::singleShot(0, &w, [&] { answer(QStringLiteral("letter"), true, true); });
+    resize->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.publication(), original);
+    QCOMPARE(original->toJson(), before);
+    QVERIFY(!original->isModified());
+
+    MainWindow *copyWindow = nullptr;
+    for (QWidget *top : QApplication::topLevelWidgets())
+        if (!windowsBefore.contains(top))
+            if (auto *mw = qobject_cast<MainWindow *>(top))
+                copyWindow = mw;
+    QVERIFY2(copyWindow, "no window opened for the copy");
+    QScopedPointer<MainWindow> closeCopy(copyWindow);
+    Publication *copy = copyWindow->publication();
+    QVERIFY(copy != original);
+    QCOMPARE(copy->setup().size(), QSizeF(792, 612));
+    QCOMPARE(copy->setup().stockId, QStringLiteral("letter"));
+    QVERIFY(copy->filePath().isEmpty());
+    QVERIFY(copy->isModified());
+    QVERIFY2(copy->name().endsWith(QStringLiteral("(Letter landscape)")),
+             qPrintable(copy->name()));
+    const PageObject *scaled = copy->object(rect);
+    QVERIFY(scaled);
+    QVERIFY(qAbs(scaled->box.width() / scaled->box.height() - 2.0) < 1e-9);
+    QVERIFY(qAbs(scaled->box.width() - 200 * 612 / a4.height()) < 1e-6);
+
+    // "Resize this publication" changes it in place, as one undo entry.
+    QTimer::singleShot(0, &w, [&] { answer(QStringLiteral("a5"), false, false); });
+    resize->trigger();
+    QApplication::processEvents();
+    QCOMPARE(w.publication(), original);
+    QCOMPARE(original->setup().stockId, QStringLiteral("a5"));
+    QVERIFY(original->object(rect)->box.width() < 150);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Resize Publication"));
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(original->setup().size(), a4);
+    QCOMPARE(original->object(rect)->box, QRectF(100, 100, 200, 100));
 }
 
 // a long publication, still responsive
