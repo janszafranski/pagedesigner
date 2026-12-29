@@ -5,6 +5,7 @@
 #include "PdfPassThrough.h"
 #include "../ui/Render.h"
 
+#include <QBuffer>
 #include <QDateTime>
 #include <QFile>
 #include <QDir>
@@ -936,7 +937,21 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
         return result;
     }
 
-    QFile file(path);
+    // A protected file is made in memory and only its encrypted form is
+    // written, so the unprotected bytes never reach the disk (JAN-1088).
+    const bool encrypted = options.security.isSet();
+    if (encrypted && isPdfX(options.profile)) {
+        result.error = QStringLiteral("%1 does not allow a password: PDF/X forbids encryption")
+                           .arg(pdfProfileName(options.profile));
+        return result;
+    }
+    if (encrypted && !pdfEncryptionSupported()) {
+        result.error = pdfEncryptionUnsupportedReason();
+        return result;
+    }
+    QFile disk(path);
+    QBuffer memory;
+    QIODevice &file = encrypted ? static_cast<QIODevice &>(memory) : disk;
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         result.error = QStringLiteral("%1 could not be opened for writing: %2")
                            .arg(path, file.errorString());
@@ -1354,6 +1369,8 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
         return result;
     }
     file.close();
+    if (encrypted && !encryptPdf(memory.data(), options.security, path, &result.error))
+        return result;
 
     // What the author needs to be told.
     if (tagged && tagger.figuresWithoutAlt() > 0)
@@ -1371,6 +1388,11 @@ PdfResult publishOne(const Doc::Publication *publication, const Job &job,
             "%1 cannot carry transparency, so the transparent objects were flattened "
             "against what was behind them.")
                                .arg(pdfProfileName(options.profile));
+    if (encrypted && !options.security.permissionsPassword.isEmpty()
+        && options.security.permissionsPassword == options.security.openPassword)
+        result.warnings << QStringLiteral(
+            "The permissions password is the same as the password to open the file, so "
+            "anyone who can open it can also print, copy and edit it.");
     if (!result.spotInks.isEmpty() && options.profile == PdfProfile::Screen)
         result.warnings << QStringLiteral(
             "The spot inks %1 are in the file as separation colour spaces. A screen "

@@ -14156,7 +14156,7 @@
       "window": "Publish PDF",
       "openedFrom": "File menu",
       "phase": "P8",
-      "shape": "profiles including PDF/X-1, X-1a, X-3, X-4, X-5; bookmarks; slideshow; forms; Tagged for screen readers, on for every profile but the PDF/X ones (JAN-1087): a structure tree in reading order with headings from the paragraph styles, figures with their alt text, links and fields, the document language, and the master page and decoration as artifacts"
+      "shape": "profiles including PDF/X-1, X-1a, X-3, X-4, X-5; bookmarks; slideshow; forms; Tagged for screen readers, on for every profile but the PDF/X ones (JAN-1087): a structure tree in reading order with headings from the paragraph styles, figures with their alt text, links and fields, the document language, and the master page and decoration as artifacts; a Security tab (JAN-1088) with a password to open and a permissions password that can withhold printing, copying and editing, AES-256 (PDF 2.0, revision 6) through libqpdf, never saved, greyed out with the reason for the PDF/X profiles, which forbid encryption"
     },
     {
       "section": "14.24",

@@ -698,9 +698,10 @@ class PublishRow : public WindowTest
 
 private Q_SLOTS:
     void theWindowPublishesAPressReadyPdf();
+    void thePublishDialogHasAPasswordExceptForPdfX();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(PublishRow, "output/PublishRow", 1940, 1);
+PAGEDESIGNER_WINDOW_ROW_GROUP(PublishRow, "output/PublishRow", 1940, 2);
 
 void PublishRow::theWindowPublishesAPressReadyPdf()
 {
@@ -746,6 +747,66 @@ void PublishRow::theWindowPublishesAPressReadyPdf()
     QVERIFY(pdf.startsWith("%PDF-1.6"));
     QVERIFY(pdf.contains("/TrimBox"));
     QVERIFY(pdf.contains("OutputIntent"));
+}
+
+void PublishRow::thePublishDialogHasAPasswordExceptForPdfX()
+{
+    // JAN-1088: a Security tab with a password to open and a permissions
+    // password; the permissions are only live with the second, and the PDF/X
+    // profiles grey the whole tab out and say why.
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Doc::Publication *p = w.publication();
+
+    bool seen = false;
+    QTimer::singleShot(0, &w, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog || dialog->objectName() != QLatin1String("publishPdfDialog"))
+            return;
+        const auto done = qScopeGuard([dialog] { dialog->reject(); });
+        auto *tabs = dialog->findChild<QTabWidget *>(QStringLiteral("pdfTabs"));
+        auto *page = dialog->findChild<QWidget *>(QStringLiteral("pdfSecurity"));
+        auto *open = dialog->findChild<QLineEdit *>(QStringLiteral("pdfOpenPassword"));
+        auto *owner = dialog->findChild<QLineEdit *>(QStringLiteral("pdfPermissionsPassword"));
+        auto *print = dialog->findChild<QCheckBox *>(QStringLiteral("pdfAllowPrinting"));
+        auto *copy = dialog->findChild<QCheckBox *>(QStringLiteral("pdfAllowCopying"));
+        auto *edit = dialog->findChild<QCheckBox *>(QStringLiteral("pdfAllowEditing"));
+        auto *show = dialog->findChild<QCheckBox *>(QStringLiteral("pdfShowPasswords"));
+        auto *why = dialog->findChild<QLabel *>(QStringLiteral("pdfSecurityWhy"));
+        auto *profile = dialog->findChild<QComboBox *>(QStringLiteral("pdfProfile"));
+        if (!tabs || !page || !open || !owner || !print || !copy || !edit || !show || !why
+            || !profile)
+            return;
+        if (tabs->tabText(tabs->indexOf(page)) != QLatin1String("Security"))
+            return;
+        if (!Out::pdfEncryptionSupported()) {
+            seen = !open->isEnabled() && why->text().contains(QStringLiteral("qpdf"));
+            return;
+        }
+        // Standard or Press, which is where the dialog opens.
+        if (!open->isEnabled() || !owner->isEnabled() || open->echoMode() != QLineEdit::Password)
+            return;
+        if (print->isEnabled() || copy->isEnabled() || edit->isEnabled())
+            return;
+        owner->setText(QStringLiteral("harbour master"));
+        if (!print->isEnabled() || !copy->isEnabled() || !edit->isEnabled())
+            return;
+        show->setChecked(true);
+        if (open->echoMode() != QLineEdit::Normal || owner->echoMode() != QLineEdit::Normal)
+            return;
+        profile->setCurrentIndex(profile->findData(int(Out::PdfProfile::X4)));
+        if (open->isEnabled() || owner->isEnabled() || print->isEnabled())
+            return;
+        if (!why->text().contains(QStringLiteral("PDF/X")))
+            return;
+        profile->setCurrentIndex(profile->findData(int(Out::PdfProfile::Screen)));
+        seen = open->isEnabled() && print->isEnabled();
+    });
+    const OutputDialogs::PdfChoice choice =
+        OutputDialogs::publishPdf(&w, p, Out::Job::composite(), {});
+    QVERIFY2(seen, "the Security tab did not behave");
+    QVERIFY(!choice.accepted);
 }
 
 #include "output.moc"

@@ -166,6 +166,8 @@ set(APP_SOURCES
     src/out/PdfRead.cpp
     src/out/PdfRead.h
     src/out/PdfDevice.cpp
+    src/out/PdfEncrypt.cpp
+    src/out/PdfEncrypt.h
     src/out/PdfExport.cpp
     src/out/PdfExport.h
     src/out/PdfDevice.h
@@ -413,6 +415,21 @@ else()
     message(STATUS "AI keys: QtKeychain not found, no keyring for an AI key\n"
                    "   Arch/CachyOS:  sudo pacman -S --needed qtkeychain-qt6\n"
                    "   Debian/Ubuntu: sudo apt install qtkeychain-qt6-dev")
+endif()
+
+# -------------------------------------------------------------------- qpdf
+# A password on a published PDF (JAN-1088): AES-256, revision 6, written by
+# libqpdf (Apache-2.0). Optional like the rest — a build without it greys the
+# Publish PDF dialog's Security tab out and names the package.
+find_package(qpdf CONFIG QUIET)
+if(qpdf_FOUND)
+    message(STATUS "PDF passwords: libqpdf ${qpdf_VERSION}")
+    target_link_libraries(pagedesigner-core PRIVATE qpdf::libqpdf)
+    target_compile_definitions(pagedesigner-core PRIVATE PAGEDESIGNER_HAVE_QPDF)
+else()
+    message(STATUS "PDF passwords: libqpdf not found, a PDF cannot be given a password\n"
+                   "   Arch/CachyOS:  sudo pacman -S --needed qpdf\n"
+                   "   Debian/Ubuntu: sudo apt install libqpdf-dev")
 endif()
 
 # ----------------------------------------------------------------- qt dbus

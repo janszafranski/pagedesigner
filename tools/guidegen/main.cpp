@@ -727,6 +727,20 @@ void assetsAndTemplates(Guide &g)
         "text, the document's language, and the master page's running heads and "
         "page numbers marked as page furniture. The box is on the Options tab."));
 
+    g.section(QStringLiteral("A PDF with a password"));
+    g.prose(QStringLiteral(
+        "The <b>Security</b> tab of <b>File ▸ Export ▸ PDF</b> protects the file. A "
+        "<i>password to open</i> is asked for before anything in it can be read. A "
+        "<i>permissions password</i> lets you untick <i>Allow printing</i>, <i>Allow "
+        "copying text and pictures</i> and <i>Allow editing</i>; whoever opens the file "
+        "without that password gets only what is ticked, and filling in its form fields "
+        "is always allowed. Use either password or both. The file is encrypted with "
+        "AES-256, the PDF 2.0 standard, which Okular, Firefox, Chrome and Acrobat all "
+        "open. The passwords are not saved anywhere, the publication included, so "
+        "keep a note of them. The PDF/X profiles cannot have a password, because the "
+        "standards forbid encryption: a press has to be able to open the file. For "
+        "those profiles the tab is greyed out and says why."));
+
     g.section(QStringLiteral("PagePlus templates"));
     g.prose(QStringLiteral(
         "Jan's PagePlus X8 Premium Template Pack is offered in the Startup Assistant "

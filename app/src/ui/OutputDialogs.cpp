@@ -895,6 +895,67 @@ PdfChoice publishPdf(QWidget *parent, Doc::Publication *publication, const Out::
              optionsPage));
     tabs->addTab(optionsPage, QStringLiteral("Options"));
 
+    // --- Security (JAN-1088) ---
+    auto *securityPage = new QWidget(&dialog);
+    securityPage->setObjectName(QStringLiteral("pdfSecurity"));
+    auto *securityForm = new QFormLayout(securityPage);
+    auto *securityWhy = note(QString(), securityPage);
+    securityWhy->setObjectName(QStringLiteral("pdfSecurityWhy"));
+    securityForm->addRow(securityWhy);
+    auto *securityControls = new QWidget(securityPage);
+    auto *controlsForm = new QFormLayout(securityControls);
+    controlsForm->setContentsMargins(0, 0, 0, 0);
+    auto *openPassword = new QLineEdit(securityControls);
+    openPassword->setObjectName(QStringLiteral("pdfOpenPassword"));
+    openPassword->setEchoMode(QLineEdit::Password);
+    openPassword->setPlaceholderText(QStringLiteral("None — anyone can open it"));
+    controlsForm->addRow(QStringLiteral("Password to open"), openPassword);
+    auto *permissionsPassword = new QLineEdit(securityControls);
+    permissionsPassword->setObjectName(QStringLiteral("pdfPermissionsPassword"));
+    permissionsPassword->setEchoMode(QLineEdit::Password);
+    permissionsPassword->setPlaceholderText(QStringLiteral("None — no restrictions"));
+    controlsForm->addRow(QStringLiteral("Permissions password"), permissionsPassword);
+    controlsForm->addRow(
+        QString(),
+        note(QStringLiteral("With a permissions password, whoever opens the file without it "
+                            "can only do what is ticked below. The file is encrypted with "
+                            "AES-256 (PDF 2.0)."),
+             securityControls));
+    auto *allowPrinting = new QCheckBox(QStringLiteral("Allow printing"), securityControls);
+    allowPrinting->setObjectName(QStringLiteral("pdfAllowPrinting"));
+    allowPrinting->setChecked(true);
+    controlsForm->addRow(QString(), allowPrinting);
+    auto *allowCopying = new QCheckBox(QStringLiteral("Allow copying text and pictures"),
+                                       securityControls);
+    allowCopying->setObjectName(QStringLiteral("pdfAllowCopying"));
+    allowCopying->setChecked(true);
+    controlsForm->addRow(QString(), allowCopying);
+    auto *allowEditing = new QCheckBox(QStringLiteral("Allow editing (filling in forms is always allowed)"),
+                                       securityControls);
+    allowEditing->setObjectName(QStringLiteral("pdfAllowEditing"));
+    allowEditing->setChecked(true);
+    controlsForm->addRow(QString(), allowEditing);
+    auto *showPasswords = new QCheckBox(QStringLiteral("Show the passwords"), securityControls);
+    showPasswords->setObjectName(QStringLiteral("pdfShowPasswords"));
+    controlsForm->addRow(QString(), showPasswords);
+    securityForm->addRow(securityControls);
+    tabs->addTab(securityPage, QStringLiteral("Security"));
+
+    const auto applyPermissions = [=] {
+        const bool restricted = !permissionsPassword->text().isEmpty();
+        allowPrinting->setEnabled(restricted);
+        allowCopying->setEnabled(restricted);
+        allowEditing->setEnabled(restricted);
+    };
+    QObject::connect(permissionsPassword, &QLineEdit::textChanged, &dialog,
+                     [=] { applyPermissions(); });
+    applyPermissions();
+    QObject::connect(showPasswords, &QCheckBox::toggled, &dialog, [=](bool show) {
+        const auto mode = show ? QLineEdit::Normal : QLineEdit::Password;
+        openPassword->setEchoMode(mode);
+        permissionsPassword->setEchoMode(mode);
+    });
+
     auto *summary = new QLabel(&dialog);
     summary->setObjectName(QStringLiteral("pdfSummary"));
     layout->addWidget(summary);
@@ -917,6 +978,17 @@ PdfChoice publishPdf(QWidget *parent, Doc::Publication *publication, const Out::
         forms->setEnabled(!x);
         tagged->setEnabled(!x);
         tagged->setChecked(suggested.tagged);
+        // ISO 15930 forbids encryption in every PDF/X profile.
+        const bool canEncrypt = !x && Out::pdfEncryptionSupported();
+        securityControls->setEnabled(canEncrypt);
+        securityWhy->setText(
+            !Out::pdfEncryptionSupported()
+                ? Out::pdfEncryptionUnsupportedReason()
+                : x ? QStringLiteral("%1 cannot have a password: the PDF/X standards forbid "
+                                     "encryption, because a press has to be able to open "
+                                     "the file. Choose another profile to protect it.")
+                          .arg(Out::pdfProfileName(chosen))
+                    : QStringLiteral("Protect the file with a password."));
         if (x) {
             slideshow->setChecked(false);
             forms->setChecked(false);
@@ -961,6 +1033,13 @@ PdfChoice publishPdf(QWidget *parent, Doc::Publication *publication, const Out::
     choice.options.slideSeconds = seconds->value();
     choice.options.transition = Out::Transition(transition->currentData().toInt());
     choice.options.separateFiles = separateFiles->isChecked();
+    if (securityControls->isEnabled()) {
+        choice.options.security.openPassword = openPassword->text();
+        choice.options.security.permissionsPassword = permissionsPassword->text();
+        choice.options.security.allowPrinting = allowPrinting->isChecked();
+        choice.options.security.allowCopying = allowCopying->isChecked();
+        choice.options.security.allowEditing = allowEditing->isChecked();
+    }
     choice.options.title = title->text();
     choice.options.author = author->text();
     choice.options.keywords = keywords->text();

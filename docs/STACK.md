@@ -54,6 +54,7 @@ one function reporting which build this is, and the feature's own UI reads it.
 | **LittleCMS 2** | the textbook colour conversions, and the Colour panel says so | `Ink::Cms::isSupported()` |
 | **Qt D-Bus** | on Wayland, Pick from Screen still picks from the page, and from other windows only through `hyprpicker` if it is installed — the portal is the sanctioned way to sample another client's pixels there | `ScreenColour::otherWindows()` |
 | **jxrlib** | a `.wdp` places as an empty frame naming the package, instead of a picture | `Pic::JxrDecode::isSupported()` |
+| **qpdf** | the Publish PDF dialog's Security tab is greyed out and names the package, and no PDF can be given a password | `Out::pdfEncryptionSupported()` |
 
 Dictionaries, ICC profiles and ink books are system or user files and are never
 vendored — `docs/CLEAN-ROOM.md`. **jxrlib is a library and not data**, and is

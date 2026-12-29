@@ -342,7 +342,9 @@ const Recipe kTopics[] = {
      {"File ▸ Export ▸ PDF.",
       "Choose a PDF/X profile when the printer has asked for one — X-1a for "
       "flattened CMYK, X-4 when transparency should survive.",
-      "Bleed and press marks come from the publication's own setup.", nullptr},
+      "Bleed and press marks come from the publication's own setup.",
+      "To protect the file, set a password on the Security tab. The PDF/X profiles "
+      "cannot have one.", nullptr},
      "1 menu:file.export.pdf"},
     {"publish-social", "Output", "Post a page to social media",
      "file.publish.publish-to-social-media",
