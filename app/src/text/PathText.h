@@ -27,6 +27,9 @@ enum class PathKind {
     BottomCircle,
     Freehand,
     Curved,
+    /** The Curve slider's arc (JAN-1081): the text bent round a circle sized
+     *  to the text, by `PathSettings::curve`, rather than round the box. */
+    Arc,
 };
 
 QString pathKindToken(PathKind kind);
@@ -50,6 +53,17 @@ PathFit pathFitFromToken(const QString &token);
  *  `Freehand` and `Curved` are the two a person draws, so they come with
  *  their own points; the rest are derived from the box alone. */
 QPainterPath pathFor(PathKind kind, const QRectF &box, const QVector<QPointF> &points = {});
+
+/** The Curve slider's arc (JAN-1081). @a curve runs −100…100: 0 is straight,
+ *  positive bends the text up over the top of a circle and negative down round
+ *  its bottom, and ±100 takes it all the way round. The arc is exactly
+ *  @a length long, so the text keeps its size, and its middle is the top (or
+ *  the bottom) of the circle, so the text stays centred on it. @a ascent and
+ *  @a descent are the type's, for the room the letters take either side of the
+ *  line; the path comes back placed so that room is centred on @a centre, and
+ *  @a ink, when given, is set to it. */
+QPainterPath arcPath(int curve, double length, double ascent, double descent,
+                     const QPointF &centre, QRectF *ink = nullptr);
 
 /** One character placed on the path. */
 struct PlacedGlyph
@@ -75,6 +89,9 @@ struct PathLayout
     double extraSpacing = 0;
     double scale = 1.0;
     bool overflows = false;
+    /** For the Curve slider's arc, the room the bent text takes, in the
+     *  object's own coordinates — what an artistic text's box hugs. */
+    QRectF ink;
 };
 
 /** Lay @a text along @a path. @a widths is the advance of each character of

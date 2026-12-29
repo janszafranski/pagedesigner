@@ -9,6 +9,7 @@
 #include "text/TextOutline.h"
 
 #include <QInputDialog>
+#include <QSlider>
 
 // §9.9, §9.12: the frame, the story and the caret
 class TextFrameRow : public WindowTest
@@ -2947,9 +2948,119 @@ private Q_SLOTS:
     void aSideHandleScalesTheBoxWithTheType();
     void jansCoverReopensAsSeparatelySelectableObjects();
     void theTextEffectsGoOnInOneClickAndComeOffWithNone();
+    void theCurveSliderBendsTheTextBothWaysOneUndoPerDrag();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(ArtisticTextRow, "text/ArtisticTextRow", 760, 6);
+PAGEDESIGNER_WINDOW_ROW_GROUP(ArtisticTextRow, "text/ArtisticTextRow", 760, 7);
+
+void ArtisticTextRow::theCurveSliderBendsTheTextBothWaysOneUndoPerDrag()
+{
+    // JAN-1081: §9.9's Curve. The arrow on the field drops down a slider;
+    // dragging it bends the text up and then down, each drag one undo step,
+    // and the type keeps its size all the way.
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+
+    Doc::Publication *p = w.publication();
+    const QString id = p->addTextFrame(QRectF(80, 200, 320, 90), ObjectType::ArtisticText);
+    const QString storyId = p->object(id)->storyId;
+    {
+        Text::Story story = *p->story(storyId);
+        story.insert(story.begin(), QStringLiteral("CURVE ME"));
+        Text::CharFormat format;
+        format.size = 40.0;
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), format);
+        p->setStory(story);
+    }
+    p->hugArtisticText(storyId);
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    const QRectF flat = p->object(id)->box;
+
+    auto *field = w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Curve"));
+    QVERIFY(field);
+    QVERIFY(field->isVisible() && field->isEnabled());
+    QCOMPARE(field->value(), 0.0);
+    QCOMPARE(field->minimum(), -100.0);
+    QCOMPARE(field->maximum(), 100.0);
+    auto *line = field->findChild<QLineEdit *>();
+    QVERIFY(line);
+    QCOMPARE(line->actions().size(), 1);
+    line->actions().first()->trigger();
+    QApplication::processEvents();
+    auto *slider = field->findChild<QSlider *>(QStringLiteral("context:Curve slider"));
+    QVERIFY(slider);
+    QTRY_VERIFY(slider->isVisible());
+
+    // A drag is a press, a run of moves and a release.
+    const auto drag = [&](const QList<int> &steps) {
+        slider->setSliderDown(true);
+        for (int v : steps) {
+            slider->setValue(v);
+            QApplication::processEvents();
+        }
+        slider->setSliderDown(false);
+        QApplication::processEvents();
+    };
+
+    w.undoStack()->clear();
+    drag({5, 15, 30, 45, 60});
+    const Doc::PageObject *o = p->object(id);
+    QCOMPARE(o->path.kind, Text::PathKind::Arc);
+    QCOMPARE(o->path.curve, 60);
+    QCOMPARE(field->value(), 60.0);
+    QCOMPARE(w.undoStack()->count(), 1);
+    const QRectF up = o->box;
+    QVERIFY(up.height() > flat.height() * 1.5);
+    QVERIFY(qAbs(up.center().x() - flat.center().x()) < 0.5);
+    for (const Text::PlacedGlyph &glyph : p->pathTextLayout(*o).glyphs)
+        QCOMPARE(glyph.format.size, 40.0);
+    // Up: the middle letters are higher than the ends.
+    {
+        const Text::PathLayout laid = p->pathTextLayout(*o);
+        QVERIFY(laid.glyphs.at(4).position.y() < laid.glyphs.first().position.y());
+    }
+
+    // Back through straight and down, all the way round: another one step.
+    drag({40, 10, 0, -20, -60, -100});
+    o = p->object(id);
+    QCOMPARE(o->path.curve, -100);
+    QCOMPARE(w.undoStack()->count(), 2);
+    {
+        const Text::PathLayout laid = p->pathTextLayout(*o);
+        QVERIFY(laid.glyphs.at(4).position.y() > laid.glyphs.first().position.y());
+        QVERIFY(qAbs(laid.usedLength - laid.pathLength) < laid.pathLength * 0.005);
+    }
+    // The bar it is on is still §9.9's, with the bend in its field.
+    QCOMPARE(w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Curve")), field);
+
+    // Undo is the drag back to the arch, in one.
+    w.undoStack()->undo();
+    QApplication::processEvents();
+    QCOMPARE(p->object(id)->path.curve, 60);
+
+    // Typed, 0 takes the bend off and the text is a straight line again, its
+    // box back to the text's own.
+    if (QWidget *popup = slider->parentWidget())
+        popup->hide();
+    field->setValue(0);
+    QApplication::processEvents();
+    o = p->object(id);
+    QCOMPARE(o->path.kind, Text::PathKind::None);
+    QVERIFY(qAbs(o->box.width() - flat.width()) < 0.5);
+    QVERIFY(qAbs(o->box.height() - flat.height()) < 0.5);
+    // Reselected, a bent text comes up with its bend on the field.
+    field->setValue(-35);
+    w.canvas()->setSelection({});
+    QApplication::processEvents();
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    field = w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Curve"));
+    QVERIFY(field && field->isVisible());
+    QCOMPARE(field->value(), -35.0);
+}
 
 void ArtisticTextRow::theTextEffectsGoOnInOneClickAndComeOffWithNone()
 {

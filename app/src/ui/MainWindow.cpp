@@ -66,11 +66,13 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPdfDocument>
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QSlider>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QStackedWidget>
@@ -82,8 +84,10 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <utility>
 
@@ -1013,7 +1017,11 @@ void MainWindow::refreshContextToolbar()
             // is the object's own property, which makes this a selection
             // state like the six above it. With a caret in the text §9.12's
             // bar wins, which the isEditingText() test has already settled.
-            else if (one && Doc::isTextual(one->type) && one->path.isOn())
+            //
+            // Text bent by §9.9's Curve slider stays on §9.9: it is still a
+            // headline with a look, and the slider that bent it is on that bar.
+            else if (one && Doc::isTextual(one->type) && one->path.isOn()
+                     && one->path.kind != Text::PathKind::Arc)
                 id = QStringLiteral("path-text");
             // JAN-1034. The two text types' own bars, with §9.2 appended
             // below — so a selected headline has its font, size and colour on
@@ -1950,6 +1958,101 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             });
             return true;
         }
+    }
+
+    // JAN-1081: §9.9's Curve, which bends the text from straight (0) up over
+    // a circle (+) or down round one (−), all the way round at ±100. The
+    // number is typed; the arrow at its end drops down a slider to drag, and
+    // a drag is one undo step, merged by key and ended when the slider is let
+    // go. The bar is not rebuilt as it goes: bent text stays on this row.
+    if (rowId == QLatin1String("artistic-text") && label == QLatin1String("Curve")) {
+        QDoubleSpinBox *s = asSpin();
+        auto *field = s ? s->findChild<QLineEdit *>() : nullptr;
+        if (!field || !frame || frame->type != Doc::ObjectType::ArtisticText)
+            return false;
+        s->setRange(-100, 100);
+        s->setDecimals(0);
+        s->setSingleStep(5);
+        s->setKeyboardTracking(false);
+        s->setValue(frame->path.kind == Text::PathKind::Arc ? frame->path.curve : 0);
+        s->setFixedWidth(s->minimumWidth() + Tokens::px(QStringLiteral("icon"), 16));
+
+        auto *popup = new QMenu(s);
+        auto *slider = new QSlider(Qt::Horizontal, popup);
+        slider->setObjectName(QStringLiteral("context:Curve slider"));
+        slider->setRange(-100, 100);
+        slider->setPageStep(10);
+        slider->setValue(int(s->value()));
+        slider->setFixedWidth(Tokens::px(QStringLiteral("field-w-font"), 160));
+        auto *holder = new QWidgetAction(popup);
+        holder->setDefaultWidget(slider);
+        popup->addAction(holder);
+
+        // The 11px arrow §1 gives a `slide`, drawn rather than an icon file.
+        const int side = Tokens::px(QStringLiteral("icon"), 16);
+        QPixmap arrow(side, side);
+        arrow.fill(Qt::transparent);
+        {
+            QPainter p(&arrow);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(Qt::NoPen);
+            p.setBrush(s->palette().color(QPalette::Text));
+            const double w = 11.0, h = 5.5, x = (side - w) / 2.0, y = (side - h) / 2.0;
+            p.drawPolygon(QPolygonF{QPointF(x, y), QPointF(x + w, y), QPointF(x + w / 2, y + h)});
+        }
+        QAction *open = field->addAction(QIcon(arrow), QLineEdit::TrailingPosition);
+        open->setToolTip(QStringLiteral("Drag to bend the text"));
+        connect(open, &QAction::triggered, s, [s, popup, slider] {
+            const QSignalBlocker block(slider);
+            slider->setValue(int(s->value()));
+            popup->popup(s->mapToGlobal(QPoint(0, s->height())));
+        });
+
+        connect(slider, &QSlider::valueChanged, s, [s](int v) { s->setValue(v); });
+        connect(slider, &QSlider::sliderReleased, this, [this] { m_undo->breakMerge(); });
+        connect(s, &QDoubleSpinBox::valueChanged, this, [this, slider](double value) {
+            if (!slider->isSliderDown()) {
+                const QSignalBlocker block(slider);
+                slider->setValue(int(value));
+            }
+            const int curve = int(std::lround(value));
+            const QStringList targets = textFrameTargets();
+            m_undo->begin();
+            for (const QString &id : targets) {
+                const Doc::PageObject *object = m_publication->object(id);
+                if (!object || object->type != Doc::ObjectType::ArtisticText)
+                    continue;
+                // The box hugs the bent text about the same middle, so the
+                // words bend in place rather than from a corner.
+                const QPointF centre = object->box.normalized().center();
+                Doc::PageObject edited = *object;
+                edited.path.kind = curve == 0 ? Text::PathKind::None : Text::PathKind::Arc;
+                edited.path.curve = curve;
+                m_publication->updateObject(edited);
+                {
+                    // Hugging announces itself as a story change, and that
+                    // rebuilds this bar — which would delete the slider under
+                    // the pointer mid-drag. The words have not changed, only
+                    // the box, and the update below says so.
+                    const QSignalBlocker quiet(m_publication);
+                    m_publication->hugArtisticText(edited.storyId);
+                }
+                if (const Doc::PageObject *hugged = m_publication->object(id)) {
+                    Doc::PageObject placed = *hugged;
+                    QRectF box = placed.box.normalized();
+                    box.moveCenter(centre);
+                    placed.box = box;
+                    m_publication->updateObject(placed);
+                }
+            }
+            m_undo->commit(QStringLiteral("Curve Text"),
+                           QStringLiteral("curve-text:%1").arg(targets.join(QLatin1Char(','))));
+            // A typed value or a step is a step of its own; a drag goes on
+            // merging until the slider is let go.
+            if (!slider->isSliderDown())
+                m_undo->breakMerge();
+        });
+        return true;
     }
 
     // --- §9.1, the publication's own bar ---

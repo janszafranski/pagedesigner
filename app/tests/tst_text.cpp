@@ -115,6 +115,7 @@ private Q_SLOTS:
     void replaceAllReplacesEveryMatch();
     void placeholderTextFillsAFrameAndVariesPerObject();
     void textOnAPathPlacesEveryCharacter();
+    void theCurveSliderBendsTheTextRoundACircleSizedToIt();
     void fitToPathScalesTheTypeToTheCurve();
 
     // --- the glyph outline, and Convert to Curves on text ---
@@ -1844,6 +1845,91 @@ void TestText::placeholderTextFillsAFrameAndVariesPerObject()
     // And it flows: the generated text is paragraphs, not one blob.
     const Story story = Story::fromPlainText(QStringLiteral("s1"), tallFrame);
     QVERIFY(story.paragraphCount() > 3);
+}
+
+void TestText::theCurveSliderBendsTheTextRoundACircleSizedToIt()
+{
+    // JAN-1081. The arc is as long as the text, whatever the bend, and its
+    // middle is the top of the circle going up and the bottom going down.
+    const double length = 2 * M_PI * 50; // a radius of 50 at full bend
+    for (int curve : {1, 25, 50, 100, -1, -25, -50, -100}) {
+        QRectF ink;
+        const QPainterPath arc = arcPath(curve, length, 10, 3, QPointF(0, 0), &ink);
+        QVERIFY2(qAbs(arc.length() - length) < length * 0.005, qPrintable(QString::number(curve)));
+        const QPointF start = arc.pointAtPercent(0), middle = arc.pointAtPercent(0.5);
+        if (curve > 0)
+            QVERIFY(middle.y() < start.y() - 1e-6);
+        else
+            QVERIFY(middle.y() > start.y() + 1e-6);
+        // The room is centred where it was asked to be, and holds the line.
+        QVERIFY(qAbs(ink.center().x()) < 1e-6 && qAbs(ink.center().y()) < 1e-6);
+        QVERIFY(ink.contains(arc.boundingRect()));
+    }
+    // All the way round, the ends meet and the circle is the text's.
+    const QPainterPath full = arcPath(100, length, 10, 3, QPointF(0, 0));
+    QVERIFY(QLineF(full.pointAtPercent(0), full.pointAtPercent(1)).length() < 0.5);
+    QVERIFY(qAbs(full.boundingRect().width() - 100) < 0.5);
+    // Half way, a semicircle: as wide as the circle and half as tall.
+    const QRectF half = arcPath(50, length, 10, 3, QPointF(0, 0)).boundingRect();
+    QVERIFY(qAbs(half.width() - 200) < 0.5 && qAbs(half.height() - 100) < 0.5);
+    // A little bend is nearly flat, so the slider leaves 0 without a jump.
+    const QRectF slight = arcPath(1, length, 10, 3, QPointF(0, 0)).boundingRect();
+    QVERIFY(qAbs(slight.width() - length) < 1.0 && slight.height() < 5.0);
+
+    // On an artistic text object: the type keeps its size, the text is
+    // centred on the arc whatever its alignment, and the box hugs the bend
+    // about the same middle.
+    QScopedPointer<Doc::Publication> p(Doc::Publication::createDefault());
+    const QString id = p->addTextFrame(QRectF(100, 100, 300, 60), Doc::ObjectType::ArtisticText);
+    Story words = *p->storyForFrame(id);
+    words.insert(words.begin(), QStringLiteral("BENT ROUND"));
+    CharFormat size;
+    size.size = 30.0;
+    words.applyCharFormat(Range(words.begin(), words.end()), size);
+    p->setStory(words);
+    const QString storyId = p->object(id)->storyId;
+    p->hugArtisticText(storyId);
+    const QPointF centre = p->object(id)->box.center();
+
+    for (int curve : {40, -40, 100, -100}) {
+        Doc::PageObject bent = *p->object(id);
+        bent.path.kind = PathKind::Arc;
+        bent.path.curve = curve;
+        p->updateObject(bent);
+        p->hugArtisticText(storyId);
+        const Doc::PageObject *o = p->object(id);
+        QVERIFY(qAbs(o->box.center().x() - centre.x()) < 0.01);
+        const PathLayout laid = p->pathTextLayout(*o);
+        QCOMPARE(laid.glyphs.size(), 10);
+        QVERIFY(!laid.overflows);
+        // As long as the text, to Qt's measure of a curve's length.
+        QVERIFY(qAbs(laid.usedLength - laid.pathLength) < laid.pathLength * 0.005);
+        for (const PlacedGlyph &glyph : laid.glyphs)
+            QCOMPARE(glyph.format.size, 30.0);
+        // The box is the bent text's room.
+        QVERIFY(qAbs(laid.ink.width() - o->box.width()) < 0.01);
+        QVERIFY(qAbs(laid.ink.height() - o->box.height()) < 0.01);
+        // The middle of the text is at the top of the arch, or the foot of
+        // the dip: "BENT ROUND"'s space, turned least.
+        const PlacedGlyph &first = laid.glyphs.first();
+        const PlacedGlyph &mid = laid.glyphs.at(4);
+        if (curve > 0)
+            QVERIFY(mid.position.y() < first.position.y());
+        else
+            QVERIFY(mid.position.y() > first.position.y());
+        QVERIFY2(qAbs(std::remainder(mid.angle, 360.0)) < 30.0, qPrintable(QString::number(mid.angle)));
+    }
+    // Full circle: as tall as it is wide.
+    QVERIFY(qAbs(p->object(id)->box.width() - p->object(id)->box.height()) < 1.0);
+
+    // Saved, it is the same arc.
+    const Doc::PathSettings back = Doc::PathSettings::fromJson(p->object(id)->path.toJson());
+    QCOMPARE(back.kind, PathKind::Arc);
+    QCOMPARE(back.curve, -100);
+    QCOMPARE(Doc::PathSettings::fromJson(QJsonObject{{QStringLiteral("kind"), QStringLiteral("arc")},
+                                                     {QStringLiteral("curve"), 250}})
+                 .curve,
+             100);
 }
 
 void TestText::textOnAPathPlacesEveryCharacter()
