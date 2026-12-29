@@ -78,6 +78,41 @@ bool commit(Doc::Publication *publication, Doc::UndoStack *undo, const QString &
     return true;
 }
 
+/** The two alt-text controls (JAN-1087), added to @a form: the words, and
+ *  Decorative, which empties and greys the words while it is ticked. */
+struct AltFields
+{
+    QPlainTextEdit *text = nullptr;
+    QCheckBox *decorative = nullptr;
+};
+
+AltFields addAltFields(QDialog *dialog, QFormLayout *form, const QString &text, bool decorative)
+{
+    AltFields fields;
+    fields.text = new QPlainTextEdit(dialog);
+    fields.text->setObjectName(QStringLiteral("altText"));
+    fields.text->setPlaceholderText(
+        QStringLiteral("Say what the picture shows, as you would to someone on the phone."));
+    fields.text->setToolTip(QStringLiteral("Read aloud by a screen reader in place of the "
+                                           "picture, and written into a tagged PDF."));
+    fields.text->setPlainText(text);
+    fields.text->setTabChangesFocus(true);
+    fields.text->setMaximumHeight(90);
+    form->addRow(QStringLiteral("Alt text"), fields.text);
+
+    fields.decorative = new QCheckBox(QStringLiteral("Decorative — nothing to describe"), dialog);
+    fields.decorative->setObjectName(QStringLiteral("altDecorative"));
+    fields.decorative->setToolTip(QStringLiteral("A rule, a border or a flourish: a screen "
+                                                 "reader skips it and Preflight does not ask "
+                                                 "for alt text."));
+    fields.decorative->setChecked(decorative);
+    fields.text->setEnabled(!decorative);
+    QObject::connect(fields.decorative, &QCheckBox::toggled, fields.text,
+                     [edit = fields.text](bool on) { edit->setEnabled(!on); });
+    form->addRow(QString(), fields.decorative);
+    return fields;
+}
+
 /** A swatch button that opens a colour dialog. */
 QToolButton *colourButton(QWidget *parent, const QColor &initial,
                           const std::function<void(const QColor &)> &set)
@@ -307,6 +342,10 @@ bool frameProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoSt
     QObject::connect(zoom, &QDoubleSpinBox::valueChanged, &dialog, refresh);
     layout->addWidget(resolution);
 
+    auto *altForm = new QFormLayout;
+    layout->addLayout(altForm);
+    const AltFields alt = addAltFields(&dialog, altForm, object->altText, object->decorative);
+
     layout->addWidget(okCancel(&dialog));
     if (dialog.exec() != QDialog::Accepted)
         return false;
@@ -318,8 +357,68 @@ bool frameProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoSt
     settings.pan = QPointF(Units::pointsFrom(panX->value(), unit),
                            Units::pointsFrom(panY->value(), unit));
     settings.pan = Pic::clampPan(frame, natural, settings);
-    return commit(publication, undo, objectId, settings,
-                  QStringLiteral("Picture Frame Properties"));
+
+    // The frame settings and the alt text are one undo step: one dialog, one OK.
+    const Doc::PageObject *current = publication->object(objectId);
+    if (!current || !undo)
+        return false;
+    Doc::PageObject edited = *current;
+    edited.picture = settings;
+    edited.decorative = alt.decorative->isChecked();
+    edited.altText = edited.decorative ? QString() : alt.text->toPlainText().trimmed();
+    if (edited.picture.toJson() == current->picture.toJson()
+        && edited.altText == current->altText && edited.decorative == current->decorative)
+        return false;
+    undo->begin();
+    publication->updateObject(edited);
+    undo->commit(QStringLiteral("Picture Frame Properties"));
+    undo->breakMerge();
+    return true;
+}
+
+// ------------------------------------------------------- §14.46 Alt Text
+
+bool altText(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+             const QStringList &objectIds)
+{
+    if (!publication || !undo || objectIds.isEmpty())
+        return false;
+    const Doc::PageObject *first = publication->object(objectIds.first());
+    if (!first)
+        return false;
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("altTextDialog"));
+    dialog.setWindowTitle(QStringLiteral("Alt Text"));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *intro = new QLabel(
+        objectIds.size() == 1
+            ? QStringLiteral("What a screen reader says for this %1, and what a tagged PDF "
+                             "carries for it.")
+                  .arg(Doc::typeName(first->type).toLower())
+            : QStringLiteral("The same words for all %1 selected objects.")
+                  .arg(objectIds.size()),
+        &dialog);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto *form = new QFormLayout;
+    layout->addLayout(form);
+    const AltFields alt = addAltFields(&dialog, form, first->altText, first->decorative);
+    layout->addWidget(okCancel(&dialog));
+    alt.text->setFocus();
+    if (dialog.exec() != QDialog::Accepted)
+        return false;
+
+    undo->begin();
+    if (publication->setAltText(objectIds, alt.text->toPlainText(),
+                                alt.decorative->isChecked())
+        == 0) {
+        undo->abandon();
+        return false;
+    }
+    undo->commit(QStringLiteral("Alt Text"));
+    undo->breakMerge();
+    return true;
 }
 
 // ------------------------------------------------------------ §14.15 Cutout

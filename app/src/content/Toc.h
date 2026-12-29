@@ -47,6 +47,12 @@ QString indexEntryStyle(int level);
  *  to @a sheet when they are not already in it. Returns how many were added. */
 int addGeneratedStyles(Text::StyleSheet &sheet);
 
+/** The heading level a paragraph style stands for, 1…6, or 0 for a style that
+ *  is not a heading: "Title" and "Heading" are 1, "Heading 3" is 3, and
+ *  "Subtitle" and "Subheading" are 2. What a tagged PDF's H1…H6 and the
+ *  accessibility checks' "body text" are read from (JAN-1087). */
+int headingLevel(const QString &styleName);
+
 /** §14's Table of Contents dialog: which styles are headings at which level,
  *  and what the list looks like. */
 struct TocSettings

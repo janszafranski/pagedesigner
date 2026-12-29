@@ -71,6 +71,7 @@ private Q_SLOTS:
     void aBookletThatIsNotAMultipleOfFourSaysSo();
     void theProfileDecidesWhatCounts();
     void aCategoryCanBeRunOnItsOwn();
+    void theAccessibilityChecksFindWhatAReaderWouldMiss();
 
     // ----------------------------------------------------------- print
     void aPageListIsReadAndWrittenBack();
@@ -100,6 +101,7 @@ private Q_SLOTS:
     void thePdfReaderFollowsBothKindsOfCrossReference();
     void aPlacedPdfIsPassedThroughAsVectorAndNotRasterised();
     void curvedTextIsTheSameInThePdfAndAfterReopening();
+    void aTaggedPdfCarriesItsStructureInReadingOrder();
 
     // ------------------------------------------- the other ways out
     void aZipRoundTripsThroughItsOwnReader();
@@ -997,6 +999,39 @@ QString qpdfCheck(const QString &path)
                                              + process.readAllStandardError());
     return process.exitCode() == 0 ? QString() : output;
 }
+
+/** A frame of one paragraph per entry, each in the named style with @a format
+ *  over it. For the accessibility checks and the tagged PDF (JAN-1087). */
+QString textFrame(Publication *p, const QRectF &box,
+                  const QList<QPair<QString, QString>> &paragraphs,
+                  const Text::CharFormat &format = {})
+{
+    const QString frame = p->addTextFrame(box);
+    Text::Story story = *p->story(p->storyIdForFrame(frame));
+    story.paragraphs.clear();
+    for (const auto &entry : paragraphs) {
+        Text::Paragraph paragraph;
+        paragraph.style = entry.first;
+        paragraph.text = entry.second;
+        Text::Run run;
+        run.length = paragraph.text.size();
+        run.format = format;
+        paragraph.runs = {run};
+        paragraph.normalise();
+        story.paragraphs.append(paragraph);
+    }
+    p->setStory(story);
+    return frame;
+}
+
+Text::CharFormat charFormat(double size, const Ink::Colour &colour)
+{
+    Text::CharFormat format;
+    format.size = size;
+    format.colour = colour;
+    return format;
+}
+
 
 /** A publication with a heading on every page, so the bookmark and contents
  *  machinery has something to find. */
@@ -2213,6 +2248,8 @@ void TestPublish::aPlacedPdfIsPassedThroughAsVectorAndNotRasterised()
         pdf.type = ObjectType::Pdf;
         pdf.box = box;
         pdf.sourcePage = 1;
+        // Described, so the tagged export has nothing to warn about (JAN-1087).
+        pdf.altText = QStringLiteral("The prospectus cover");
         return pdf;
     };
     PageObject first = place(QRectF(40, 40, 240, 160));
@@ -2397,6 +2434,194 @@ void TestPublish::thePagesWordsAndTheJobAreWhatTheSchedulerReads()
     const QJsonObject m = o.value(QStringLiteral("media")).toArray().first().toObject();
     QCOMPARE(m.value(QStringLiteral("path")).toString(), QStringLiteral("/tmp/page-001.png"));
     QCOMPARE(m.value(QStringLiteral("alt")).toString(), words);
+}
+
+void TestPublish::theAccessibilityChecksFindWhatAReaderWouldMiss()
+{
+    // JAN-1087's acceptance: the checks fire on a test file, and each one is
+    // anchored to its object so a double-click selects it.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString photo = dir.filePath(QStringLiteral("photo.png"));
+    QImage image(600, 400, QImage::Format_RGB32);
+    image.fill(Qt::darkCyan);
+    QVERIFY(image.save(photo));
+
+    QScopedPointer<Publication> p(cleanPublication());
+    const QString undescribed =
+        p->placePicture(QRectF(mm(20), mm(70), mm(30), mm(20)), photo, true);
+    const QString described =
+        p->placePicture(QRectF(mm(60), mm(70), mm(30), mm(20)), photo, true);
+    const QString flourish =
+        p->placePicture(QRectF(mm(100), mm(70), mm(30), mm(20)), photo, true);
+    QVERIFY(!undescribed.isEmpty() && !described.isEmpty() && !flourish.isEmpty());
+    p->setAltText({described}, QStringLiteral("A harbour at dusk"), false);
+    p->setAltText({flourish}, QStringLiteral("ignored"), true);
+    QVERIFY(p->object(flourish)->altText.isEmpty()); // decorative carries no words
+    PageObject qr;
+    qr.type = ObjectType::QrCode;
+    qr.box = QRectF(mm(20), mm(180), mm(20), mm(20));
+    const QString code = p->addObject(qr);
+    // A rule is decoration until someone says otherwise: not asked about.
+    PageObject rule;
+    rule.type = ObjectType::Line;
+    rule.box = QRectF(mm(20), mm(95), mm(100), 0);
+    rule.line = Ink::Stroke::solid(Ink::Colour::grey(0.0), 1.0);
+    p->addObject(rule);
+
+    const Ink::Colour black = Ink::Colour::rgb8(0, 0, 0);
+    // #999999 on white is 2.8:1 — body text fails AA's 4.5:1.
+    const QString grey = textFrame(p.data(), QRectF(mm(20), mm(100), mm(100), mm(10)),
+                                   {{QStringLiteral("Body"), QStringLiteral("Pale words.")}},
+                                   charFormat(12, Ink::Colour::rgb8(0x99, 0x99, 0x99)));
+    // #767676 at 20pt is 4.5:1 and large text needs only 3:1 anyway.
+    textFrame(p.data(), QRectF(mm(20), mm(112), mm(100), mm(12)),
+              {{QStringLiteral("Body"), QStringLiteral("Large and fine.")}},
+              charFormat(20, Ink::Colour::rgb8(0x76, 0x76, 0x76)));
+    // White on the pale blue panel cleanPublication() puts at the top: the
+    // background is the panel, not the paper.
+    const QString onPanel = textFrame(p.data(), QRectF(mm(25), mm(25), mm(40), mm(10)),
+                                      {{QStringLiteral("Body"), QStringLiteral("On the panel.")}},
+                                      charFormat(12, Ink::Colour::rgb8(255, 255, 255)));
+    // 7pt body text is too small; a 7pt heading is not body text.
+    const QString tiny = textFrame(p.data(), QRectF(mm(20), mm(130), mm(100), mm(10)),
+                                   {{QStringLiteral("Body"), QStringLiteral("Small print.")}},
+                                   charFormat(7, black));
+    textFrame(p.data(), QRectF(mm(20), mm(145), mm(100), mm(10)),
+              {{QStringLiteral("Heading 2"), QStringLiteral("Small heading")}},
+              charFormat(7, black));
+
+    const Out::Report report =
+        Out::run(p.data(), Out::Profile::press(),
+                 {QStringLiteral("accessibility.missing-alt-text"),
+                  QStringLiteral("accessibility.low-contrast"),
+                  QStringLiteral("accessibility.small-body-text")});
+    QCOMPARE(report.checksRun, 3);
+    QMultiHash<QString, QString> found;
+    for (const Out::Issue &issue : report.issues) {
+        QCOMPARE(issue.category, QStringLiteral("Accessibility"));
+        QVERIFY2(issue.isAnchored(), qPrintable(issue.message));
+        QCOMPARE(issue.page, 0);
+        found.insert(issue.code, issue.objectId);
+    }
+    const auto codes = [&found](const char *code) {
+        const QStringList ids = found.values(QString::fromLatin1(code));
+        return QSet<QString>(ids.begin(), ids.end());
+    };
+    QCOMPARE(codes("accessibility.missing-alt-text"), (QSet<QString>{undescribed, code}));
+    QCOMPARE(codes("accessibility.low-contrast"), (QSet<QString>{grey, onPanel}));
+    QCOMPARE(found.values(QStringLiteral("accessibility.small-body-text")), QStringList{tiny});
+    QCOMPARE(report.issues.size(), 5);
+
+    // WCAG's own figures.
+    QCOMPARE(qRound(Out::contrastRatio(Qt::black, Qt::white) * 10), 210);
+    QCOMPARE(qRound(Out::contrastRatio(QColor(0x76, 0x76, 0x76), Qt::white) * 10), 45);
+
+    // Alt text and Decorative survive a save and an open.
+    QScopedPointer<Publication> reopened(new Publication);
+    QVERIFY(reopened->loadJson(p->toJson()));
+    QCOMPARE(reopened->object(described)->altText, QStringLiteral("A harbour at dusk"));
+    QVERIFY(!reopened->object(described)->decorative);
+    QVERIFY(reopened->object(flourish)->decorative);
+    QVERIFY(!reopened->object(undescribed)->decorative);
+    QVERIFY(reopened->object(undescribed)->altText.isEmpty());
+}
+
+void TestPublish::aTaggedPdfCarriesItsStructureInReadingOrder()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString photo = dir.filePath(QStringLiteral("photo.png"));
+    QImage image(600, 400, QImage::Format_RGB32);
+    image.fill(Qt::darkCyan);
+    QVERIFY(image.save(photo));
+
+    QScopedPointer<Publication> p(cleanPublication());
+    p->setName(QStringLiteral("Harbour notes"));
+    // Painted first and read last: the body sits *above* the heading in the
+    // object list, and the structure has to follow the page, not the list.
+    textFrame(p.data(), QRectF(mm(20), mm(120), mm(100), mm(30)),
+              {{QStringLiteral("Body"), QStringLiteral("The boats come in at six.")},
+               {QStringLiteral("Heading 3"), QStringLiteral("Tides")},
+               {QStringLiteral("Body"), QStringLiteral("High water is at noon.")}});
+    textFrame(p.data(), QRectF(mm(20), mm(100), mm(100), mm(12)),
+              {{QStringLiteral("Heading 1"), QStringLiteral("The harbour")}});
+    const QString picture = p->placePicture(QRectF(mm(20), mm(160), mm(40), mm(25)), photo, true);
+    p->setAltText({picture}, QStringLiteral("Fishing boats moored at dusk"), false);
+    PageObject link;
+    link.type = ObjectType::Rectangle;
+    link.box = QRectF(mm(80), mm(160), mm(30), mm(10));
+    link.fill = Ink::Fill::solid(Ink::Colour::rgb8(0x20, 0x40, 0x80));
+    link.link = QStringLiteral("https://example.invalid/tides");
+    p->addObject(link);
+
+    const QString path = dir.filePath(QStringLiteral("tagged.pdf"));
+    const Out::PdfOptions options = Out::PdfOptions::forProfile(Out::PdfProfile::Standard);
+    QVERIFY(options.tagged);
+    const Out::PdfResult result = Out::publishPdf(p.data(), Out::Job::composite(), options, path);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QVERIFY2(result.warnings.isEmpty(), qPrintable(result.warnings.join(QLatin1Char('\n'))));
+
+    bool expanded = false;
+    const QByteArray pdf = readPdf(path, &expanded);
+    QVERIFY(pdf.contains("/MarkInfo"));
+    QVERIFY(pdf.contains("/StructTreeRoot"));
+    QVERIFY(pdf.contains("/ParentTree"));
+    QVERIFY(pdf.contains("/Lang (en-GB)"));
+    QVERIFY(pdf.contains("/DisplayDocTitle true"));
+    QVERIFY(pdf.contains("<pdfuaid:part>1</pdfuaid:part>"));
+    QVERIFY(pdf.contains("/Alt (Fishing boats moored at dusk)"));
+    QVERIFY(pdf.contains("/S /Link"));
+    QVERIFY(pdf.contains("/StructParent "));
+    QVERIFY(pdf.contains("/Tabs /S"));
+    // Heading 3 under Heading 1 is H2: PDF/UA skips no level.
+    QVERIFY(pdf.contains("/S /H1"));
+    QVERIFY(pdf.contains("/S /H2"));
+    QVERIFY(!pdf.contains("/S /H3"));
+    // Reading order: the heading, then the body, then the figure.
+    const qsizetype heading = pdf.indexOf("/ActualText (The harbour)");
+    const qsizetype first = pdf.indexOf("/ActualText (The boats come in at six.)");
+    const qsizetype figure = pdf.indexOf("/S /Figure");
+    QVERIFY(heading > 0 && first > 0 && figure > 0);
+    if (expanded) {
+        // Struct elements are written in the order they were added, so the
+        // object order is the reading order.
+        QVERIFY(heading < first);
+        QVERIFY(first < figure);
+        // Marked content in the page: the text and the figure tagged, the
+        // panel and the frame furniture as artifacts.
+        QVERIFY(pdf.contains("/H1 <</MCID"));
+        QVERIFY(pdf.contains("/Figure <</MCID"));
+        QVERIFY(pdf.contains("/Artifact BMC"));
+    }
+    const QString complaint = qpdfCheck(path);
+    if (complaint != QLatin1String("skipped"))
+        QVERIFY2(complaint.isEmpty(), qPrintable(complaint));
+
+    // A placed PDF's own tagging is taken out when it is passed through into a
+    // tagged file, so its MCIDs do not nest inside ours; optional content and
+    // anything inside a string are left alone.
+    const QByteArray placed =
+        "/P <</MCID 0>> BDC 0 0 m 10 10 l S EMC /Artifact BMC (a BDC in a string) Tj EMC "
+        "/OC /oc1 BDC 1 g 0 0 5 5 re f EMC /Span <</ActualText (x)>> BDC 2 w EMC";
+    QCOMPARE(Out::PassThrough::stripMarkedContent(placed).simplified(),
+             QByteArray("0 0 m 10 10 l S (a BDC in a string) Tj /OC /oc1 BDC 1 g 0 0 5 5 re f "
+                        "EMC 2 w"));
+
+    // The press profiles are for a press: no structure there.
+    const QString press = dir.filePath(QStringLiteral("x4.pdf"));
+    Out::PdfOptions x4 = Out::PdfOptions::forProfile(Out::PdfProfile::X4);
+    QVERIFY(!x4.tagged);
+    QVERIFY(Out::publishPdf(p.data(), Out::Job::composite(), x4, press).ok);
+    QVERIFY(!readPdf(press).contains("/StructTreeRoot"));
+
+    // An undescribed picture is still a figure, and the result says so.
+    p->setAltText({picture}, QString(), false);
+    const Out::PdfResult missing =
+        Out::publishPdf(p.data(), Out::Job::composite(), options, path);
+    QVERIFY(missing.ok);
+    QCOMPARE(missing.warnings.size(), 1);
+    QVERIFY(missing.warnings.first().contains(QStringLiteral("no alt text")));
 }
 
 QTEST_MAIN(TestPublish)

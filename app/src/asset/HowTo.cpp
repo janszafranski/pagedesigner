@@ -324,12 +324,13 @@ const Recipe kTopics[] = {
 
     // --- Output ---
     {"preflight", "Output", "Check a publication before printing",
-     "file.preflight-check", "preflight check errors overflow resolution bleed",
+     "file.preflight-check", "preflight check errors overflow resolution bleed accessibility alt contrast",
      {"File ▸ Preflight Check, or the dot in the status bar.",
       "Each issue is clickable: it turns to the page and selects the object it "
       "is about.",
       "Overflowing text, low-resolution pictures, objects in the bleed, RGB in "
-      "a CMYK job and missing fonts are all reported.",
+      "a CMYK job and missing fonts are all reported, and under Accessibility "
+      "pictures with no alt text, pale text and body text too small to read.",
       nullptr},
      "1 menu:file.preflight-check;2 panel:preflight"},
     {"publish-pdf", "Output", "Make a PDF for a printer",

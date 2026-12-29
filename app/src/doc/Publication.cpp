@@ -572,6 +572,20 @@ void PageObject::setBuiltCalendar(const Content::BuiltCalendar &built)
     calendarDays = built.days;
 }
 
+bool PageObject::wantsAltText() const
+{
+    switch (type) {
+    case ObjectType::Picture:
+        return !source.isEmpty();
+    case ObjectType::Pdf:
+    case ObjectType::QrCode:
+    case ObjectType::Chart:
+        return true;
+    default:
+        return false;
+    }
+}
+
 QJsonObject PageObject::toJson() const
 {
     QJsonObject o;
@@ -742,6 +756,10 @@ QJsonObject PageObject::toJson() const
         if (linkNewWindow)
             o[QStringLiteral("linkNewWindow")] = true;
     }
+    if (!altText.isEmpty())
+        o[QStringLiteral("altText")] = altText;
+    if (decorative)
+        o[QStringLiteral("decorative")] = true;
     if (generated == Generated::Contents) {
         o[QStringLiteral("generated")] = QStringLiteral("contents");
         o[QStringLiteral("toc")] = toc.toJson();
@@ -876,6 +894,8 @@ PageObject PageObject::fromJson(const QJsonObject &o)
     obj.link = o.value(QStringLiteral("link")).toString();
     obj.linkTooltip = o.value(QStringLiteral("linkTooltip")).toString();
     obj.linkNewWindow = o.value(QStringLiteral("linkNewWindow")).toBool(false);
+    obj.altText = o.value(QStringLiteral("altText")).toString();
+    obj.decorative = o.value(QStringLiteral("decorative")).toBool(false);
     const QString generatedToken = o.value(QStringLiteral("generated")).toString();
     if (generatedToken == QLatin1String("contents")) {
         obj.generated = Generated::Contents;

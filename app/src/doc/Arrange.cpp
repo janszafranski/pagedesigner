@@ -804,6 +804,25 @@ void Publication::setObjectsPositionLocked(const QStringList &ids, bool locked)
         touch();
 }
 
+int Publication::setAltText(const QStringList &ids, const QString &text, bool decorative)
+{
+    // Decorative objects carry no words: keeping old ones would put them back
+    // the moment the box is unticked, which is not what unticking it means.
+    const QString words = decorative ? QString() : text.trimmed();
+    QVector<PageObject> &objects = mutableObjects();
+    int changed = 0;
+    for (PageObject &o : objects) {
+        if (!ids.contains(o.id) || (o.altText == words && o.decorative == decorative))
+            continue;
+        o.altText = words;
+        o.decorative = decorative;
+        ++changed;
+    }
+    if (changed)
+        touch();
+    return changed;
+}
+
 int Publication::unlockAll()
 {
     QVector<PageObject> &objects = mutableObjects();

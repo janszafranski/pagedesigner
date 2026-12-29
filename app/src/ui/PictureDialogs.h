@@ -31,9 +31,16 @@ class UndoStack;
 namespace PictureDialogs {
 
 /** §14.7 Picture Frame Properties: the scaling mode, the horizontal and
- *  vertical alignment within the frame, the pan and the zoom. */
+ *  vertical alignment within the frame, the pan and the zoom — and the
+ *  picture's alt text (JAN-1087). */
 bool frameProperties(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
                      const QString &objectId);
+
+/** §14.46 Alt Text (JAN-1087): what a screen reader says for the selected
+ *  objects, or that they are decorative. One undo step. Returns true when
+ *  anything changed. */
+bool altText(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
+             const QStringList &objectIds);
 
 /** §14.15 Cutout: the keep and discard brushes, uniform-background removal,
  *  feather, matte and the background colour (`X9` p. 85). */

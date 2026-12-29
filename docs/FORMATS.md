@@ -130,6 +130,13 @@ same spot of the object when the object is moved, turned or resized. Without
 the key the object turns about its box centre. It is kept for an object
 selected on its own; a centre moved for several objects at once is not saved.
 
+`altText` and `decorative` are Format ▸ Alt Text… (JAN-1087): `altText` is
+what a screen reader says for the object and what a tagged PDF writes as the
+figure's `/Alt`; `decorative: true` says it carries no meaning, so a tagged PDF
+marks it as an artifact and Preflight does not ask for words. A decorative
+object has no `altText`. A file without either key reads as undescribed and not
+decorative, so every file written before them opens as it was.
+
 `path` is text on a path: `{ "kind": "top-circle" }`, with `fit` and `points`
 when they are set. Its `kind` is `straight`, `top-circle`, `bottom-circle`,
 `freehand`, `curved` or `arc`. `arc` is §9.9's Curve slider, and only `arc`

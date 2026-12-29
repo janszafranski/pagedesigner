@@ -4,6 +4,100 @@
 
 namespace Out {
 namespace PassThrough {
+
+QByteArray stripMarkedContent(const QByteArray &content)
+{
+    const auto isSpace = [](char c) {
+        return c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == '\f' || c == '\0';
+    };
+    const auto isDelimiter = [&](char c) {
+        return isSpace(c) || QByteArray("()<>[]{}/%").contains(c);
+    };
+    const qsizetype n = content.size();
+    QByteArray out;
+    out.reserve(n);
+    qsizetype operands = 0; // where the operands of the next operator begin
+    qsizetype i = 0;
+    QVector<bool> kept;     // per open sequence: was its BMC or BDC kept?
+    QByteArray firstName;   // the first name among the pending operands
+    while (i < n) {
+        const char c = content.at(i);
+        if (isSpace(c)) {
+            ++i;
+        } else if (c == '%') {
+            while (i < n && content.at(i) != '\n' && content.at(i) != '\r')
+                ++i;
+        } else if (c == '(') {
+            int depth = 0;
+            for (; i < n; ++i) {
+                const char s = content.at(i);
+                if (s == '\\') {
+                    ++i;
+                } else if (s == '(') {
+                    ++depth;
+                } else if (s == ')' && --depth == 0) {
+                    ++i;
+                    break;
+                }
+            }
+        } else if (c == '<' && i + 1 < n && content.at(i + 1) == '<') {
+            i += 2;
+        } else if (c == '>' && i + 1 < n && content.at(i + 1) == '>') {
+            i += 2;
+        } else if (c == '<') {
+            while (i < n && content.at(i) != '>')
+                ++i;
+            ++i;
+        } else if (c == '[' || c == ']' || c == '{' || c == '}' || c == '>' || c == ')') {
+            ++i;
+        } else if (c == '/') {
+            const qsizetype start = ++i;
+            while (i < n && !isDelimiter(content.at(i)))
+                ++i;
+            if (firstName.isEmpty())
+                firstName = content.mid(start, i - start);
+        } else {
+            const qsizetype start = i;
+            while (i < n && !isDelimiter(content.at(i)))
+                ++i;
+            const QByteArray word = content.mid(start, i - start);
+            const char lead = word.at(0);
+            const bool number = lead == '-' || lead == '+' || lead == '.'
+                || (lead >= '0' && lead <= '9');
+            if (number || word == "true" || word == "false" || word == "null")
+                continue; // an operand
+            bool drop = false;
+            if (word == "BMC" || word == "BDC") {
+                const bool keep = firstName == "OC";
+                kept.append(keep);
+                drop = !keep;
+            } else if (word == "EMC") {
+                drop = kept.isEmpty() || !kept.takeLast();
+            } else if (word == "MP" || word == "DP") {
+                drop = true;
+            }
+            if (drop)
+                out.append(' ');
+            else
+                out.append(content.constData() + operands, i - operands);
+            if (word == "ID") {
+                // An inline image's data runs to whitespace, EI, whitespace.
+                qsizetype end = i;
+                while (end + 2 < n
+                       && !(isSpace(content.at(end)) && content.at(end + 1) == 'E'
+                            && content.at(end + 2) == 'I'
+                            && (end + 3 >= n || isDelimiter(content.at(end + 3)))))
+                    ++end;
+                out.append(content.constData() + i, end - i);
+                i = end;
+            }
+            operands = i;
+            firstName.clear();
+        }
+    }
+    out.append(content.constData() + operands, n - operands);
+    return out;
+}
 namespace {
 
 QString key(const QString &path, int page)
@@ -198,6 +292,8 @@ Pdf::Ref Forms::form(const QString &path, int page)
                             .arg(page));
     }
 
+    if (m_strip)
+        content = stripMarkedContent(content);
     const QRectF media = document.mediaBox(index);
 
     // Everything the content names, copied in. Inline rather than indirect,

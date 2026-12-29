@@ -140,6 +140,24 @@ int addGeneratedStyles(Text::StyleSheet &sheet)
 
 // ------------------------------------------------------------ TocSettings ---
 
+int headingLevel(const QString &styleName)
+{
+    const QString name = styleName.trimmed();
+    if (name.compare(QLatin1String("Title"), Qt::CaseInsensitive) == 0)
+        return 1;
+    if (name.compare(QLatin1String("Subtitle"), Qt::CaseInsensitive) == 0
+        || name.compare(QLatin1String("Subheading"), Qt::CaseInsensitive) == 0)
+        return 2;
+    if (!name.startsWith(QLatin1String("Heading"), Qt::CaseInsensitive))
+        return 0;
+    const QString tail = name.mid(QStringLiteral("Heading").size()).trimmed();
+    if (tail.isEmpty())
+        return 1;
+    bool ok = false;
+    const int level = tail.toInt(&ok);
+    return ok ? qBound(1, level, 6) : 0;
+}
+
 TocSettings TocSettings::forStyles(const Text::StyleSheet &sheet)
 {
     TocSettings settings;

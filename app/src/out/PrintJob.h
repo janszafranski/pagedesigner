@@ -12,6 +12,10 @@
 #include <functional>
 #include <memory>
 
+namespace Render {
+class Tagger;
+}
+
 class QPainter;
 
 // What a print run is, and the sheets it produces (parity J, "Printing" and
@@ -270,13 +274,16 @@ int paperCount(const QVector<Sheet> &sheets);
  *  @a passThrough is PDF pass-through's hook: `Render::Options::passThrough`,
  *  threaded through because only the PDF writer sets one and only the
  *  renderer can call it at the right point in paint order. Returns false when
- *  there is nothing on the sheet to draw. */
+ *  there is nothing on the sheet to draw.
+ *
+ *  @a tagger is tagged PDF's (JAN-1087), threaded through the same way. */
 using PassThroughHook =
     std::function<bool(QPainter &, const Doc::PageObject &, const QRectF &)>;
 bool paintSheet(QPainter &painter, const Doc::Publication *publication, const Job &job,
                 const Sheet &sheet, const QStringList &selection = {},
                 const Ink::Context *ink = nullptr,
-                const PassThroughHook &passThrough = {});
+                const PassThroughHook &passThrough = {},
+                Render::Tagger *tagger = nullptr);
 
 /** The marks for one sheet, drawn. Separate from paintSheet() because the
  *  preview draws them over a cached page image, and because a mark is not a

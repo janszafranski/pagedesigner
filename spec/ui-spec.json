@@ -1587,6 +1587,12 @@
           "shortcut": null
         },
         {
+          "kind": "item",
+          "label": "Alt Text…",
+          "id": "alt-text",
+          "shortcut": null
+        },
+        {
           "kind": "sep"
         },
         {
@@ -14132,7 +14138,7 @@
       "window": "Publish PDF",
       "openedFrom": "File menu",
       "phase": "P8",
-      "shape": "profiles including PDF/X-1, X-1a, X-3, X-4, X-5; bookmarks; slideshow; forms"
+      "shape": "profiles including PDF/X-1, X-1a, X-3, X-4, X-5; bookmarks; slideshow; forms; Tagged for screen readers, on for every profile but the PDF/X ones (JAN-1087): a structure tree in reading order with headings from the paragraph styles, figures with their alt text, links and fields, the document language, and the master page and decoration as artifacts"
     },
     {
       "section": "14.24",
@@ -14287,10 +14293,17 @@
       "openedFrom": "Insert menu, §9.40",
       "phase": "M",
       "shape": "a grid of empty picture frames (JAN-1083): rows and columns for a plain grid, or one of six collages of our own where some cells span several — a big picture with two or three beside or below it, a tall one between two pairs, three tall side by side — with a drawing of each, and the gap between cells and the margin round them, both of which §9.40 changes afterwards. The grid fills the page's margins and is one group, so it moves and resizes as one thing"
+    },
+    {
+      "section": "14.46",
+      "window": "Alt Text",
+      "openedFrom": "Format menu, right-click an object, §14.7",
+      "phase": "M",
+      "shape": "what a screen reader says for the selected pictures and graphics (JAN-1087): one box of words and a Decorative tick box for a rule, a border or a flourish, which empties the words and tells Preflight and the tagged PDF that there is nothing to describe. Saved in the `.pagc` as `altText` and `decorative`; written into a tagged PDF as the figure's `/Alt`, and a decorative object as an artifact. Picture Frame Properties (§14.7) carries the same two controls"
     }
   ],
   "counts": {
-    "menuItems": 320,
+    "menuItems": 321,
     "contextToolbars": 40,
     "contextControls": 475,
     "toolsRailSlots": 19,
