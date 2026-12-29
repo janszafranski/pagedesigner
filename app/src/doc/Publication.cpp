@@ -650,6 +650,9 @@ QJsonObject PageObject::toJson() const
         o[QStringLiteral("mesh")] = mesh.toJson();
     if (!groupId.isEmpty())
         o[QStringLiteral("group")] = groupId;
+    if (!gridCell.isNull())
+        o[QStringLiteral("gridCell")] =
+            QJsonArray{gridCell.x(), gridCell.y(), gridCell.width(), gridCell.height()};
     if (!clip.isEmpty())
         o[QStringLiteral("clip")] = clip.toJson();
 
@@ -798,6 +801,12 @@ PageObject PageObject::fromJson(const QJsonObject &o)
     }
     obj.mesh = Mesh::fromJson(o.value(QStringLiteral("mesh")).toObject());
     obj.groupId = o.value(QStringLiteral("group")).toString();
+    {
+        const QJsonArray cell = o.value(QStringLiteral("gridCell")).toArray();
+        if (cell.size() == 4 && cell.at(2).toInt() > 0 && cell.at(3).toInt() > 0)
+            obj.gridCell = QRect(cell.at(0).toInt(), cell.at(1).toInt(), cell.at(2).toInt(),
+                                 cell.at(3).toInt());
+    }
     obj.clip = Curve::fromJson(o.value(QStringLiteral("clip")).toObject());
     obj.picture = Pic::Settings::fromJson(o.value(QStringLiteral("picture")).toObject());
     obj.qr = Pic::QrSettings::fromJson(o.value(QStringLiteral("qr")).toObject());

@@ -166,7 +166,7 @@ void TestSpec::everyContextControlHasAZone()
 {
     const QSet<QString> zones{"A", "B", "B2", "C", "D"};
     const QJsonArray bars = spec_["contextToolbars"].toArray();
-    QCOMPARE(bars.size(), 39);
+    QCOMPARE(bars.size(), 40);
     for (const QJsonValue& b : bars) {
         const QJsonObject bar = b.toObject();
         QVERIFY(!bar["iconPrefix"].toString().isEmpty());

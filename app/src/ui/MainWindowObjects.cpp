@@ -1178,15 +1178,52 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
     // --- §9.2 and §9.3: the object bars ----------------------------------
     if (rowId == QLatin1String("pointer-one-object-selected")
         || rowId == QLatin1String("pointer-several-objects-selected")
-        || rowId == QLatin1String("group")) {
+        || rowId == QLatin1String("group") || rowId == QLatin1String("picture-grid")) {
         const int handled = geometry();
         if (handled != 0)
             return handled > 0;
 
-        if (QLabel *l = asLabel()) {
-            if (label != QLatin1String("Objects") && label != QLatin1String("Group"))
+        // §9.40's own three: the grid's spacing, and filling its cells.
+        const QString gridId = first ? m_publication->outermostGroup(first->id) : QString();
+        if (rowId == QLatin1String("picture-grid")
+            && (label == QLatin1String("Gap") || label == QLatin1String("Margin"))) {
+            QDoubleSpinBox *s = asSpin();
+            const Doc::PictureGrid *grid = m_publication->pictureGrid(gridId);
+            if (!s || !grid)
                 return false;
-            if (label == QLatin1String("Group")) {
+            const bool isGap = label == QLatin1String("Gap");
+            s->setRange(0, Units::fromPoints(500, unit, m_publication->scale()));
+            s->setSuffix(QStringLiteral(" ") + Units::suffix(unit));
+            s->setDecimals(Units::decimals(unit));
+            s->setValue(Units::fromPoints(isGap ? grid->gap : grid->margin, unit,
+                                          m_publication->scale()));
+            connect(s, &QDoubleSpinBox::editingFinished, this, [this, s, gridId, isGap, unit] {
+                const Doc::PictureGrid *now = m_publication->pictureGrid(gridId);
+                if (!now)
+                    return;
+                const double want = Units::pointsFrom(s->value(), unit, m_publication->scale());
+                if (qFuzzyCompare(1.0 + want, 1.0 + (isGap ? now->gap : now->margin)))
+                    return;
+                m_undo->begin();
+                m_publication->setPictureGridSpacing(gridId, isGap ? want : now->gap,
+                                                     isGap ? now->margin : want);
+                m_undo->commit(isGap ? QStringLiteral("Picture Grid Gap")
+                                     : QStringLiteral("Picture Grid Margin"));
+                m_undo->breakMerge();
+            });
+            return true;
+        }
+        if (rowId == QLatin1String("picture-grid") && label == QLatin1String("Fill Cells"))
+            return button([this, gridId] { fillPictureGrid(gridId); });
+
+        if (QLabel *l = asLabel()) {
+            if (label != QLatin1String("Objects") && label != QLatin1String("Group")
+                && label != QLatin1String("Grid"))
+                return false;
+            if (label == QLatin1String("Grid")) {
+                l->setText(QStringLiteral("Picture grid of %1")
+                               .arg(m_publication->objectsInGroup(gridId).size()));
+            } else if (label == QLatin1String("Group")) {
                 const QString group = first ? m_publication->outermostGroup(first->id)
                                             : QString();
                 l->setText(QStringLiteral("Group of %1")

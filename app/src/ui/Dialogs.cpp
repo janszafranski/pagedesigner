@@ -15,10 +15,13 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPixmap>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
@@ -513,6 +516,144 @@ ResizeChoice resizePublication(QWidget *parent, const Doc::Publication *publicat
     }
     choice.ok = true;
     return choice;
+}
+
+// --------------------------------------------------- §14.45 picture grid
+
+namespace {
+
+/** A drawing of @a layout: its cells in grey on white, with a gap, so the
+ *  list shows what each choice will put on the page. */
+QIcon pictureGridIcon(const Doc::PictureGridLayout &layout, const QSize &size)
+{
+    QPixmap pixmap(size);
+    pixmap.fill(Qt::white);
+    QPainter painter(&pixmap);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(0x9a, 0xa4, 0xb1));
+    Doc::PictureGrid grid;
+    grid.columns = layout.columns;
+    grid.rows = layout.rows;
+    grid.gap = 3;
+    grid.margin = 3;
+    for (const QRectF &r : Doc::pictureGridRects(QRectF(QPointF(), QSizeF(size)), grid,
+                                                 layout.cells))
+        painter.drawRect(r);
+    return QIcon(pixmap);
+}
+
+} // namespace
+
+QString pictureGrid(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo)
+{
+    if (!publication || !undo)
+        return {};
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("pictureGridDialog"));
+    dialog.setWindowTitle(QStringLiteral("Picture Grid"));
+    auto *layout = new QVBoxLayout(&dialog);
+    const Units::Unit unit = publication->unit();
+
+    const QSize iconSize(72, 54);
+    auto *list = new QListWidget(&dialog);
+    list->setObjectName(QStringLiteral("pictureGridLayouts"));
+    list->setViewMode(QListView::IconMode);
+    list->setIconSize(iconSize);
+    list->setMovement(QListView::Static);
+    list->setResizeMode(QListView::Adjust);
+    list->setWordWrap(true);
+    list->setGridSize(QSize(iconSize.width() + 64, iconSize.height() + 44));
+    list->setMinimumSize(4 * (iconSize.width() + 64) + 8, 2 * (iconSize.height() + 44) + 8);
+
+    auto *rows = new QSpinBox(&dialog);
+    auto *columns = new QSpinBox(&dialog);
+    rows->setObjectName(QStringLiteral("pictureGridRows"));
+    columns->setObjectName(QStringLiteral("pictureGridColumns"));
+    rows->setRange(1, 12);
+    columns->setRange(1, 12);
+    rows->setValue(2);
+    columns->setValue(2);
+
+    auto *plain = new QListWidgetItem(list);
+    plain->setData(Qt::UserRole, -1);
+    const QVector<Doc::PictureGridLayout> &collages = Doc::pictureGridCollages();
+    for (int i = 0; i < collages.size(); ++i) {
+        auto *item = new QListWidgetItem(pictureGridIcon(collages.at(i), iconSize),
+                                         collages.at(i).name, list);
+        item->setData(Qt::UserRole, i);
+        item->setToolTip(collages.at(i).name);
+    }
+    const auto chosen = [&]() -> Doc::PictureGridLayout {
+        const int index = list->currentItem() ? list->currentItem()->data(Qt::UserRole).toInt()
+                                              : -1;
+        if (index >= 0 && index < collages.size())
+            return collages.at(index);
+        return Doc::uniformPictureGrid(rows->value(), columns->value());
+    };
+    // The plain grid's drawing and name follow the two numbers.
+    const auto refreshPlain = [&] {
+        const Doc::PictureGridLayout grid =
+            Doc::uniformPictureGrid(rows->value(), columns->value());
+        plain->setIcon(pictureGridIcon(grid, iconSize));
+        plain->setText(grid.name);
+        plain->setToolTip(grid.name);
+        const bool isPlain = list->currentItem() == plain;
+        rows->setEnabled(isPlain);
+        columns->setEnabled(isPlain);
+    };
+    list->setCurrentItem(plain);
+    refreshPlain();
+    QObject::connect(rows, &QSpinBox::valueChanged, &dialog, refreshPlain);
+    QObject::connect(columns, &QSpinBox::valueChanged, &dialog, refreshPlain);
+    QObject::connect(list, &QListWidget::currentItemChanged, &dialog, refreshPlain);
+    QObject::connect(list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
+
+    auto *gap = lengthField(&dialog, 6.0, unit);
+    auto *margin = lengthField(&dialog, 0.0, unit);
+    gap->setObjectName(QStringLiteral("pictureGridGap"));
+    margin->setObjectName(QStringLiteral("pictureGridMargin"));
+
+    layout->addWidget(new QLabel(QStringLiteral("Layout"), &dialog));
+    layout->addWidget(list);
+    auto *form = new QFormLayout;
+    auto *size = new QWidget(&dialog);
+    auto *sizeLayout = new QHBoxLayout(size);
+    sizeLayout->setContentsMargins(0, 0, 0, 0);
+    sizeLayout->addWidget(rows);
+    sizeLayout->addWidget(new QLabel(QStringLiteral("rows by"), size));
+    sizeLayout->addWidget(columns);
+    sizeLayout->addWidget(new QLabel(QStringLiteral("columns"), size));
+    sizeLayout->addStretch();
+    form->addRow(QStringLiteral("Grid"), size);
+    form->addRow(QStringLiteral("Gap between pictures"), gap);
+    form->addRow(QStringLiteral("Margin round the grid"), margin);
+    layout->addLayout(form);
+    auto *note = new QLabel(QStringLiteral("The grid fills the page's margins. Drop a picture "
+                                           "on a cell to fill it; the gap and the margin can "
+                                           "be changed afterwards on the context toolbar."),
+                            &dialog);
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    layout->addWidget(okCancel(&dialog));
+
+    if (dialog.exec() != QDialog::Accepted)
+        return {};
+
+    QRectF box = publication->setup().marginRect();
+    if (box.isEmpty())
+        box = QRectF(QPointF(), publication->setup().size());
+    undo->begin();
+    const QString id = publication->insertPictureGrid(box, chosen(),
+                                                      Units::pointsFrom(gap->value(), unit),
+                                                      Units::pointsFrom(margin->value(), unit));
+    if (id.isEmpty()) {
+        undo->abandon();
+        return {};
+    }
+    undo->commit(QStringLiteral("Insert Picture Grid"));
+    undo->breakMerge();
+    return id;
 }
 
 // ---------------------------------------------------- §14.3 layout guides

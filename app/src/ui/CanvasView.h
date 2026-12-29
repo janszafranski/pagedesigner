@@ -211,6 +211,10 @@ public:
     /** The selected picture, or empty when the selection is not one picture.
      *  What every control on §9.16–§9.19 acts on. */
     QString pictureTarget() const;
+    /** Drop the picture files @a paths at @a pagePoint, as dropping them on
+     *  the canvas does, as one undo entry. Returns how many were put on the
+     *  page. Public so the drop and its test are one code path. */
+    int dropPictures(const QStringList &paths, const QPointF &pagePoint);
     /** Apply @a change to the selected picture as one undo entry named
      *  @a name. The one way §9.16's and §9.17's controls reach the document,
      *  so none of them can forget to push an entry or to clamp the pan. */
@@ -793,6 +797,13 @@ protected:
     void keyPressEvent(QKeyEvent *event) override;
     void keyReleaseEvent(QKeyEvent *event) override;
     void leaveEvent(QEvent *event) override;
+    // Picture files dragged in from a file manager (JAN-1083): onto a picture
+    // frame they fill it — onto a picture grid's cell, the grid's empty cells
+    // after it — and anywhere else they are placed where they were dropped.
+    // In CanvasPictures.cpp.
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragMoveEvent(QDragMoveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
     void scrollContentsBy(int dx, int dy) override;
 
 private:

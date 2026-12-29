@@ -979,8 +979,12 @@ void MainWindow::refreshContextToolbar()
             // (§9.25, decision §16.4).
             id = QStringLiteral("curve-a-node-or-segment-selected");
         } else if (m_publication && m_canvas && isWholeGroupSelected()) {
-            // §9.33 replaces §9.2 when the selection *is* a group.
-            id = QStringLiteral("group");
+            // §9.33 replaces §9.2 when the selection *is* a group, and §9.40
+            // replaces §9.33 when that group is a picture grid.
+            id = m_publication->pictureGrid(
+                     m_publication->outermostGroup(m_canvas->selection().first()))
+                ? QStringLiteral("picture-grid")
+                : QStringLiteral("group");
         } else if (selected == 1) {
             // §8.1's fourth rule: the bar for the selected object's own type.
             // A picture frame with nothing in it is §9.16's bar and one with a
