@@ -1632,6 +1632,12 @@
         },
         {
           "kind": "item",
+          "label": "Brand Kit…",
+          "id": "brand-kit",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Replace Colour…",
           "id": "replace-colour",
           "shortcut": null
@@ -12840,7 +12846,7 @@
             "label": "Palette",
             "type": "drop",
             "count": 1,
-            "values": "Publication Palette, Standard RGB, Standard CMYK, the installed spot libraries, the current scheme",
+            "values": "Publication Palette, Standard RGB, Standard CMYK, the installed spot libraries, the current scheme, then one entry per brand kit (JAN-1086) — a new publication with no palette of its own opens on the first kit",
             "icons": []
           },
           {
@@ -13519,7 +13525,7 @@
             "label": "Category",
             "type": "tree",
             "count": 1,
-            "values": "Pictures · Graphics · Backgrounds · Picture Frames · Styles · Pages · My Designs",
+            "values": "Pictures · Graphics · Backgrounds · Picture Frames · Styles · Pages · My Designs · Brand Kit",
             "icons": []
           },
           {
@@ -14270,6 +14276,13 @@
     },
     {
       "section": "14.45",
+      "window": "Brand Kit",
+      "openedFrom": "Format menu",
+      "phase": "M",
+      "shape": "the brand kits kept on this computer and offered in every publication (JAN-1086): the kits down the left with New Kit, Delete Kit, Import… and Export… (one kit to a `.pagebrand` file, logos and all); on the right the chosen kit's name, its named colours (Add Colour…, Remove Colour), its Heading, Subheading and Body fonts, and its logos (Add Logo…, Remove Logo). Nothing is saved until OK. The colours are a palette in the Swatches panel's drop-down; the fonts and logos are Assets ▸ Brand Kit, where one click on a font sets the selected text in it, or adds a heading, subheading or body text in it when nothing is selected"
+    },
+    {
+      "section": "14.45",
       "window": "Picture Grid",
       "openedFrom": "Insert menu, §9.40",
       "phase": "M",
@@ -14277,7 +14290,7 @@
     }
   ],
   "counts": {
-    "menuItems": 319,
+    "menuItems": 320,
     "contextToolbars": 40,
     "contextControls": 475,
     "toolsRailSlots": 19,

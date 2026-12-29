@@ -1143,7 +1143,54 @@ Making that faithful belongs in the exporter — a drawing it cannot write as
 curves is one it should offer as pixels — rather than in a second rendering
 path here.
 
-## 7. Still open
+## 7. `brand-kits.json` and `.pagebrand` — the brand kits (JAN-1086)
+
+The brand kits are the machine's, not a publication's, so they are not in a
+`.pagc` at all. They are one file, `assets/brand-kits.json` in the session
+data directory (`QStandardPaths::AppDataLocation`), beside My Designs'
+`my-designs.json`:
+
+```json
+{
+  "version": 1,
+  "kits": [
+    {
+      "id": "ladywell-press",
+      "name": "Ladywell Press",
+      "colours": [ { "name": "Press Red", "colour": { "space": "rgb", … } } ],
+      "fonts": { "heading": "DejaVu Serif", "subheading": "…", "body": "…" },
+      "logos": [ { "name": "press-mark", "data": "data:image/png;base64,…" } ]
+    }
+  ]
+}
+```
+
+A colour is §2.6's swatch. It always has a name, and it is never `global`:
+a global swatch refers by name to the publication's own palette, which no
+other publication has. A font is a family name and nothing else; a kit opened
+on a machine without that face keeps the name. A logo is held **in the file**
+as a `data:` URI, so moving or deleting the picture it came from takes nothing
+out of the kit.
+
+Nothing in a publication refers to a kit. A brand colour is applied as the
+colour it holds, a brand font is written into the story's runs like any other
+family, and a logo is embedded into the publication's own `assets` when it is
+placed (§2.5). So a file made with a kit opens unchanged on a machine that has
+never had it, and editing a kit does not change publications already made with
+it.
+
+An exported kit, `*.pagebrand`, is one entry of that list on its own:
+
+```json
+{ "kind": "pagedesigner-brand-kit", "version": 1, "kit": { … } }
+```
+
+Import refuses a file with any other `kind`, or a `version` newer than it
+reads. An imported kit whose `id` is already taken gets a new one, so
+importing the same file twice gives two kits and never replaces one that may
+have been edited since.
+
+## 8. Still open
 
 **Colour** was open until `P6` and is now §2.6: a colour is an object in the
 space it was authored in, `format.version` is 3, and a version 1 or 2 file's

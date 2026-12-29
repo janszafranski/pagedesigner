@@ -10,6 +10,7 @@
 #include "../app/SuiteTheme.h"
 #include "../app/Update.h"
 #include "../asset/Assets.h"
+#include "../asset/BrandKit.h"
 #include "../asset/Templates.h"
 #include "../colour/Cms.h"
 #include "../doc/PagcFile.h"
@@ -493,6 +494,7 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
         {"Templates saved from a publication", Asset::userTemplateDirectory()},
         {"My Templates folder", App::preferences().myTemplatesFolder},
         {"My designs", Asset::myDesignsPath()},
+        {"Brand kits", Asset::brandKitsPath()},
         {"Bundled fonts", App::Fonts::sessionFontDirectory()},
         {"Dictionaries", Text::Hyphenator::searchPaths().join(QStringLiteral("\n"))},
         // The one row that is not under an XDG root and not ours alone: the

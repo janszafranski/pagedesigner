@@ -1,6 +1,7 @@
 #include "TestEnvironment.h"
 
 #include "asset/Assets.h"
+#include "asset/BrandKit.h"
 #include "asset/Design.h"
 #include "asset/Gallery.h"
 #include "asset/HowTo.h"
@@ -9,12 +10,17 @@
 #include "UiSpec.h"
 #include "doc/PagcFile.h"
 #include "doc/Publication.h"
+#include "pic/ImageStore.h"
 #include "pic/Picture.h"
+#include "text/Story.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPainter>
 #include <QRegularExpression>
 #include <QStandardPaths>
@@ -67,6 +73,11 @@ private Q_SLOTS:
     void aStyleIsAppliedRatherThanPlaced();
     void myDesignsAreKeptOnDiskAndComeBack();
     void aPublicationCarriesItsOwnDesigns();
+
+    // --- the brand kit (JAN-1086) ---
+    void aBrandKitIsKeptOnDiskAndComesBack();
+    void aBrandKitIsExportedAndImportedAsOneFile();
+    void aBrandKitIsUsedInTwoDifferentPublications();
 
     // --- the Gallery ---
     void theGalleryOffersLogosFlashesAndFrames();
@@ -353,12 +364,12 @@ void TestAssets::aPreviewIsDrawnByThePageRenderer()
 
 void TestAssets::everyCategoryHasItemsAndEveryItemAPack()
 {
-    QCOMPARE(categories().size(), 7);
+    QCOMPARE(categories().size(), 8);
     for (Category category : categories()) {
         QVERIFY(!categoryName(category).isEmpty());
         QCOMPARE(categoryFromToken(categoryToken(category)), category);
-        if (category == Category::Pictures || category == Category::MyDesigns)
-            continue; // both are whatever the user has, which may be nothing
+        if (isUserSupplied(category))
+            continue; // whatever the user has, which may be nothing
         const QVector<Item> list = items(category);
         QVERIFY2(!list.isEmpty(), qPrintable(categoryName(category)));
         for (const Item &item : list) {
@@ -376,7 +387,7 @@ void TestAssets::everyCategoryHasItemsAndEveryItemAPack()
 void TestAssets::everyAssetResolvesToADesignOrIsAStyle()
 {
     for (Category category : categories()) {
-        if (category == Category::Pictures || category == Category::MyDesigns)
+        if (isUserSupplied(category))
             continue;
         for (const Item &item : items(category)) {
             const Design one = design(item);
@@ -635,6 +646,286 @@ void TestAssets::aPublicationCarriesItsOwnDesigns()
     QCOMPARE(publicationDesigns(&read).size(), 1);
     QCOMPARE(Asset::design(publicationDesigns(&read).first(), &read).objects.size(),
              design.objects.size());
+}
+
+// -------------------------------------------------------------- brand kit
+
+namespace {
+
+/** A small logo on disk: a red disc on transparency, so it is kept as PNG. */
+QString writeLogo(const QString &dir, const QString &name)
+{
+    QImage image(240, 120, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setBrush(QColor(200, 30, 40));
+    p.setPen(Qt::NoPen);
+    p.drawEllipse(QRectF(10, 10, 100, 100));
+    p.end();
+    const QString path = dir + QLatin1Char('/') + name + QStringLiteral(".png");
+    return image.save(path) ? path : QString();
+}
+
+/** A kit with two colours, three fonts and one logo. */
+BrandKit sampleKit(const QString &logoPath)
+{
+    BrandKit kit;
+    kit.name = QStringLiteral("Ladywell Press");
+    kit.colours.append({QStringLiteral("Press Red"), Ink::Colour::rgb8(200, 30, 40), false});
+    kit.colours.append({QStringLiteral("Ink Blue"), Ink::Colour::rgb8(20, 40, 120), false});
+    kit.headingFont = QStringLiteral("DejaVu Serif");
+    kit.subheadingFont = QStringLiteral("DejaVu Sans");
+    kit.bodyFont = QStringLiteral("DejaVu Sans Mono");
+    QString error;
+    const BrandLogo logo = logoFromFile(logoPath, &error);
+    if (!logo.dataUri.isEmpty())
+        kit.logos.append(logo);
+    return kit;
+}
+
+QString storyText(const Doc::Publication &p, const QString &frameId)
+{
+    const Text::Story *story = p.storyForFrame(frameId);
+    return story ? story->plainText() : QString();
+}
+
+} // namespace
+
+void TestAssets::aBrandKitIsKeptOnDiskAndComesBack()
+{
+    QVERIFY(QFile::remove(brandKitsPath()) || !QFileInfo::exists(brandKitsPath()));
+    QVERIFY(brandKits().isEmpty());
+    // In the session's data directory, beside My Designs — and so, in this
+    // test, inside the scratch home and nowhere near Jan's own.
+    QVERIFY(brandKitsPath().startsWith(m_home));
+    QCOMPARE(QFileInfo(brandKitsPath()).absolutePath(), QFileInfo(myDesignsPath()).absolutePath());
+
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString logo = writeLogo(dir.path(), QStringLiteral("press-mark"));
+    QVERIFY(!logo.isEmpty());
+    BrandKit first = sampleKit(logo);
+    QCOMPARE(first.logos.size(), 1);
+    QCOMPARE(first.logos.first().name, QStringLiteral("press-mark"));
+    // Transparency is kept, so the mark is PNG and not a JPEG on white.
+    QVERIFY(first.logos.first().dataUri.startsWith(QLatin1String("data:image/png")));
+
+    BrandKit second;
+    second.name = QStringLiteral("Ladywell Press");   // the same name: a second id
+    second.bodyFont = QStringLiteral("DejaVu Sans");
+    QString error;
+    QVERIFY2(saveBrandKits({first, second}, &error), qPrintable(error));
+
+    const QVector<BrandKit> back = brandKits();
+    QCOMPARE(back.size(), 2);
+    QCOMPARE(back.at(0).id, QStringLiteral("ladywell-press"));
+    QCOMPARE(back.at(1).id, QStringLiteral("ladywell-press-2"));
+    first.id = back.at(0).id;
+    QCOMPARE(back.at(0), first);
+    QCOMPARE(back.at(1).bodyFont, QStringLiteral("DejaVu Sans"));
+    QVERIFY(back.at(1).headingFont.isEmpty());
+    QCOMPARE(brandKit(QStringLiteral("ladywell-press-2")).name, QStringLiteral("Ladywell Press"));
+    QVERIFY(brandKit(QStringLiteral("nobody")).isNull());
+
+    // The logo is in the file itself, so deleting the picture it came from
+    // takes nothing out of the kit.
+    QVERIFY(QFile::remove(logo));
+    QCOMPARE(brandKits().first().logos, first.logos);
+
+    // The kit's colours are a palette for the Swatches panel, under the
+    // kit's name and not editable there.
+    const Ink::Palette palette = back.first().palette();
+    QCOMPARE(palette.id(), QStringLiteral("brand:ladywell-press"));
+    QCOMPARE(palette.name(), QStringLiteral("Ladywell Press"));
+    QVERIFY(!palette.isEditable());
+    QCOMPARE(palette.swatches().size(), 2);
+    QCOMPARE(palette.swatches().at(0).name, QStringLiteral("Press Red"));
+    QCOMPARE(palette.swatches().at(0).colour, Ink::Colour::rgb8(200, 30, 40));
+
+    // What the file holds that a kit cannot: a colour with no name, and a
+    // "global" swatch, which would be a reference into a publication's own
+    // palette that no other publication has. Both are read safely.
+    QFile f(brandKitsPath());
+    QVERIFY(f.open(QIODevice::ReadOnly));
+    QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+    f.close();
+    QCOMPARE(root.value(QStringLiteral("version")).toInt(), 1);
+    QJsonArray kits = root.value(QStringLiteral("kits")).toArray();
+    QJsonObject kit = kits.at(0).toObject();
+    QJsonArray colours = kit.value(QStringLiteral("colours")).toArray();
+    Ink::Swatch global{QStringLiteral("Shared"), Ink::Colour::rgb8(1, 2, 3), true};
+    colours.append(global.toJson());
+    colours.append(Ink::Swatch{QString(), Ink::Colour::rgb8(4, 5, 6), false}.toJson());
+    kit[QStringLiteral("colours")] = colours;
+    kits[0] = kit;
+    root[QStringLiteral("kits")] = kits;
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write(QJsonDocument(root).toJson());
+    f.close();
+    const BrandKit edited = brandKits().first();
+    QCOMPARE(edited.colours.size(), 3);
+    QCOMPARE(edited.colours.last().name, QStringLiteral("Shared"));
+    QVERIFY(!edited.colours.last().global);
+
+    // An unreadable file is no kits, not a crash.
+    QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    f.write("{ not json");
+    f.close();
+    QVERIFY(brandKits().isEmpty());
+
+    QVERIFY(saveBrandKits({}, &error));
+    QVERIFY(brandKits().isEmpty());
+}
+
+void TestAssets::aBrandKitIsExportedAndImportedAsOneFile()
+{
+    QVERIFY(saveBrandKits({}));
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    BrandKit kit = sampleKit(writeLogo(dir.path(), QStringLiteral("mark")));
+    kit.id = QStringLiteral("ladywell-press");
+    QCOMPARE(kit.logos.size(), 1);
+
+    const QString file = dir.filePath(QStringLiteral("Ladywell.") + brandKitSuffix());
+    QString error;
+    QVERIFY2(exportBrandKit(kit, file, &error), qPrintable(error));
+    // Exporting is not storing.
+    QVERIFY(brandKits().isEmpty());
+
+    // Imported twice, it is two kits: a second import never quietly replaces
+    // the first, which may have been edited since.
+    const BrandKit one = importBrandKit(file, &error);
+    QVERIFY2(!one.isNull(), qPrintable(error));
+    const BrandKit two = importBrandKit(file, &error);
+    QVERIFY2(!two.isNull(), qPrintable(error));
+    QCOMPARE(one.id, QStringLiteral("ladywell-press"));
+    QVERIFY(two.id != one.id);
+    QCOMPARE(brandKits().size(), 2);
+    BrandKit expected = kit;
+    QCOMPARE(brandKits().first(), expected);
+    expected.id = two.id;
+    QCOMPARE(brandKits().last(), expected);
+    // The logo came through the file: the picture decodes.
+    QVERIFY(!Pic::readDataUri(brandKits().first().logos.first().dataUri).isNull());
+
+    // Reading without storing — the dialog's Import, which saves on OK.
+    QCOMPARE(readBrandKitFile(file, &error).headingFont, kit.headingFont);
+    QCOMPARE(brandKits().size(), 2);
+
+    // Not a kit, and a kit from a newer version, are both refused and add
+    // nothing.
+    const QString notKit = dir.filePath(QStringLiteral("other.json"));
+    QFile f(notKit);
+    QVERIFY(f.open(QIODevice::WriteOnly));
+    f.write(R"({"kits": []})");
+    f.close();
+    error.clear();
+    QVERIFY(importBrandKit(notKit, &error).isNull());
+    QVERIFY(!error.isEmpty());
+    QFile g(file);
+    QVERIFY(g.open(QIODevice::ReadOnly));
+    QJsonObject newer = QJsonDocument::fromJson(g.readAll()).object();
+    g.close();
+    newer[QStringLiteral("version")] = 99;
+    const QString future = dir.filePath(QStringLiteral("future.pagebrand"));
+    QFile h(future);
+    QVERIFY(h.open(QIODevice::WriteOnly));
+    h.write(QJsonDocument(newer).toJson());
+    h.close();
+    error.clear();
+    QVERIFY(importBrandKit(future, &error).isNull());
+    QVERIFY(error.contains(QStringLiteral("newer")));
+    QVERIFY(importBrandKit(dir.filePath(QStringLiteral("missing.pagebrand")), &error).isNull());
+    QCOMPARE(brandKits().size(), 2);
+
+    QVERIFY(saveBrandKits({}));
+}
+
+void TestAssets::aBrandKitIsUsedInTwoDifferentPublications()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    BrandKit kit = sampleKit(writeLogo(dir.path(), QStringLiteral("press-mark")));
+    QString error;
+    QVERIFY2(saveBrandKits({kit}, &error), qPrintable(error));
+    kit = brandKits().first();
+
+    // Assets ▸ Brand Kit: the three fonts, then the logo, in the kit's pack.
+    QVERIFY(isUserSupplied(Category::BrandKit));
+    QCOMPARE(categoryFromToken(QStringLiteral("brand")), Category::BrandKit);
+    const QVector<Item> list = items(Category::BrandKit);
+    QCOMPARE(list.size(), 4);
+    for (const Item &item : list) {
+        QCOMPARE(item.pack, QStringLiteral("Ladywell Press"));
+        QCOMPARE(Asset::item(item.key).key, item.key);
+        QVERIFY2(!thumbnail(item, QSize(72, 72)).isNull(), qPrintable(item.key));
+    }
+    QCOMPARE(list.at(0).name, QStringLiteral("Heading — DejaVu Serif"));
+    const Item heading = list.at(0);
+    const Item body = list.at(2);
+    const Item logo = list.at(3);
+    QCOMPARE(logo.name, QStringLiteral("press-mark"));
+    QVERIFY(packs().contains(QStringLiteral("Ladywell Press")));
+    QCOMPARE(search(QStringLiteral("logo press")).size(), 1);
+
+    // Two publications that have nothing to do with each other.
+    Doc::Publication a;
+    Doc::Publication b;
+    for (Doc::Publication *p : {&a, &b}) {
+        // The logo is placed whole and embedded, so the file does not depend
+        // on this machine's kit.
+        const QStringList placed = insert(p, logo, QPointF(50, 50));
+        QCOMPARE(placed.size(), 1);
+        const Doc::PageObject *o = p->object(placed.first());
+        QCOMPARE(o->type, Doc::ObjectType::Picture);
+        QVERIFY(o->source.startsWith(QLatin1String("asset:")));
+        QVERIFY(p->asset(o->source.mid(6)).startsWith(QLatin1String("data:image/png")));
+        QCOMPARE(o->picture.fit, Pic::Fit::ScaleToMinimum);
+        QCOMPARE(o->box.size(), QSizeF(200, 100));
+
+        // A font with nothing selected makes new text in it.
+        const QStringList made = insert(p, heading, QPointF(50, 200));
+        QCOMPARE(made.size(), 1);
+        QCOMPARE(storyText(*p, made.first()), QStringLiteral("Heading"));
+        const QString madeStory = p->storyIdForFrame(made.first());
+        QCOMPARE(p->storyCharFormat(madeStory).family, QStringLiteral("DejaVu Serif"));
+        QCOMPARE(p->storyCharFormat(madeStory).size, 36.0);
+
+        // A font with text selected sets that text in it, and only the font.
+        const QString frame = p->addTextFrame(QRectF(50, 300, 300, 80));
+        const QString storyId = p->storyIdForFrame(frame);
+        p->setStory(Text::Story::fromPlainText(storyId, QStringLiteral("Our spring list")));
+        const double sizeBefore = p->storyCharFormat(storyId).size;
+        const QStringList changed = insert(p, body, QPointF(), {frame});
+        QCOMPARE(changed, QStringList{frame});
+        QCOMPARE(p->storyCharFormat(storyId).family, QStringLiteral("DejaVu Sans Mono"));
+        QCOMPARE(p->storyCharFormat(storyId).size, sizeBefore);
+        QCOMPARE(storyText(*p, frame), QStringLiteral("Our spring list"));
+
+        // A selection with no text in it gets new text rather than nothing.
+        const QStringList beside = insert(p, body, QPointF(50, 400), placed);
+        QCOMPARE(beside.size(), 1);
+        QVERIFY(beside.first() != placed.first());
+    }
+
+    // Saved and reopened, the logo and the fonts are the publication's own.
+    const QString path = dir.filePath(QStringLiteral("branded.pagc"));
+    QVERIFY2(Doc::PagcFile::write(path, &b, &error), qPrintable(error));
+    QVERIFY(saveBrandKits({}));
+    Doc::Publication read;
+    QVERIFY(Doc::PagcFile::read(path, &read).ok);
+    int pictures = 0;
+    for (const Doc::PageObject &o : read.currentPage().objects) {
+        if (o.type != Doc::ObjectType::Picture)
+            continue;
+        ++pictures;
+        QVERIFY(!read.asset(o.source.mid(6)).isEmpty());
+    }
+    QCOMPARE(pictures, 1);
+    // With the kit gone, its items go too, and a key that named one is null.
+    QVERIFY(items(Category::BrandKit).isEmpty());
+    QVERIFY(Asset::item(logo.key).isNull());
 }
 
 // ----------------------------------------------------------------- gallery

@@ -98,6 +98,8 @@ private:
     /** The library item @a key names, or this publication's own design where
      *  it names one of those. */
     Asset::Item itemFor(const QString &key) const;
+    /** One of a brand kit's fonts, which a click applies (JAN-1086). */
+    static bool isBrandFont(const Asset::Item &item);
 
     QTreeWidget *m_tree = nullptr;
     QListWidget *m_grid = nullptr;

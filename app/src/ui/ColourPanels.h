@@ -8,6 +8,10 @@
 
 #include <functional>
 
+namespace Asset {
+struct BrandKit;
+}
+
 class CanvasView;
 class QCheckBox;
 class QComboBox;
@@ -255,6 +259,9 @@ class SwatchesPanel : public ColourPanelBase
 public:
     explicit SwatchesPanel(QWidget *parent = nullptr);
     void refresh() override;
+    /** Put the drop-down on brand kit @a kitId — what saving the Brand Kit
+     *  dialog does, so the kit just made is the palette in front of you. */
+    void showBrandKit(const QString &kitId);
 
 Q_SIGNALS:
     /** The panel's Replace Colour button, which opens §14.38. */
@@ -268,6 +275,9 @@ private:
      *  the trade inks, or the scheme colours. */
     Ink::Palette currentPalette() const;
     Ink::Colour selectedColour() const;
+    /** Put one entry per brand kit at the foot of the drop-down, keeping the
+     *  choice where it can. Returns the kits. */
+    QVector<Asset::BrandKit> fillBrandKits();
 
     QComboBox *m_palette = nullptr;
     QListWidget *m_swatches = nullptr;
