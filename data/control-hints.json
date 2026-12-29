@@ -734,6 +734,7 @@
     "file.publish": "Post this publication to social media, or open SOCIALscheduler to plan your posts",
     "file.publish.open-social-scheduler": "Open SOCIALscheduler, the calendar and queue that sends your posts while this is closed",
     "file.publish.publish-to-social-media": "Turn the pages into pictures sized for each network and post them now or send them to the scheduler",
+    "file.resize-publication": "Put the same design on another size of page, in a copy or in this publication",
     "file.save-as": "Write the publication out under a new name, leaving the original as it was",
     "file.save-as-template": "Keep this publication as a starting point for new ones",
     "file.send-by-email": "Attach the publication to a new message in your mail program",

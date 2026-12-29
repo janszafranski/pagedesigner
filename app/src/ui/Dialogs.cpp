@@ -366,6 +366,155 @@ bool publicationSetup(QWidget *parent, Doc::Publication *publication, Doc::UndoS
     return true;
 }
 
+// ----------------------------------------------- §14.44 resize publication
+
+ResizeChoice resizePublication(QWidget *parent, const Doc::Publication *publication)
+{
+    ResizeChoice choice;
+    if (!publication)
+        return choice;
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("resizePublicationDialog"));
+    dialog.setWindowTitle(QStringLiteral("Resize Publication"));
+    auto *layout = new QVBoxLayout(&dialog);
+
+    const Units::Unit unit = publication->unit();
+    const Doc::PageSetup setup = publication->setup();
+
+    auto *stock = new QComboBox(&dialog);
+    stock->setObjectName(QStringLiteral("resizeStock"));
+    stock->addItem(QStringLiteral("Custom"), QString());
+    for (const Impose::Stock &s : Impose::paperSizes())
+        stock->addItem(s.name, s.id);
+
+    auto *portrait = new QRadioButton(QStringLiteral("Portrait"), &dialog);
+    auto *landscape = new QRadioButton(QStringLiteral("Landscape"), &dialog);
+    portrait->setObjectName(QStringLiteral("resizePortrait"));
+    landscape->setObjectName(QStringLiteral("resizeLandscape"));
+    (setup.isLandscape() ? landscape : portrait)->setChecked(true);
+
+    auto *width = lengthField(&dialog, setup.width, unit);
+    auto *height = lengthField(&dialog, setup.height, unit);
+    width->setObjectName(QStringLiteral("resizeWidth"));
+    height->setObjectName(QStringLiteral("resizeHeight"));
+    width->setMinimum(Units::fromPoints(1.0, unit));
+    height->setMinimum(Units::fromPoints(1.0, unit));
+
+    auto *copy = new QRadioButton(QStringLiteral("Make a resized copy, and leave this one as it is"),
+                                  &dialog);
+    auto *change = new QRadioButton(QStringLiteral("Resize this publication"), &dialog);
+    copy->setObjectName(QStringLiteral("resizeCopy"));
+    change->setObjectName(QStringLiteral("resizeThis"));
+    copy->setChecked(true);
+
+    auto *summary = new QLabel(&dialog);
+    summary->setObjectName(QStringLiteral("resizeSummary"));
+    summary->setWordWrap(true);
+
+    auto *sizeBox = new QGroupBox(QStringLiteral("New size"), &dialog);
+    auto *sizeForm = new QFormLayout(sizeBox);
+    sizeForm->addRow(QStringLiteral("Size"), stock);
+    auto *orientation = new QWidget(sizeBox);
+    auto *orientationLayout = new QHBoxLayout(orientation);
+    orientationLayout->setContentsMargins(0, 0, 0, 0);
+    orientationLayout->addWidget(portrait);
+    orientationLayout->addWidget(landscape);
+    orientationLayout->addStretch();
+    sizeForm->addRow(QStringLiteral("Orientation"), orientation);
+    sizeForm->addRow(QStringLiteral("Page width"), width);
+    sizeForm->addRow(QStringLiteral("Page height"), height);
+    sizeForm->addRow(summary);
+    layout->addWidget(sizeBox);
+
+    auto *whichBox = new QGroupBox(QStringLiteral("Which publication"), &dialog);
+    auto *whichLayout = new QVBoxLayout(whichBox);
+    whichLayout->addWidget(copy);
+    whichLayout->addWidget(change);
+    layout->addWidget(whichBox);
+    layout->addWidget(okCancel(&dialog));
+
+    bool filling = false;
+    const auto newSize = [&] {
+        return QSizeF(Units::pointsFrom(width->value(), unit),
+                      Units::pointsFrom(height->value(), unit));
+    };
+    // Say what will happen before it does: how much smaller or bigger the
+    // design gets, and whether there will be room either side of it.
+    const auto refreshSummary = [&] {
+        const QSizeF to = newSize();
+        const double sx = to.width() / setup.width;
+        const double sy = to.height() / setup.height;
+        const double s = qMin(sx, sy);
+        QString text = QStringLiteral("Everything is scaled to %1%").arg(qRound(s * 100));
+        if (qAbs(sx - sy) > 0.005 * qMax(sx, sy))
+            text += QStringLiteral(" and centred, with room %1; a background or a "
+                                   "band that runs edge to edge is stretched to the new edges.")
+                        .arg(sx > sy ? QStringLiteral("at the sides")
+                                     : QStringLiteral("above and below"));
+        else
+            text += QStringLiteral(". The shape of the page is the same.");
+        summary->setText(text);
+    };
+    QObject::connect(stock, &QComboBox::currentIndexChanged, &dialog, [&] {
+        const Impose::Stock *entry = Impose::stock(stock->currentData().toString());
+        if (!entry)
+            return;
+        double w = entry->width;
+        double h = entry->height;
+        if (landscape->isChecked() != (w > h))
+            std::swap(w, h);
+        filling = true;
+        width->setValue(Units::fromPoints(w, unit));
+        height->setValue(Units::fromPoints(h, unit));
+        filling = false;
+        refreshSummary();
+    });
+    const auto turn = [&] {
+        if (filling || landscape->isChecked() == (width->value() > height->value()))
+            return;
+        filling = true;
+        const double w = width->value();
+        width->setValue(height->value());
+        height->setValue(w);
+        filling = false;
+        refreshSummary();
+    };
+    QObject::connect(portrait, &QRadioButton::toggled, &dialog, turn);
+    QObject::connect(landscape, &QRadioButton::toggled, &dialog, turn);
+    // Typing a size of one's own makes it a custom size.
+    const auto typed = [&] {
+        if (filling)
+            return;
+        filling = true;
+        stock->setCurrentIndex(0);
+        filling = false;
+        refreshSummary();
+    };
+    QObject::connect(width, &QDoubleSpinBox::valueChanged, &dialog, typed);
+    QObject::connect(height, &QDoubleSpinBox::valueChanged, &dialog, typed);
+    refreshSummary();
+
+    if (dialog.exec() != QDialog::Accepted)
+        return choice;
+
+    choice.size = newSize();
+    choice.copy = copy->isChecked();
+    const Impose::Stock *entry = Impose::stock(stock->currentData().toString());
+    if (entry) {
+        choice.stockId = entry->id;
+        choice.sizeName = entry->name;
+        if (landscape->isChecked() && entry->width != entry->height)
+            choice.sizeName += QStringLiteral(" landscape");
+    } else {
+        choice.sizeName = QStringLiteral("%1 × %2")
+                              .arg(Units::format(choice.size.width(), unit, false),
+                                   Units::format(choice.size.height(), unit, true));
+    }
+    choice.ok = true;
+    return choice;
+}
+
 // ---------------------------------------------------- §14.3 layout guides
 
 bool layoutGuides(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo)

@@ -316,6 +316,12 @@
         },
         {
           "kind": "item",
+          "label": "Resize Publication…",
+          "id": "resize-publication",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Layout Guides…",
           "id": "layout-guides",
           "shortcut": null
@@ -14045,10 +14051,17 @@
       "openedFrom": "Insert menu, §9.12",
       "phase": "M",
       "shape": "the note's own text, and the publication's numbering: Continuous / every page / every section, the number format including the `*`, `†`, `‡`, `§`, `¶` sequence, the number to start at, and the separator rule's length, weight and the air above it. One window for both halves because they are one question a person asks once. A note carries **no number** — it is derived from the page the reference mark landed on, which is why `Footnote Text` and `Endnote Text` are paragraph styles and the note area's font and size are the Text Styles palette's business rather than this window's (JAN-701)"
+    },
+    {
+      "section": "14.44",
+      "window": "Resize Publication",
+      "openedFrom": "File menu",
+      "phase": "M",
+      "shape": "the same design on another size of page (JAN-1082): the paper sizes or a custom width and height, portrait or landscape, and whether to change this publication or open a resized copy and leave this one as it is. Every object on every page and master is scaled by one factor, the smaller of the two the sizes call for, and centred, so nothing is distorted: a picture stays in proportion, and a text frame keeps its words on the same lines because its type scales with it. An unturned rectangle that ran from one page edge to the other — a band across the page, or a whole background — is stretched along that axis to the new page's edges, and a picture that covered the whole page is stretched to cover the new one by cropping rather than distorting; a picture that is only a band keeps its proportions, because it may be artwork with words in it. Guides, margins and the layout grid follow; the bleed does not"
     }
   ],
   "counts": {
-    "menuItems": 315,
+    "menuItems": 316,
     "contextToolbars": 39,
     "contextControls": 463,
     "toolsRailSlots": 19,

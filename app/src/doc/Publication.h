@@ -671,6 +671,37 @@ public:
     PageSetup setup() const { return m_setup; }
     void setSetup(const PageSetup &setup);
 
+    /** What `resizePublication()` did, for the hint that reports it. */
+    struct ResizeResult
+    {
+        bool ok = false;
+        /** The one factor every object was scaled by. */
+        double scale = 1.0;
+        /** Where the old page's top-left corner landed on the new page. */
+        QPointF offset;
+        /** Rectangles that reached right across the page — a band, or a
+         *  whole background — and background pictures, stretched to reach across
+         *  the new one, rather than scaled and centred like the rest. */
+        int stretched = 0;
+    };
+    /** File ▸ Resize Publication (JAN-1082): make every page @a size points,
+     *  and refit what is on them, masters included, rather than leaving it
+     *  where it was.
+     *
+     *  Everything is scaled by one factor — the smaller of the two the sizes
+     *  call for — and centred, so a change of shape never distorts a thing:
+     *  a picture stays in proportion, and a text frame is the same frame at
+     *  another size with its type scaled with it, so its words fall on the
+     *  same lines. The exception is a rectangle that reached from one
+     *  page edge to the other — a band across the page, or a whole
+     *  background — which is stretched along that axis to reach the new
+     *  page's edges; and a picture that covered the whole page, which is
+     *  stretched to cover the new one and keeps its proportions by being
+     *  cropped. Guides, margins and the layout grid follow. @a stockId names
+     *  the stock size the new one came from, or is empty for a custom size.
+     *  One change; the caller wraps it in undo. */
+    ResizeResult resizePublication(const QSizeF &size, const QString &stockId = {});
+
     int pageCount() const { return m_pages.size(); }
     const QVector<Page> &pages() const { return m_pages; }
     const Page &page(int index) const;

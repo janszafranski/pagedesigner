@@ -843,6 +843,9 @@ private:
      *  cannot. Empty when cancelled or unreadable; @a pixels is its size. */
     QString choosePictureFile(QSize *pixels);
     void publicationSetupDialog();
+    /** File ▸ Resize Publication (§14.44, JAN-1082): this publication at
+     *  another size, or a copy of it at that size in a new window. */
+    void resizePublicationDialog();
     void addRecent(const QString &path);
     void rebuildRecentMenu();
 

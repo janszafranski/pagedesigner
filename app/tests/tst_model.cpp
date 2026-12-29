@@ -56,6 +56,8 @@ private Q_SLOTS:
     void repeatedObjectsAreFoundAndPromoted();
     void landscapeTurnsTheMarginsWithThePage();
     void everythingNewSurvivesAJsonRoundTrip();
+    void resizingRefitsEveryPageAndMaster();
+    void resizingToAnotherShapeCentresAndKeepsProportions();
 
     // --- P7: the structured content (parity F) ---
     void aTableOnAPageTakesItsOwnSize();
@@ -903,6 +905,231 @@ void TestModel::guidesCopyAndDistribute()
     // And to a master.
     p->copyGuidesTo({a}, -1, master);
     QCOMPARE(p->master(master)->guides.size(), 1);
+}
+
+namespace {
+
+/** Where each line of @a storyId starts and how long it is — what "the words
+ *  fall on the same lines" means, as something a test can compare. */
+QVector<QPair<int, int>> lineBreaks(const Publication &p, const QString &storyId)
+{
+    QVector<QPair<int, int>> out;
+    for (const Text::Line *line : p.layoutFor(storyId).allLines())
+        out.append({line->paragraph * 100000 + line->start, line->length});
+    return out;
+}
+
+/** A small real design on A4 portrait: a background running into the bleed,
+ *  a band and a picture banner across the page, a heading, body text, a photograph, a guide each on the page and on its
+ *  master, and a folio on the master. */
+struct Design
+{
+    QScopedPointer<Publication> p{Publication::createDefault()};
+    QString background, band, banner, heading, body, photo, folio;
+    QString headingStory, bodyStory;
+
+    Design()
+    {
+        PageSetup setup = p->setup();
+        setup.bleed = 9;
+        setup.rows = 2;
+        setup.columns = 3;
+        setup.columnGutter = 12;
+        p->setSetup(setup);
+        const QSizeF page = setup.size();
+
+        PageObject bg;
+        bg.type = ObjectType::Rectangle;
+        bg.box = QRectF(-9, -9, page.width() + 18, page.height() + 18);
+        bg.fill = Ink::Fill::solidRgb(QColor(QStringLiteral("#203040")));
+        background = p->addObject(bg);
+
+        PageObject strip;
+        strip.type = ObjectType::Rectangle;
+        strip.box = QRectF(-9, 600, page.width() + 18, 60);
+        band = p->addObject(strip);
+
+        // A picture across the page is artwork, not a band: it may have words
+        // in it, and is scaled in proportion like any other picture.
+        PageObject art;
+        art.type = ObjectType::Picture;
+        art.box = QRectF(-9, 700, page.width() + 18, 90);
+        banner = p->addObject(art);
+
+        heading = p->addTextFrame(QRectF(60, 80, 475, 70), ObjectType::ArtisticText);
+        Text::Story words = *p->storyForFrame(heading);
+        words.insert(words.begin(), QStringLiteral("Summer Fair"));
+        Text::CharFormat big;
+        big.size = 48.0;
+        words.applyCharFormat(Text::Range(words.begin(), words.end()), big);
+        p->setStory(words);
+        headingStory = p->object(heading)->storyId;
+
+        body = p->addTextFrame(QRectF(60, 180, 300, 200));
+        Text::Story text = *p->storyForFrame(body);
+        text.insert(text.begin(),
+                    QStringLiteral("Stalls, music and a raffle on the green from ten "
+                                   "until four. Bring the family, bring a friend, and "
+                                   "bring a cake for the cake stall if you can."));
+        Text::CharFormat eleven;
+        eleven.size = 11.0;
+        text.applyCharFormat(Text::Range(text.begin(), text.end()), eleven);
+        p->setStory(text);
+        bodyStory = p->object(body)->storyId;
+
+        PageObject pic;
+        pic.type = ObjectType::Picture;
+        pic.box = QRectF(380, 180, 160, 120);
+        pic.line.width = 2;
+        photo = p->addObject(pic);
+
+        p->addGuide(Qt::Horizontal, 400);
+        p->addGuide(Qt::Vertical, 60);
+
+        p->setEditingMaster(p->masters().first().id);
+        PageObject f;
+        f.type = ObjectType::Rectangle;
+        f.box = QRectF(270, 800, 55, 20);
+        folio = p->addObject(f);
+        p->addGuide(Qt::Horizontal, 790);
+        p->setEditingMaster(QString());
+    }
+
+    const PageObject &onPage(const QString &id) const
+    {
+        for (const PageObject &o : p->page(0).objects)
+            if (o.id == id)
+                return o;
+        static const PageObject none;
+        return none;
+    }
+    const PageObject &onMaster(const QString &id) const
+    {
+        for (const PageObject &o : p->masters().first().objects)
+            if (o.id == id)
+                return o;
+        static const PageObject none;
+        return none;
+    }
+};
+
+double runSize(const Publication &p, const QString &storyId)
+{
+    const Text::Story *story = p.story(storyId);
+    return story->paragraphs.first().runs.first().format.size.value_or(0);
+}
+
+} // namespace
+
+void TestModel::resizingRefitsEveryPageAndMaster()
+{
+    // A4 to A5 is the same shape at 70.7%: everything scales by that and
+    // nothing moves off its proportion of the page.
+    Design d;
+    const PageSetup was = d.p->setup();
+    const QVector<QPair<int, int>> bodyLines = lineBreaks(*d.p, d.bodyStory);
+    QVERIFY(bodyLines.size() > 2);
+    const QJsonObject before = d.p->toJson();
+
+    const QSizeF a5(Units::pointsFrom(148, Units::Unit::Millimetres),
+                    Units::pointsFrom(210, Units::Unit::Millimetres));
+    UndoStack undo(d.p.data());
+    undo.begin();
+    const Publication::ResizeResult r = d.p->resizePublication(a5, QStringLiteral("a5"));
+    undo.commit(QStringLiteral("Resize Publication"));
+    QVERIFY(r.ok);
+    const double s = r.scale;
+    QVERIFY(qAbs(s - a5.width() / was.width) < 1e-9);
+    QVERIFY(qAbs(r.offset.x()) < 0.5 && qAbs(r.offset.y()) < 1.0);
+
+    const PageSetup now = d.p->setup();
+    QCOMPARE(now.size(), a5);
+    QCOMPARE(now.stockId, QStringLiteral("a5"));
+    QVERIFY(qFuzzyCompare(now.marginLeft, was.marginLeft * s));
+    QVERIFY(qFuzzyCompare(now.columnGutter, was.columnGutter * s));
+    QCOMPARE(now.bleed, was.bleed); // a printer's allowance, not a proportion
+    QCOMPARE(now.columns, 3);
+
+    // The background still runs 9pt into the bleed on every side.
+    QCOMPARE(r.stretched, 2);
+    QCOMPARE(d.onPage(d.background).box, QRectF(-9, -9, a5.width() + 18, a5.height() + 18));
+
+    // The photograph keeps its proportions and its line scales with it.
+    const PageObject &photo = d.onPage(d.photo);
+    QVERIFY(qAbs(photo.box.width() / photo.box.height() - 160.0 / 120.0) < 1e-9);
+    QVERIFY(qAbs(photo.box.left() - (380 * s + r.offset.x())) < 1e-6);
+    QVERIFY(qFuzzyCompare(photo.line.width, 2 * s));
+
+    // The text frame is refitted, not stretched: its type scales with it, so
+    // the same words land on the same lines.
+    QVERIFY(qAbs(d.onPage(d.body).box.width() - 300 * s) < 1e-6);
+    QVERIFY(qAbs(runSize(*d.p, d.bodyStory) - 11 * s) < 1e-6);
+    QCOMPARE(lineBreaks(*d.p, d.bodyStory), bodyLines);
+    QVERIFY(!d.p->layoutFor(d.bodyStory).overflows);
+    QVERIFY(qAbs(runSize(*d.p, d.headingStory) - 48 * s) < 1e-6);
+
+    // Guides and the master follow.
+    QCOMPARE(d.p->page(0).guides.size(), 2);
+    for (const Guide &g : d.p->page(0).guides)
+        QVERIFY(qAbs(g.position - (g.orientation == Qt::Horizontal ? 400 * s + r.offset.y()
+                                                                     : 60 * s + r.offset.x()))
+                < 1e-6);
+    QVERIFY(qAbs(d.p->masters().first().guides.first().position - (790 * s + r.offset.y()))
+            < 1e-6);
+    const PageObject &folio = d.onMaster(d.folio);
+    QVERIFY(qAbs(folio.box.center().x() - a5.width() / 2) < 0.5);
+
+    // One undo entry puts all of it back.
+    undo.undo();
+    QCOMPARE(d.p->toJson(), before);
+}
+
+void TestModel::resizingToAnotherShapeCentresAndKeepsProportions()
+{
+    // Letter, a square and landscape: whatever the new shape, nothing is
+    // distorted — the design is scaled to fit and centred — and the
+    // background still covers the page.
+    const QSizeF letter(612, 792);
+    const QSizeF square(595.28, 595.28);
+    const QSizeF landscape(841.89, 595.28);
+    for (const QSizeF &size : {letter, square, landscape}) {
+        Design d;
+        const PageSetup was = d.p->setup();
+        const PageObject heading = d.onPage(d.heading);
+        const QVector<QPair<int, int>> bodyLines = lineBreaks(*d.p, d.bodyStory);
+        const Publication::ResizeResult r = d.p->resizePublication(size);
+        QVERIFY(r.ok);
+        const double s = qMin(size.width() / was.width, size.height() / was.height);
+        QVERIFY(qAbs(r.scale - s) < 1e-9);
+
+        // The old page, scaled, sits in the middle of the new one.
+        const QRectF placed(r.offset, was.size() * s);
+        QVERIFY2(qAbs(placed.center().x() - size.width() / 2) < 1e-6
+                     && qAbs(placed.center().y() - size.height() / 2) < 1e-6,
+                 qPrintable(QStringLiteral("%1×%2").arg(size.width()).arg(size.height())));
+        QVERIFY(placed.left() >= -1e-6 && placed.top() >= -1e-6);
+
+        const PageObject &h = d.onPage(d.heading);
+        QVERIFY(qAbs(h.box.width() / h.box.height()
+                     - heading.box.width() / heading.box.height())
+                < 1e-9);
+        QVERIFY(qAbs(h.box.left() - (heading.box.left() * s + r.offset.x())) < 1e-6);
+        QCOMPARE(lineBreaks(*d.p, d.bodyStory), bodyLines);
+
+        QCOMPARE(d.onPage(d.background).box,
+                 QRectF(-9, -9, size.width() + 18, size.height() + 18));
+        // A band from edge to edge still reaches both edges; down the page it
+        // is scaled and placed like everything else.
+        const QRectF band = d.onPage(d.band).box;
+        QVERIFY(qAbs(band.left() + 9) < 1e-6 && qAbs(band.right() - size.width() - 9) < 1e-6);
+        QVERIFY(qAbs(band.top() - (600 * s + r.offset.y())) < 1e-6);
+        QVERIFY(qAbs(band.height() - 60 * s) < 1e-6);
+        const QRectF banner = d.onPage(d.banner).box;
+        QVERIFY(qAbs(banner.width() / banner.height() - (was.width + 18) / 90) < 1e-9);
+        QVERIFY(qAbs(banner.left() - (-9 * s + r.offset.x())) < 1e-6);
+        QVERIFY(qAbs(d.onMaster(d.folio).box.center().x() - size.width() / 2) < 0.5);
+        QCOMPARE(d.p->setup().stockId, QString());
+    }
 }
 
 void TestModel::layoutGuidesComputeRowsAndColumns()
