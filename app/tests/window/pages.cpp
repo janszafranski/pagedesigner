@@ -545,6 +545,315 @@ void LayersPanelRow::aLayerIsRenamedDraggedDuplicatedAndDeleted()
     QTRY_COMPARE(tree->topLevelItemCount(), 3);
 }
 
+// JAN-1108: Flatten / Merge layers in the Layers panel
+class FlattenLayersRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void selectedLayersFlattenIntoTheTopOneAndUndoBack();
+    void aHiddenOrLockedLayerIsExplainedBeforeTheMerge();
+    void jansCoverFlattensWithEveryObjectWhereItWas();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(FlattenLayersRow, "pages/FlattenLayersRow", 625, 3);
+
+namespace {
+
+/** The document, less the layer new objects go onto: a click on a layer's
+ *  row makes it current, and that is not an edit for undo to put back. */
+QJsonObject documentOf(Publication *p)
+{
+    QJsonObject json = p->toJson();
+    json.remove(QStringLiteral("currentLayer"));
+    return json;
+}
+
+QStringList paintOrder(Publication *p)
+{
+    QStringList out;
+    for (const PageObject &o : p->objectsInPaintOrder(p->currentPageIndex()))
+        out.append(o.id);
+    return out;
+}
+
+/** The row of layer @a id in the Layers tree. */
+QTreeWidgetItem *layerRow(QTreeWidget *tree, const QString &id)
+{
+    for (int row = 0; row < tree->topLevelItemCount(); ++row) {
+        if (tree->topLevelItem(row)->data(0, Qt::UserRole).toString() == id)
+            return tree->topLevelItem(row);
+    }
+    return nullptr;
+}
+
+/** Click layer @a id's row with @a modifiers, as a person would. */
+void clickLayer(QTreeWidget *tree, const QString &id, Qt::KeyboardModifiers modifiers)
+{
+    QTreeWidgetItem *item = layerRow(tree, id);
+    QVERIFY(item);
+    tree->scrollToItem(item);
+    const QRect at = tree->visualItemRect(item);
+    QTest::mouseClick(tree->viewport(), Qt::LeftButton, modifiers, at.center());
+    QApplication::processEvents();
+}
+
+/** Answer the merge's question with the button reading @a text, once it is up. */
+void answerFlattenDialog(QWidget *w, const QString &text, bool *seen)
+{
+    QTimer::singleShot(0, w, [=] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (!box || box->objectName() != QLatin1String("flattenLayersDialog"))
+            return;
+        *seen = true;
+        for (QAbstractButton *b : box->buttons()) {
+            if (b->text().remove(QLatin1Char('&')) == text) {
+                b->click();
+                return;
+            }
+        }
+        box->reject();
+    });
+}
+
+} // namespace
+
+void FlattenLayersRow::selectedLayersFlattenIntoTheTopOneAndUndoBack()
+{
+    MainWindow w;
+    w.resize(1440, 1068);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *p = w.publication();
+    auto *tree = w.findChild<QTreeWidget *>(QStringLiteral("panel:layers:Layers"));
+    auto *flatten = w.findChild<QToolButton *>(QStringLiteral("panel:layers:Flatten Layers"));
+    auto *flattenAll = w.findChild<QToolButton *>(QStringLiteral("panel:layers:Flatten All"));
+    auto *newLayer = w.findChild<QToolButton *>(QStringLiteral("panel:layers:New Layer"));
+    QVERIFY(tree && flatten && flattenAll && newLayer);
+    QTRY_VERIFY(tree->isVisible());
+
+    // One layer: nothing to flatten.
+    QVERIFY(!flatten->isEnabled());
+    QVERIFY(!flattenAll->isEnabled());
+
+    const QString back = p->layers().first().id;
+    newLayer->click();
+    QApplication::processEvents();
+    const QString mid = p->currentLayer();
+    newLayer->click();
+    QApplication::processEvents();
+    const QString top = p->currentLayer();
+    p->setLayerName(top, QStringLiteral("Headlines"));
+    // Drawn out of layer order, so the page's list is not the paint order.
+    for (const QString &layer : {top, back, mid, back, top}) {
+        p->setCurrentLayer(layer);
+        addRect(p, QRectF(20 + p->objects().size() * 10, 20, 60, 30));
+    }
+    QApplication::processEvents();
+    const QStringList before = paintOrder(p);
+    const QJsonObject original = documentOf(p);
+    QVERIFY(flattenAll->isEnabled());
+
+    // A plain click is one layer; Ctrl-click adds a second.
+    clickLayer(tree, back, Qt::NoModifier);
+    QVERIFY(!flatten->isEnabled());
+    clickLayer(tree, top, Qt::ControlModifier);
+    QTRY_COMPARE(tree->selectedItems().size(), 2);
+    QVERIFY(flatten->isEnabled());
+    // ...and the two stay selected through the rebuild that making the
+    // clicked one current provokes.
+    QApplication::processEvents();
+    QCOMPARE(tree->selectedItems().size(), 2);
+
+    // Shift-click takes the range: all three.
+    clickLayer(tree, back, Qt::NoModifier);
+    clickLayer(tree, top, Qt::ShiftModifier);
+    QTRY_COMPARE(tree->selectedItems().size(), 3);
+
+    // The right-click menu has both, live.
+    auto *menu = tree->findChild<QMenu *>(QStringLiteral("panel:layers:contextMenu"));
+    QVERIFY(menu);
+    const QRect topRect = tree->visualItemRect(layerRow(tree, top));
+    Q_EMIT tree->customContextMenuRequested(topRect.center());
+    QTRY_VERIFY(menu->isVisible());
+    QStringList texts;
+    for (QAction *a : menu->actions()) {
+        texts << a->text();
+        QVERIFY(a->isEnabled());
+    }
+    QCOMPARE(texts, (QStringList{QStringLiteral("Flatten Layers"), QStringLiteral("Flatten All")}));
+    menu->close();
+    QCOMPARE(tree->selectedItems().size(), 3);
+
+    // Flatten the bottom and the top (the middle one stays out).
+    clickLayer(tree, back, Qt::NoModifier);
+    clickLayer(tree, top, Qt::ControlModifier);
+    QTRY_COMPARE(tree->selectedItems().size(), 2);
+    bool asked = false;
+    answerFlattenDialog(&w, QStringLiteral("Merge"), &asked);
+    flatten->click();
+    QApplication::processEvents();
+    // Middle sits between them, so the panel said so first.
+    QVERIFY(asked);
+    QCOMPARE(p->layers().size(), 2);
+    QCOMPARE(p->layers().last().id, top);
+    QCOMPARE(p->layers().last().name, QStringLiteral("Headlines"));
+    QCOMPARE(p->layers().first().id, mid);
+    QCOMPARE(p->objects().size(), 5);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Flatten Layers"));
+    QTRY_COMPARE(tree->topLevelItemCount(), 2);
+
+    // One undo is the three layers back, exactly.
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(documentOf(p), original);
+    QCOMPARE(paintOrder(p), before);
+    QTRY_COMPARE(tree->topLevelItemCount(), 3);
+
+    // Flatten All from the menu: no layer in the way, nothing to ask.
+    asked = false;
+    answerFlattenDialog(&w, QStringLiteral("Cancel"), &asked);
+    Q_EMIT tree->customContextMenuRequested(tree->visualItemRect(tree->topLevelItem(0)).center());
+    QTRY_VERIFY(menu->isVisible());
+    menu->actions().last()->trigger();
+    menu->close();
+    QApplication::processEvents();
+    QVERIFY(!asked);
+    QCOMPARE(p->layers().size(), 1);
+    QCOMPARE(p->layers().first().id, top);
+    QCOMPARE(paintOrder(p), before);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Flatten All"));
+    QTRY_VERIFY(!flattenAll->isEnabled());
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(documentOf(p), original);
+}
+
+void FlattenLayersRow::aHiddenOrLockedLayerIsExplainedBeforeTheMerge()
+{
+    MainWindow w;
+    w.resize(1440, 1068);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *p = w.publication();
+    auto *flattenAll = w.findChild<QToolButton *>(QStringLiteral("panel:layers:Flatten All"));
+    auto *newLayer = w.findChild<QToolButton *>(QStringLiteral("panel:layers:New Layer"));
+    QVERIFY(flattenAll && newLayer);
+    const QString back = p->layers().first().id;
+    const QString backObject = addRect(p, QRectF(20, 20, 60, 30));
+    newLayer->click();
+    QApplication::processEvents();
+    const QString notes = p->currentLayer();
+    const QString note = addRect(p, QRectF(40, 40, 60, 30));
+    newLayer->click();
+    QApplication::processEvents();
+    const QString top = p->currentLayer();
+    const QString topObject = addRect(p, QRectF(60, 60, 60, 30));
+    p->setLayerVisible(notes, false);
+    p->setLayerLocked(back, true);
+    QApplication::processEvents();
+    const QJsonObject original = documentOf(p);
+    const int entries = w.undoStack()->count();
+
+    // Cancel changes nothing at all.
+    bool asked = false;
+    answerFlattenDialog(&w, QStringLiteral("Cancel"), &asked);
+    flattenAll->click();
+    QApplication::processEvents();
+    QVERIFY(asked);
+    QCOMPARE(documentOf(p), original);
+    QCOMPARE(w.undoStack()->count(), entries);
+
+    // Leaving the hidden one out merges the other two; the hidden layer and
+    // its object are still there, still hidden.
+    asked = false;
+    answerFlattenDialog(&w, QStringLiteral("Leave Hidden Layers Out"), &asked);
+    flattenAll->click();
+    QApplication::processEvents();
+    QVERIFY(asked);
+    QCOMPARE(p->layers().size(), 2);
+    QVERIFY(p->layer(notes) && !p->layer(notes)->visible);
+    QCOMPARE(p->object(note)->layerId, notes);
+    QCOMPARE(p->object(backObject)->layerId, top);
+    // The locked layer's object is locked itself now.
+    QVERIFY(p->object(backObject)->locked);
+    QVERIFY(!p->object(topObject)->locked);
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(documentOf(p), original);
+
+    // Merge takes all three: nothing is dropped, and the hidden object shows.
+    asked = false;
+    answerFlattenDialog(&w, QStringLiteral("Merge"), &asked);
+    flattenAll->click();
+    QApplication::processEvents();
+    QVERIFY(asked);
+    QCOMPARE(p->layers().size(), 1);
+    QCOMPARE(p->objects().size(), 3);
+    QCOMPARE(paintOrder(p), (QStringList{backObject, note, topObject}));
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(documentOf(p), original);
+}
+
+void FlattenLayersRow::jansCoverFlattensWithEveryObjectWhereItWas()
+{
+    // On a copy of Jan's own cover, never the file: give it a second layer,
+    // move two of its four objects up onto it, flatten, save and reopen.
+    const QString fixture =
+        QStringLiteral(PAGEDESIGNER_SOURCE_DIR "/app/tests/fixtures/jans-cover-6.pagc");
+    const QString copy = m_dir.filePath(QStringLiteral("cover.pagc"));
+    QVERIFY(QFile::copy(fixture, copy));
+    QFile::setPermissions(copy, QFile::ReadOwner | QFile::WriteOwner);
+
+    QStringList before;
+    QHash<QString, QRectF> boxes;
+    {
+        MainWindow w;
+        w.resize(1440, 1068);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY(w.openFile(copy));
+        QApplication::processEvents();
+        Publication *p = w.publication();
+        QCOMPARE(p->objects().size(), 4);
+        const QString bottom = p->layers().first().id;
+        w.findChild<QToolButton *>(QStringLiteral("panel:layers:New Layer"))->click();
+        QApplication::processEvents();
+        const QString upper = p->currentLayer();
+        p->setLayerName(upper, QStringLiteral("Cover type"));
+        // The back two up: the 6 and the second picture.
+        p->moveObjectsToLayer({p->objects().at(0).id, p->objects().at(2).id}, upper);
+        QApplication::processEvents();
+        before = paintOrder(p);
+        for (const PageObject &o : p->objects())
+            boxes.insert(o.id, o.box);
+
+        auto *tree = w.findChild<QTreeWidget *>(QStringLiteral("panel:layers:Layers"));
+        clickLayer(tree, bottom, Qt::NoModifier);
+        clickLayer(tree, upper, Qt::ControlModifier);
+        QTRY_COMPARE(tree->selectedItems().size(), 2);
+        bool asked = false;
+        answerFlattenDialog(&w, QStringLiteral("Cancel"), &asked);
+        w.findChild<QToolButton *>(QStringLiteral("panel:layers:Flatten Layers"))->click();
+        QApplication::processEvents();
+        QVERIFY(!asked);
+        QCOMPARE(p->layers().size(), 1);
+        QCOMPARE(p->layers().first().name, QStringLiteral("Cover type"));
+        QCOMPARE(paintOrder(p), before);
+        QVERIFY(w.save());
+    }
+    QVERIFY(QFile(fixture).exists());
+
+    MainWindow w;
+    QVERIFY(w.openFile(copy));
+    Publication *p = w.publication();
+    QCOMPARE(p->layers().size(), 1);
+    QCOMPARE(paintOrder(p), before);
+    for (const PageObject &o : p->objects())
+        QCOMPARE(o.box, boxes.value(o.id));
+}
+
 // §9.8: guides, and what snaps to them
 class GuideRow : public WindowTest
 {

@@ -11950,6 +11950,24 @@
             ]
           },
           {
+            "label": "Flatten Layers",
+            "type": "btn",
+            "count": 1,
+            "values": "the selected layers into the top one of them; 2+ selected",
+            "icons": [
+              "act-flatten-layers"
+            ]
+          },
+          {
+            "label": "Flatten All",
+            "type": "btn",
+            "count": 1,
+            "values": "every layer of the page into one",
+            "icons": [
+              "act-flatten-all"
+            ]
+          },
+          {
             "label": "Move Up",
             "type": "btn",
             "count": 1,
@@ -13716,7 +13734,7 @@
   },
   "panelCounts": {
     "panels": 23,
-    "panelControls": 218
+    "panelControls": 220
   },
   "statusBar": [
     {
@@ -14307,6 +14325,6 @@
     "contextToolbars": 40,
     "contextControls": 475,
     "toolsRailSlots": 19,
-    "iconsNamed": 422
+    "iconsNamed": 424
   }
 }

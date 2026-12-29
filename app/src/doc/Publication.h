@@ -885,8 +885,26 @@ public:
     void setLayerOpacity(const QString &id, double opacity);
     /** Move layer @a id to position @a to, counted from the bottom. */
     void moveLayer(const QString &id, int to);
-    /** Merge layer @a id into the one below it, keeping the objects' order. */
+    /** Merge layer @a id into the one below it: mergeLayers() of the two,
+     *  into the lower. */
     void mergeLayerDown(const QString &id);
+    /** Merge the layers @a ids of the current page into layer @a into, which
+     *  is one of them and keeps its name, its id and its place in the stack
+     *  (JAN-1108, the Layers panel's Flatten). Every object is kept, where it
+     *  is, and in the order it painted in: the objects of a lower layer stay
+     *  behind those of a higher one, whatever order the page's object list
+     *  had them in.
+     *
+     *  What was the layer's is made the objects' own, so the page looks as it
+     *  did: a layer's opacity multiplies into each object's, and a locked
+     *  layer's objects are each locked. The merged layer is shown, unlocked,
+     *  at full opacity, and prints if any of the merged layers did. A hidden
+     *  layer's objects are therefore shown — there is no per-object way back
+     *  to hidden on the page — which is why the panel asks first.
+     *
+     *  Returns @a into, or an empty string when fewer than two of @a ids are
+     *  layers of the page or @a into is not among them. */
+    QString mergeLayers(const QStringList &ids, const QString &into);
     void moveObjectsToLayer(const QStringList &objectIds, const QString &layerId);
     /** Whether a selection may cross layers. Off means only the current
      *  layer's objects can be picked (the Layers panel's Edit All Layers). */

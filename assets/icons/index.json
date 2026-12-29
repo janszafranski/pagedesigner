@@ -338,6 +338,8 @@
   {"name": "act-move-up", "category": "act", "label": "Move Up", "hint": "Move the item one place up the list."},
   {"name": "act-move-down", "category": "act", "label": "Move Down", "hint": "Move the item one place down the list."},
   {"name": "act-merge-down", "category": "act", "label": "Merge Down", "hint": "Fold the item into the one below it."},
+  {"name": "act-flatten-layers", "category": "act", "label": "Flatten Layers", "hint": "Merge the selected layers into one."},
+  {"name": "act-flatten-all", "category": "act", "label": "Flatten All", "hint": "Merge every layer into one."},
   {"name": "act-apply", "category": "act", "label": "Apply", "hint": "Apply the values in this panel."},
   {"name": "act-reset", "category": "act", "label": "Reset", "hint": "Put the values back to what they were."},
   {"name": "act-remove", "category": "act", "label": "Remove", "hint": "Take the setting off the selection."},
