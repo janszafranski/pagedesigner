@@ -19,6 +19,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QHash>
 #include <QTemporaryFile>
 #include <QGuiApplication>
 #include <QInputDialog>
@@ -175,6 +176,29 @@ void MainWindow::connectObjectActions()
     wire(QStringLiteral("arrange.distribute.space-evenly-down"), [this] {
         if (m_alignPanel)
             m_alignPanel->spaceEvenly(Qt::Vertical);
+    });
+
+    // Tidy Up (JAN-1084): a group at the level being edited moves as one
+    // thing, so a row of grouped captions-and-pictures tidies as a row.
+    wire(QStringLiteral("arrange.tidy-up"), [this, operation] {
+        const QString context = m_canvas->groupContext();
+        QVector<QStringList> units;
+        QHash<QString, int> unitOf;
+        for (const QString &id : objectTargets()) {
+            const QString group = context.isEmpty() ? m_publication->outermostGroup(id)
+                                                    : m_publication->groupWithin(id, context);
+            if (group.isEmpty()) {
+                units.append(QStringList{id});
+                continue;
+            }
+            if (!unitOf.contains(group)) {
+                unitOf.insert(group, units.size());
+                units.append(QStringList());
+            }
+            units[unitOf.value(group)].append(id);
+        }
+        operation(QStringLiteral("Tidy Up"),
+                  [this, units] { return m_publication->tidyObjects(units) > 0; });
     });
 
     // --- groups ---
@@ -888,7 +912,8 @@ void MainWindow::refreshObjectActions()
                               QStringLiteral("arrange.join-outlines.exclude"),
                               QStringLiteral("arrange.align-and-distribute"),
                               QStringLiteral("arrange.distribute.space-evenly-across"),
-                              QStringLiteral("arrange.distribute.space-evenly-down")})
+                              QStringLiteral("arrange.distribute.space-evenly-down"),
+                              QStringLiteral("arrange.tidy-up")})
         enable(id, several);
     for (const char *const id : kAlignIds)
         enable(QLatin1String(id), several);

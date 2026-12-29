@@ -7,6 +7,7 @@
 #include <QtMath>
 
 #include <algorithm>
+#include <limits>
 
 // Everything you can do to a thing on the page (parity I): order, alignment,
 // distribution, groups, locking, the transforms, duplicate and replicate, and
@@ -478,6 +479,121 @@ int Publication::distributeObjects(const QStringList &ids, Qt::Orientation axis,
         next.box.translate(horizontal ? QPointF(want - have, 0) : QPointF(0, want - have));
         updateObject(next);
         ++moved;
+    }
+    return moved;
+}
+
+int Publication::tidyObjects(const QVector<QStringList> &units)
+{
+    struct Unit
+    {
+        QStringList ids;
+        QRectF box;
+    };
+    QVector<Unit> all;
+    for (const QStringList &ids : units) {
+        const bool locked = std::any_of(ids.begin(), ids.end(), [this](const QString &id) {
+            const PageObject *o = object(id);
+            return o && o->locked;
+        });
+        const QRectF box = boundsOf(ids);
+        if (!locked && !box.isNull())
+            all.append(Unit{ids, box});
+    }
+    if (all.size() < 2)
+        return 0;
+
+    // Rows first: by centre height, a new row wherever the next centre is
+    // further than half the median height from the row it would join.
+    std::sort(all.begin(), all.end(), [](const Unit &a, const Unit &b) {
+        return a.box.center().y() < b.box.center().y();
+    });
+    QVector<double> heights;
+    for (const Unit &u : all)
+        heights.append(u.box.height());
+    std::nth_element(heights.begin(), heights.begin() + heights.size() / 2, heights.end());
+    const double tolerance = heights.at(heights.size() / 2) / 2;
+
+    QVector<QVector<Unit>> rows;
+    double rowCentre = 0;
+    for (const Unit &u : all) {
+        if (rows.isEmpty() || u.box.center().y() - rowCentre > tolerance) {
+            rows.append(QVector<Unit>());
+            rowCentre = 0;
+        }
+        QVector<Unit> &row = rows.last();
+        row.append(u);
+        rowCentre += (u.box.center().y() - rowCentre) / row.size();
+    }
+
+    // Each row left to right; its place in the row is its column.
+    int columns = 0;
+    double gapsAcross = 0;
+    int across = 0;
+    for (QVector<Unit> &row : rows) {
+        std::sort(row.begin(), row.end(), [](const Unit &a, const Unit &b) {
+            return a.box.center().x() < b.box.center().x();
+        });
+        columns = qMax(columns, int(row.size()));
+        for (int i = 1; i < row.size(); ++i) {
+            gapsAcross += row.at(i).box.left() - row.at(i - 1).box.right();
+            ++across;
+        }
+    }
+    double gapsDown = 0;
+    for (int r = 1; r < rows.size(); ++r) {
+        double bottom = -std::numeric_limits<double>::infinity();
+        double top = std::numeric_limits<double>::infinity();
+        for (const Unit &u : rows.at(r - 1))
+            bottom = qMax(bottom, u.box.bottom());
+        for (const Unit &u : rows.at(r))
+            top = qMin(top, u.box.top());
+        gapsDown += top - bottom;
+    }
+    const double gapX = across ? qMax(0.0, gapsAcross / across) : 0.0;
+    const double gapY = rows.size() > 1 ? qMax(0.0, gapsDown / (rows.size() - 1)) : 0.0;
+
+    QVector<double> widths(columns, 0.0);
+    QVector<double> tall(rows.size(), 0.0);
+    for (int r = 0; r < rows.size(); ++r) {
+        for (int c = 0; c < rows.at(r).size(); ++c) {
+            widths[c] = qMax(widths.at(c), rows.at(r).at(c).box.width());
+            tall[r] = qMax(tall.at(r), rows.at(r).at(c).box.height());
+        }
+    }
+    // A single row is its units side by side, not cells as wide as the
+    // widest: that is what "equal gaps" means for a row of different sizes.
+    const bool oneRow = rows.size() == 1;
+
+    double width = gapX * (columns - 1);
+    for (int c = 0; c < columns; ++c)
+        width += oneRow ? rows.first().at(c).box.width() : widths.at(c);
+    double height = gapY * (rows.size() - 1);
+    for (double h : tall)
+        height += h;
+    QRectF before;
+    for (const Unit &u : all)
+        before = before.united(u.box);
+    const QPointF origin = before.center() - QPointF(width / 2, height / 2);
+
+    int moved = 0;
+    double y = origin.y();
+    for (int r = 0; r < rows.size(); ++r) {
+        double x = origin.x();
+        for (int c = 0; c < rows.at(r).size(); ++c) {
+            const Unit &u = rows.at(r).at(c);
+            // A column is one cell wide, and its units share a centre line.
+            const double cellWidth = oneRow ? u.box.width() : widths.at(c);
+            const QPointF want(x + (cellWidth - u.box.width()) / 2,
+                               y + (tall.at(r) - u.box.height()) / 2);
+            // Already in place to a thousandth of a point is in place, so a
+            // tidy selection tidied again leaves no empty undo step.
+            const QPointF delta = want - u.box.topLeft();
+            if (qAbs(delta.x()) + qAbs(delta.y()) > 0.001 && moveObjects(u.ids, delta) > 0)
+                ++moved;
+            x += cellWidth + gapX;
+        }
+        y += tall.at(r) + gapY;
     }
     return moved;
 }

@@ -98,6 +98,7 @@ void UndoCensusRow::theUndoCensusCoversEveryObjectOperation()
         {"arrange.align.centre-on-page", TwoShapes},
         {"arrange.distribute.space-evenly-across", ThreeShapes},
         {"arrange.distribute.space-evenly-down", ThreeShapes},
+        {"arrange.tidy-up", ThreeShapes},
         {"arrange.group", TwoShapes},
         {"arrange.ungroup", AGroup},
         {"arrange.lock-object", OneShape},
