@@ -1240,8 +1240,9 @@ void StudioGroupRow::aStudioGroupIsTitledWithOneWord()
              QStringLiteral("Empty"));
 
     // --- every real group: §11.1's word, on the bar and in Qt's dock menu.
-    const QStringList expected{QStringLiteral("Document"), QStringLiteral("Format"),
-                               QStringLiteral("Appearance"), QStringLiteral("Library")};
+    // In §11.1's order, which has Appearance at the top since JAN-1104.
+    const QStringList expected{QStringLiteral("Appearance"), QStringLiteral("Document"),
+                               QStringLiteral("Format"), QStringLiteral("Library")};
     QStringList seen;
     for (StudioDock *group : w.studioDocks()) {
         const QString where = group->groupName();

@@ -1527,7 +1527,8 @@ an unlock button behind a chevron on a bar where nothing else works is a trap.
 
 320px wide at the right edge, between the context toolbar and the status bar.
 Three stacked **groups** there, each with its own 28px tab strip and its own
-body. A group's height is user-draggable; group 3 takes the remainder.
+body. A group's height is user-draggable; group 3, at the top since JAN-1104,
+takes the remainder.
 
 **Group 4 is a column of its own down the left edge**, holding the asset
 browsers and the templates. Jan has asked for it by name and repeatedly — *"the `<` icon on the
@@ -1546,10 +1547,17 @@ of groups 1–3 gets narrower for it.
 
 | Group | Default height | Tabs | Side | Title |
 | --- | --- | --- | --- | --- |
-| **Group 1** | 210px | Pages · Layers · Preflight | right | Document |
-| **Group 2** | 440px | Character · Paragraph · Text Styles · Fonts · Transform · Align | right | Format |
 | **Group 3** | flex, min 440px | Colour · Swatches · Line · Transparency · Styles · Schemes | right | Appearance |
+| **Group 1** | 300px | Layers · Pages · Preflight | right | Document |
+| **Group 2** | 440px | Character · Paragraph · Text Styles · Fonts · Transform · Align | right | Format |
 | **Group 4** | flex, min 180px | Assets · Gallery · How To · Templates | left | Library |
+
+**The rows are in the order the groups stack, top to bottom**, and a group's
+first tab is the panel it opens on. Appearance is first and Document opens on
+Layers because Jan asked for both, on JAN-1104: *"the default box at the top of
+the right tab open the layers as default … Default view on opening should also
+have the colour box being the actual first box in the right tab"*. The numbers
+did not move with the rows — they are the groups' identity, below.
 
 **Group 1, 2, 3 and 4 are how this document refers to them, not what they are
 called on screen.** A group's header is its **Title** — one word for what the
@@ -1593,9 +1601,11 @@ the widest of them is what sets that column's width:
 - Each tab is its label, running along the tab, whole: never elided. No icon —
   the edge tabs are words, as in the PagePlus picture, and an icon on each made
   a six-tab group 130px taller than its column could give it. Groups 1, 2 and
-  3 start at 210px, 440px and at least 440px so every tab stands whole on a
+  3 start at 300px, 440px and at least 440px so every tab stands whole on a
   1440px-tall screen — the window shares the column out in proportion to
-  these, so group 3's floor has to be as real as group 2's height. Every tab is sized for its label in bold, so the column does
+  these, so group 3's floor has to be as real as group 2's height. Group 1 was
+  210px until JAN-1104 made Layers the panel it opens on: at 210 a 1068px
+  window gave the layer tree three rows. Every tab is sized for its label in bold, so the column does
   not shift as the current tab moves.
 - The column is `--surface-toolbar`, a closed tab `--surface-sunken`, and the
   current tab is `--surface-panel` with no edge on the page side, so it is
@@ -1618,7 +1628,7 @@ the widest of them is what sets that column's width:
 
 Each panel's heading gives its group. Controls are in top-to-bottom order.
 
-#### Pages — group 1, 210px
+#### Pages — group 1, 300px
 
 A `compound`: two stacked `strip`s, masters above and pages below, split
 60/140 with a draggable divider (x9. 24).
@@ -1642,7 +1652,7 @@ Drag reorders pages. Ctrl-drag a master thumbnail onto a page assigns it
 (x9. 30). Shift-click selects a range of pages so Assign Master applies to all
 of them in one operation — X9's bulk master assignment.
 
-#### Layers — group 1, 210px
+#### Layers — group 1, 300px
 
 Per page, not per publication (x5. 55).
 
@@ -1659,7 +1669,7 @@ Per page, not per publication (x5. 55).
 | Edit All Layers | `tgl` | whether a selection may cross layers |
 | Layer Properties | `btn` | name, colour, opacity |
 
-#### Preflight — group 1, 210px
+#### Preflight — group 1, 300px
 
 The panel that opens automatically when a publish finds problems (x9. 112).
 

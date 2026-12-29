@@ -11700,11 +11700,25 @@
   "dock": {
     "groups": [
       {
-        "group": "Group 1",
-        "defaultHeight": "210px",
+        "group": "Group 3",
+        "defaultHeight": "flex, min 440px",
         "tabs": [
-          "Pages",
+          "Colour",
+          "Swatches",
+          "Line",
+          "Transparency",
+          "Styles",
+          "Schemes"
+        ],
+        "side": "right",
+        "title": "Appearance"
+      },
+      {
+        "group": "Group 1",
+        "defaultHeight": "300px",
+        "tabs": [
           "Layers",
+          "Pages",
           "Preflight"
         ],
         "side": "right",
@@ -11723,20 +11737,6 @@
         ],
         "side": "right",
         "title": "Format"
-      },
-      {
-        "group": "Group 3",
-        "defaultHeight": "flex, min 440px",
-        "tabs": [
-          "Colour",
-          "Swatches",
-          "Line",
-          "Transparency",
-          "Styles",
-          "Schemes"
-        ],
-        "side": "right",
-        "title": "Appearance"
       },
       {
         "group": "Group 4",
@@ -11789,7 +11789,7 @@
       {
         "name": "Pages",
         "id": "pages",
-        "placement": "group 1, 210px",
+        "placement": "group 1, 300px",
         "tabIcon": "panel-pages",
         "controls": [
           {
@@ -11897,7 +11897,7 @@
       {
         "name": "Layers",
         "id": "layers",
-        "placement": "group 1, 210px",
+        "placement": "group 1, 300px",
         "tabIcon": "panel-layers",
         "controls": [
           {
@@ -11991,7 +11991,7 @@
       {
         "name": "Preflight",
         "id": "preflight",
-        "placement": "group 1, 210px",
+        "placement": "group 1, 300px",
         "tabIcon": "panel-preflight",
         "controls": [
           {

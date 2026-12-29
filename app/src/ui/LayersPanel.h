@@ -13,6 +13,7 @@ class QComboBox;
 class QToolButton;
 class QTreeWidget;
 class QTreeWidgetItem;
+class LayerTree;
 
 namespace Doc {
 class UndoStack;
@@ -67,7 +68,11 @@ private:
     QPointer<Doc::UndoStack> m_undo;
     QPointer<CanvasView> m_canvas;
 
-    QTreeWidget *m_tree = nullptr;
+    /** Move layer @a id so it is row @a row of the tree, front to back, as a
+     *  drag of its row put it (JAN-1104). One undo entry, "Move Layer". */
+    void moveLayerToRow(const QString &id, int row);
+
+    LayerTree *m_tree = nullptr;
     QComboBox *m_moveTo = nullptr;
     QToolButton *m_editAll = nullptr;
     bool m_refreshing = false;

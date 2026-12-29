@@ -733,8 +733,14 @@ public:
     /** The version `saveState()` is stamped with for the window remembered
      *  between runs. Raise it when a change to the docks would make an old
      *  arrangement come back wrong: `restoreState()` then refuses the old
-     *  blob and the window opens in its default arrangement instead. */
-    static constexpr int kWindowStateVersion = 1;
+     *  blob and the window opens in its default arrangement instead.
+     *
+     *  2 since JAN-1104, which put Appearance at the top of the right-hand
+     *  column: every arrangement saved before it has Document there, and
+     *  restoring one would keep from Jan the very change he asked for. A
+     *  layout he saved by name under View ▸ Workspace is not this blob and
+     *  is still restored exactly as he saved it. */
+    static constexpr int kWindowStateVersion = 2;
     /** Put the window back the size, place and arrangement it was closed in
      *  (JAN-981). False, with the window untouched, when there is nothing
      *  remembered or Qt cannot read what is — and an unreadable one is
