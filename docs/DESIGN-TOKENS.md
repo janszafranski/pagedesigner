@@ -493,6 +493,7 @@ distinguishable from a guide the selection is snapped to.
 | `--crop-outline` | `#b4751a` | the crop outline, distinct from the wrap outline |
 | `--master-tint` | `rgba(47,111,208,.07)` | wash over master-page objects seen from a page |
 | `--locked-handle` | `--grey-400` | handles on a locked object |
+| `--position-locked-handle` | `#e0a63b` | handles and badge on an object locked in position only |
 | `--selection` | `--accent` | selection bounding box |
 | `--selection-group` | `#7a52c4` | a group's bounding box, inside which members tint |
 | `--handle-fill` | `--grey-000` | resize handles |

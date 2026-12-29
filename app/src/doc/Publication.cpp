@@ -588,6 +588,8 @@ QJsonObject PageObject::toJson() const
         o[QStringLiteral("opacity")] = opacity;
     if (locked)
         o[QStringLiteral("locked")] = true;
+    if (positionLocked)
+        o[QStringLiteral("positionLocked")] = true;
     if (hidden)
         o[QStringLiteral("hidden")] = true;
     if (!layerId.isEmpty())
@@ -757,6 +759,7 @@ PageObject PageObject::fromJson(const QJsonObject &o)
     obj.flipV = o.value(QStringLiteral("flipV")).toBool(false);
     obj.opacity = o.value(QStringLiteral("opacity")).toDouble(1.0);
     obj.locked = o.value(QStringLiteral("locked")).toBool(false);
+    obj.positionLocked = o.value(QStringLiteral("positionLocked")).toBool(false);
     obj.hidden = o.value(QStringLiteral("hidden")).toBool(false);
     obj.layerId = o.value(QStringLiteral("layer")).toString();
     obj.stuckTo = stringList(o.value(QStringLiteral("stuckTo")));
@@ -1680,7 +1683,7 @@ void Publication::moveGuide(const QString &id, double position)
             // A sticky guide takes the objects snapped to it along — which is
             // the whole point of one (`X5` p. 55).
             for (PageObject &o : *objects) {
-                if (!o.stuckTo.contains(id) || o.locked)
+                if (!o.stuckTo.contains(id) || o.fixedInPlace())
                     continue;
                 o.box.translate(g.orientation == Qt::Vertical ? QPointF(delta, 0)
                                                               : QPointF(0, delta));

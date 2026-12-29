@@ -416,7 +416,7 @@ void TransformPanel::apply()
     m_undo->begin();
     for (const QString &id : ids) {
         const PageObject *current = m_publication->object(id);
-        if (!current || current->locked)
+        if (!current || current->fixedInPlace())
             continue;
         PageObject next = *current;
         if (!qFuzzyCompare(sx, 1.0) || !qFuzzyCompare(sy, 1.0)) {

@@ -1977,7 +1977,7 @@ void CanvasView::applyMove(const QPointF &pagePoint, bool constrainAxis)
     m_undo->begin();
     QStringList moved;
     for (const PageObject &original : m_dragOriginals) {
-        if (original.locked)
+        if (original.fixedInPlace())
             continue;
         PageObject object = original;
         object.box.translate(delta);
@@ -2067,7 +2067,7 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
     m_undo->begin();
     QStringList sizedIds;
     for (const PageObject &original : m_dragOriginals) {
-        if (original.locked)
+        if (original.fixedInPlace())
             continue;
         PageObject sized = original;
         // Each object keeps its place within the selection as the whole
@@ -3073,7 +3073,7 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
         QStringList moved;
         for (const QString &id : m_selection) {
             const PageObject *o = m_publication->object(id);
-            if (!o || o->locked)
+            if (!o || o->fixedInPlace())
                 continue;
             PageObject object = *o;
             object.box.translate(delta);
@@ -3794,22 +3794,59 @@ void CanvasView::paintSelection(QPainter &p)
     p.setPen(each);
     p.setBrush(Qt::NoBrush);
     bool anyLocked = false;
+    bool anyPinned = false;
     for (const QString &id : m_selection) {
         const PageObject *o = m_publication->object(id);
         if (!o)
             continue;
         anyLocked = anyLocked || o->locked;
+        anyPinned = anyPinned || o->positionLocked;
         p.drawRect(toViewport(o->bounds()));
     }
 
     QRectF rects[HandleCount];
     handleRects(bounds, rects);
     const QColor fill = anyLocked ? token("locked-handle", QColor("#9aa4af"))
+        : anyPinned               ? token("position-locked-handle", QColor("#e0a63b"))
                                   : token("handle-fill", QColor("#ffffff"));
     p.setPen(QPen(token("handle-stroke", QColor("#2f6fd0")), 1));
     p.setBrush(fill);
     for (int i = 0; i < HandleCount; ++i)
         p.drawRect(rects[i]);
+
+    if (anyLocked || anyPinned)
+        paintLockBadge(p, rects[TopRight], anyLocked);
+}
+
+void CanvasView::paintLockBadge(QPainter &p, const QRectF &corner, bool full) const
+{
+    // A badge just outside the top-right handle says which lock it is
+    // (JAN-1085): a closed padlock for Lock Object, which fixes everything,
+    // and a pin for Lock Position, which fixes only where the object sits.
+    const double size = 14.0;
+    const QRectF badge(corner.right() + 3.0, corner.top() - size - 1.0, size, size);
+    const QColor ink = full ? token("locked-handle", QColor("#9aa4af"))
+                            : token("position-locked-handle", QColor("#e0a63b"));
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(ink, 1));
+    p.setBrush(token("handle-fill", QColor("#ffffff")));
+    p.drawRoundedRect(badge, 3, 3);
+    const QPointF c = badge.center();
+    if (full) {
+        p.setBrush(ink);
+        p.drawRect(QRectF(c.x() - 4, c.y() - 1, 8, 5.5));
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(ink, 1.5));
+        p.drawArc(QRectF(c.x() - 2.75, c.y() - 5.5, 5.5, 8), 0, 180 * 16);
+    } else {
+        p.setPen(QPen(ink, 1.5));
+        p.drawLine(QPointF(c.x(), c.y() - 1), QPointF(c.x(), c.y() + 5));
+        p.setPen(QPen(ink, 1));
+        p.setBrush(ink);
+        p.drawEllipse(QPointF(c.x(), c.y() - 2.5), 3, 3);
+    }
+    p.restore();
 }
 
 void CanvasView::paintSnapFeedback(QPainter &p)

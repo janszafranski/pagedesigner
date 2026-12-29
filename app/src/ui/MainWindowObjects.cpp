@@ -245,6 +245,23 @@ void MainWindow::connectObjectActions()
         });
         m_implemented.insert(QStringLiteral("arrange.lock-object"));
     }
+    // Lock Position (JAN-1085): fixed where it sits, still editable.
+    QAction *pin = m_actions.value(QStringLiteral("arrange.lock-position"));
+    if (pin) {
+        pin->setCheckable(true);
+        connect(pin, &QAction::triggered, this, [this](bool on) {
+            const QStringList ids = objectTargets();
+            if (ids.isEmpty() || !m_undo)
+                return;
+            m_undo->begin();
+            m_publication->setObjectsPositionLocked(ids, on);
+            m_undo->commit(on ? QStringLiteral("Lock Position")
+                              : QStringLiteral("Unlock Position"));
+            m_undo->breakMerge();
+            refreshContextToolbar();
+        });
+        m_implemented.insert(QStringLiteral("arrange.lock-position"));
+    }
     wire(QStringLiteral("arrange.unlock-all"), [this] {
         if (!m_publication || !m_undo)
             return;
@@ -764,6 +781,7 @@ void MainWindow::showCanvasMenu(const QString &id, const QPoint &global)
         add("arrange.group");
         add("arrange.ungroup");
         add("arrange.lock-object");
+        add("arrange.lock-position");
         m_canvasMenu->addSeparator();
         add("format.fill");
         add("format.line-and-border");
@@ -897,6 +915,7 @@ void MainWindow::refreshObjectActions()
                               QStringLiteral("arrange.rotate-and-shear"),
                               QStringLiteral("arrange.convert-to-curves"),
                               QStringLiteral("arrange.lock-object"),
+                              QStringLiteral("arrange.lock-position"),
                               QStringLiteral("arrange.split"),
                               QStringLiteral("arrange.crop-to-selection"),
                               QStringLiteral("edit.replicate"),
@@ -928,6 +947,11 @@ void MainWindow::refreshObjectActions()
         const QSignalBlocker block(a);
         const PageObject *first = any ? m_publication->object(ids.first()) : nullptr;
         a->setChecked(first && first->locked);
+    }
+    if (QAction *a = m_actions.value(QStringLiteral("arrange.lock-position"))) {
+        const QSignalBlocker block(a);
+        const PageObject *first = any ? m_publication->object(ids.first()) : nullptr;
+        a->setChecked(first && first->positionLocked);
     }
     if (m_alignPanel)
         m_alignPanel->refresh();
@@ -1132,7 +1156,7 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
                         : QPointF(0, want - box.top());
                     for (const QString &id : ids) {
                         const PageObject *o = m_publication->object(id);
-                        if (!o || o->locked)
+                        if (!o || o->fixedInPlace())
                             continue;
                         PageObject next = *o;
                         next.box.translate(delta);
@@ -1149,7 +1173,7 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
                     const double factor = qMax(0.01, want / from);
                     for (const QString &id : ids) {
                         const PageObject *o = m_publication->object(id);
-                        if (!o || o->locked)
+                        if (!o || o->fixedInPlace())
                             continue;
                         PageObject next = *o;
                         const QRectF b = next.box.normalized();

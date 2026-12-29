@@ -219,7 +219,15 @@ struct PageObject
     bool flipH = false;
     bool flipV = false;
     double opacity = 1.0;
+    /** Arrange ▸ Lock Object: nothing about the object can be changed. */
     bool locked = false;
+    /** Arrange ▸ Lock Position (JAN-1085): the object stays where it is and
+     *  the size and angle it is, but can still be retyped, recoloured and
+     *  given effects. */
+    bool positionLocked = false;
+    /** Whether the object may not be moved, resized, rotated, sheared or
+     *  flipped — either lock does that. */
+    bool fixedInPlace() const { return locked || positionLocked; }
     bool hidden = false;
     /** Which layer of its page the object is on. Empty means the bottom layer
      *  — which is what every object in a file written before layers existed
@@ -1234,7 +1242,11 @@ public:
                         const QString &firstCell = {}, QStringList *unplaced = nullptr);
 
     void setObjectsLocked(const QStringList &ids, bool locked);
-    /** Unlock every locked object on the current page. Returns how many. */
+    /** Arrange ▸ Lock Position: fix @a ids where they are, keeping them
+     *  editable (JAN-1085). */
+    void setObjectsPositionLocked(const QStringList &ids, bool locked);
+    /** Unlock every locked object on the current page — both locks. Returns
+     *  how many. */
     int unlockAll();
 
     /** Rotate @a ids by @a degrees about @a centre, or about the selection's
