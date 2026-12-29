@@ -3460,23 +3460,28 @@ void JanTextToolRow::aClickTypesAtABlinkingCaretAndTheBoxComesAfter()
     // click and a click away with nothing typed leaves nothing."
     StoryWindow s(QStringLiteral("jan1106-click"));
     chooseTool(&s.w, QStringLiteral("artistic-text"));
+    // Counted against the same patch of page before the click, so a guide
+    // or a margin that happens to be in the selection's colour on some
+    // machine's theme is not taken for a box.
     const QColor selection(QStringLiteral("#2f6fd0"));
+    const QRect around = s.canvas()->toViewport(QRectF(100, 130, 260, 80)).toRect();
+    const int bare = pixelsNear(s.canvas()->viewport()->grab().toImage(), around, selection, 30);
     s.click(QPointF(120, 150));
     QVERIFY(s.canvas()->isEditingText());
     QVERIFY(s.canvas()->textEditor()->isCaretBlinking());
     s.type(QStringLiteral("Plain text"));
     const QString id = onlyObject(s.pub())->id;
-    const QRect around =
-        s.canvas()->toViewport(s.pub()->object(id)->box.adjusted(-12, -12, 12, 12)).toRect();
+    QVERIFY(around.contains(s.canvas()->toViewport(s.pub()->object(id)->box).toRect()));
     s.shot(QStringLiteral("typing"));
-    QCOMPARE(pixelsNear(s.canvas()->viewport()->grab().toImage(), around, selection, 30), 0);
+    QCOMPARE(pixelsNear(s.canvas()->viewport()->grab().toImage(), around, selection, 30), bare);
 
     s.click(QPointF(500, 600));
     QVERIFY(!s.canvas()->isEditingText());
     QCOMPARE(s.pub()->objects().size(), 1);
     QCOMPARE(s.canvas()->selection(), QStringList{id});
     s.shot(QStringLiteral("finished"));
-    QVERIFY(pixelsNear(s.canvas()->viewport()->grab().toImage(), around, selection, 30) > 20);
+    QVERIFY(pixelsNear(s.canvas()->viewport()->grab().toImage(), around, selection, 30)
+            > bare + 20);
 
     // Empty: nothing is left.
     s.click(QPointF(120, 500));
