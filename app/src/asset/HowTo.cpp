@@ -216,9 +216,12 @@ const Recipe kTopics[] = {
       nullptr},
      "1 dialog:file.publication-setup;2 menu:view.booklet-view"},
     {"layers", "Layout", "Work with layers", "",
-     "layer layers above below hide lock select",
+     "layer layers above below hide lock select flatten merge combine",
      {"The Layers panel shows the publication's layers.",
       "Edit ▸ Select ▸ Objects on Layer selects everything on the current layer.",
+      "To merge layers, Ctrl-click or Shift-click them and press Flatten Layers, "
+      "or right-click: they become the top one, every object kept where it was. "
+      "Flatten All does the whole page.",
       nullptr},
      "1 panel:layers;2 menu:edit.select.objects-on-layer"},
 

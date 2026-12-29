@@ -339,6 +339,8 @@
   <file>act-move-up.svg</file>
   <file>act-move-down.svg</file>
   <file>act-merge-down.svg</file>
+  <file>act-flatten-layers.svg</file>
+  <file>act-flatten-all.svg</file>
   <file>act-apply.svg</file>
   <file>act-reset.svg</file>
   <file>act-remove.svg</file>

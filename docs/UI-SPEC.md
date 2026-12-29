@@ -1663,11 +1663,19 @@ Per page, not per publication (x5. 55).
 | Duplicate Layer | `btn` | |
 | Delete Layer | `btn` | |
 | Merge Down | `btn` | |
+| Flatten Layers | `btn` | the selected layers into the top one of them; 2+ selected |
+| Flatten All | `btn` | every layer of the page into one |
 | Move Up | `btn` | |
 | Move Down | `btn` | |
 | Move Objects to Layer | `drop` | the page's layers |
 | Edit All Layers | `tgl` | whether a selection may cross layers |
 | Layer Properties | `btn` | name, colour, opacity |
+
+Ctrl-click and Shift-click select several layers. Flatten Layers and Flatten
+All are on the tree's right-click menu too. Every object is kept, in the order
+it painted in; a layer's opacity and lock become its objects' own. A hidden,
+locked or unprinted layer in the merge, or a layer between the merged ones, is
+explained before anything changes, with Cancel (JAN-1108).
 
 #### Preflight — group 1, 300px
 

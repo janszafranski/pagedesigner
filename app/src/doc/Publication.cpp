@@ -2090,23 +2090,89 @@ void Publication::moveLayer(const QString &id, int to)
 
 void Publication::mergeLayerDown(const QString &id)
 {
+    const QVector<Layer> &all = layers();
+    for (int i = 1; i < all.size(); ++i) {
+        if (all.at(i).id == id) {
+            const QString below = all.at(i - 1).id;
+            mergeLayers({below, id}, below);
+            return;
+        }
+    }
+}
+
+QString Publication::mergeLayers(const QStringList &ids, const QString &into)
+{
     Page *page = editablePage();
     if (!page)
-        return;
-    for (int i = 1; i < page->layers.size(); ++i) {
-        if (page->layers.at(i).id != id)
+        return {};
+    QVector<Layer> &layers = page->layers;
+    // Bottom to top, as the stack has them, whatever order @a ids came in.
+    QVector<int> merged;
+    int target = -1;
+    for (int i = 0; i < layers.size(); ++i) {
+        if (!ids.contains(layers.at(i).id))
             continue;
-        const QString below = page->layers.at(i - 1).id;
-        for (PageObject &o : page->objects) {
-            if (o.layerId == id)
-                o.layerId = below;
-        }
-        page->layers.remove(i);
-        m_currentLayer = below;
-        touch();
-        Q_EMIT layersChanged();
-        return;
+        merged.append(i);
+        if (layers.at(i).id == into)
+            target = i;
     }
+    if (merged.size() < 2 || target < 0)
+        return {};
+
+    // The merged layer an object is on, or -1. An object with no layer is on
+    // the bottom one, as objectsInPaintOrder() reads it.
+    const auto layerOf = [&](const PageObject &o) {
+        for (int i : merged) {
+            if (o.layerId == layers.at(i).id || (o.layerId.isEmpty() && i == 0))
+                return i;
+        }
+        return -1;
+    };
+
+    // Each merged object, in the order it painted in: by layer, then by its
+    // place in the page's list. They go back into the very places the merged
+    // objects held, so nothing else on the page moves in that list.
+    QVector<int> places;
+    QVector<std::pair<int, int>> order;   // (layer, place in the list)
+    for (int j = 0; j < page->objects.size(); ++j) {
+        const int l = layerOf(page->objects.at(j));
+        if (l < 0)
+            continue;
+        places.append(j);
+        order.append({l, j});
+    }
+    std::stable_sort(order.begin(), order.end());
+
+    QVector<PageObject> moved;
+    moved.reserve(order.size());
+    bool printable = false;
+    for (int i : merged)
+        printable = printable || layers.at(i).printable;
+    for (const auto &[l, j] : order) {
+        PageObject o = page->objects.at(j);
+        const Layer &from = layers.at(l);
+        o.layerId = into;
+        o.opacity = qBound(0.0, o.opacity * from.opacity, 1.0);
+        if (from.locked)
+            o.locked = true;
+        moved.append(o);
+    }
+    for (int k = 0; k < places.size(); ++k)
+        page->objects[places.at(k)] = moved.at(k);
+
+    Layer &kept = layers[target];
+    kept.visible = true;
+    kept.locked = false;
+    kept.opacity = 1.0;
+    kept.printable = printable;
+    for (int k = merged.size() - 1; k >= 0; --k) {
+        if (merged.at(k) != target)
+            layers.remove(merged.at(k));
+    }
+    m_currentLayer = into;
+    touch();
+    Q_EMIT layersChanged();
+    return into;
 }
 
 void Publication::moveObjectsToLayer(const QStringList &objectIds, const QString &layerId)

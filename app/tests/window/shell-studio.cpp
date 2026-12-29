@@ -629,10 +629,11 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // JAN-1018 took it 212 to 217 with the Templates panel, a panel counted
     // for the first time and every one of its five claimed. JAN-1027 took it
     // 217 to 218 for Swatches' Target, the Colour panel's Fill / Line / Text
-    // switch given to Swatches too, over the same shared target.
-    QCOMPARE(claimed, 218);
-    QCOMPARE(specified, 218);
-    QCOMPARE(specified + remaining, 218);
+    // switch given to Swatches too, over the same shared target. JAN-1108
+    // took it 218 to 220 for the Layers panel's Flatten Layers and Flatten All.
+    QCOMPARE(claimed, 220);
+    QCOMPARE(specified, 220);
+    QCOMPARE(specified + remaining, 220);
 }
 
 // §10: what a panel asks for and what it gets

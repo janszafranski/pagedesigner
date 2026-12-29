@@ -52,6 +52,7 @@ private Q_SLOTS:
     void aDualMasterBacksLeftAndRightPages();
     void layersArePerPageAndOrderThePaint();
     void layersHideLockAndMerge();
+    void mergingLayersKeepsEveryObjectInPaintOrder();
     void guidesLiveOnAPageAndOnAMaster();
     void aStickyGuideTakesItsObjectsWithIt();
     void guidesCopyAndDistribute();
@@ -821,6 +822,93 @@ void TestModel::layersHideLockAndMerge()
     QCOMPARE(p->objectsOfPage(0).size(), 2);
     p->removeLayer(bottom);
     QCOMPARE(p->layers().size(), 1);
+}
+
+void TestModel::mergingLayersKeepsEveryObjectInPaintOrder()
+{
+    // JAN-1108: Flatten merges layers into the topmost of them. The page's
+    // object list does not run in paint order once objects are drawn on one
+    // layer and then another, so reassigning layerId alone — what Merge Down
+    // did — put a lower layer's later object in front of a higher layer's
+    // earlier one.
+    QScopedPointer<Publication> p(Publication::createDefault());
+    const QString back = p->layers().first().id;
+    const QString mid = p->addLayer(QStringLiteral("Middle"));
+    const QString top = p->addLayer(QStringLiteral("Headlines"));
+    QStringList ids;
+    const auto drawOn = [&](const QString &layer) {
+        p->setCurrentLayer(layer);
+        ids.append(p->addObject(rect(QRectF(ids.size() * 5, 0, 10, 10))));
+    };
+    drawOn(top);
+    drawOn(back);
+    drawOn(mid);
+    drawOn(back);
+    drawOn(top);
+    // One with no layer named, as a file from before layers has: the bottom.
+    PageObject legacy = rect(QRectF(0, 40, 10, 10));
+    legacy.id = QStringLiteral("legacy");
+    legacy.layerId.clear();
+    p->mutableObjects().prepend(legacy);
+    ids.prepend(p->objects().first().id);
+
+    const auto paintOrder = [&] {
+        QStringList out;
+        for (const PageObject &o : p->objectsInPaintOrder(0))
+            out.append(o.id);
+        return out;
+    };
+    const QStringList before = paintOrder();
+    QCOMPARE(before.size(), 6);
+
+    p->setLayerOpacity(mid, 0.5);
+    p->setLayerLocked(back, true);
+
+    // Fewer than two layers, or a target outside them, is nothing.
+    QVERIFY(p->mergeLayers({top}, top).isEmpty());
+    QVERIFY(p->mergeLayers({back, mid}, top).isEmpty());
+    QCOMPARE(p->layers().size(), 3);
+
+    QCOMPARE(p->mergeLayers({top, back, mid}, top), top);
+    QCOMPARE(p->layers().size(), 1);
+    const Layer &merged = p->layers().first();
+    QCOMPARE(merged.id, top);
+    QCOMPARE(merged.name, QStringLiteral("Headlines"));
+    QVERIFY(merged.visible && !merged.locked);
+    QCOMPARE(merged.opacity, 1.0);
+    QCOMPARE(p->currentLayer(), top);
+
+    // Every object kept, in the order it painted in, and where it was.
+    QCOMPARE(paintOrder(), before);
+    QCOMPARE(p->objects().size(), 6);
+    for (const PageObject &o : p->objects())
+        QCOMPARE(o.layerId, top);
+    QCOMPARE(p->object(ids.at(2))->box, QRectF(5, 0, 10, 10));
+    // The layer's opacity and lock are the objects' own now.
+    QVERIFY(qAbs(p->object(ids.at(3))->opacity - 0.5) < 1e-9);
+    QVERIFY(p->object(ids.at(2))->locked && p->object(ids.at(0))->locked);
+    QVERIFY(!p->object(ids.at(1))->locked);
+
+    // Two of three, with one between them: the middle one ends up behind.
+    QScopedPointer<Publication> q(Publication::createDefault());
+    const QString a = q->layers().first().id;
+    const QString a1 = q->addObject(rect(QRectF(0, 0, 10, 10)));
+    const QString b = q->addLayer();
+    const QString b1 = q->addObject(rect(QRectF(0, 0, 10, 10)));
+    const QString c = q->addLayer(QStringLiteral("C"));
+    const QString c1 = q->addObject(rect(QRectF(0, 0, 10, 10)));
+    q->setCurrentLayer(a);
+    const QString a2 = q->addObject(rect(QRectF(0, 0, 10, 10)));
+    q->setLayerPrintable(c, false);
+    QCOMPARE(q->mergeLayers({c, a}, c), c);
+    QCOMPARE(q->layers().size(), 2);
+    QCOMPARE(q->layers().last().id, c);
+    // A merged layer prints if any of them did.
+    QVERIFY(q->layers().last().printable);
+    QStringList order;
+    for (const PageObject &o : q->objectsInPaintOrder(0))
+        order.append(o.id);
+    QCOMPARE(order, (QStringList{b1, a1, a2, c1}));
 }
 
 void TestModel::guidesLiveOnAPageAndOnAMaster()

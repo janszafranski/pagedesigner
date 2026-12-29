@@ -20,6 +20,10 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QAction>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QMetaObject>
 #include <QSignalBlocker>
 #include <QToolButton>
@@ -208,6 +212,9 @@ void LayersPanel::build()
     m_tree->setAcceptDrops(true);
     m_tree->setDropIndicatorShown(true);
     m_tree->setDragDropMode(QAbstractItemView::InternalMove);
+    // Ctrl-click and Shift-click pick several layers, for Flatten Layers
+    // (JAN-1108). A plain click is still one row, and still makes it current.
+    m_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_tree->onLayerDropped = [this](const QString &id, int row) {
         // Later, not now: the drop is still inside the tree's own event, and
         // the rebuild the move provokes deletes the row it is handling.
@@ -280,11 +287,39 @@ void LayersPanel::build()
         const QString id = currentLayerId();
         act(QStringLiteral("Delete Layer"), [this, id] { m_publication->removeLayer(id); });
     });
-    button(QStringLiteral("Merge Down"), QStringLiteral("act-merge-down"), [this, act] {
+    button(QStringLiteral("Merge Down"), QStringLiteral("act-merge-down"), [this] {
+        if (!m_publication)
+            return;
         const QString id = currentLayerId();
-        act(QStringLiteral("Merge Layer Down"),
-            [this, id] { m_publication->mergeLayerDown(id); });
+        const QVector<Doc::Layer> &layers = m_publication->layers();
+        for (int i = 1; i < layers.size(); ++i) {
+            if (layers.at(i).id == id) {
+                const QString below = layers.at(i - 1).id;
+                mergeLayers({below, id}, below, QStringLiteral("Merge Layer Down"));
+                return;
+            }
+        }
     });
+    // Jan, 29 Dec: "There should be a 'flatten' option in the layers box... to
+    // merge selected layers into one layer" (JAN-1108). Into the topmost of
+    // them, which keeps its name.
+    const auto flattenSelected = [this] {
+        const QStringList ids = selectedLayerIds();
+        if (ids.size() >= 2)
+            mergeLayers(ids, ids.last(), QStringLiteral("Flatten Layers"));
+    };
+    const auto flattenAll = [this] {
+        if (!m_publication || m_publication->layers().size() < 2)
+            return;
+        QStringList ids;
+        for (const Doc::Layer &l : m_publication->layers())
+            ids.append(l.id);
+        mergeLayers(ids, ids.last(), QStringLiteral("Flatten All"));
+    };
+    m_flatten = button(QStringLiteral("Flatten Layers"), QStringLiteral("act-flatten-layers"),
+                       flattenSelected);
+    m_flattenAll = button(QStringLiteral("Flatten All"), QStringLiteral("act-flatten-all"),
+                          flattenAll);
     newRow();
     button(QStringLiteral("Move Up"), QStringLiteral("act-move-up"), [this, act] {
         const QString id = currentLayerId();
@@ -428,6 +463,39 @@ void LayersPanel::build()
             m_canvas->setSelection(ids);
             m_refreshing = false;
         });
+    connect(m_tree, &QTreeWidget::itemSelectionChanged, this, [this] {
+        if (m_refreshing)
+            return;
+        m_selectedLayers = selectedLayerIds();
+        updateFlattenButtons();
+    });
+    // The right-click menu has the two Flattens on it as well as the buttons
+    // (JAN-1108). A right-click on a row outside the selection selects that
+    // row first, which is Qt's own behaviour and every layers panel's. Built
+    // once and opened with `popup`, as the Pages panel's is: `exec` is a nested
+    // event loop nobody can dismiss under the suite's offscreen platform, and
+    // a menu made per click has no hover hints to show (JAN-770).
+    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    auto *menu = new QMenu(m_tree);
+    menu->setObjectName(QStringLiteral("panel:layers:contextMenu"));
+    Hints::showOnHover(menu);
+    const auto menuItem = [&](const QString &text, const QString &name, auto &&handler) {
+        QAction *a = menu->addAction(text);
+        a->setObjectName(name);
+        a->setToolTip(Hints::forMenu(name, text));
+        connect(a, &QAction::triggered, this, std::forward<decltype(handler)>(handler));
+        return a;
+    };
+    QAction *flattenItem = menuItem(QStringLiteral("Flatten Layers"),
+                                    QStringLiteral("panel:layers:flattenLayers"), flattenSelected);
+    QAction *flattenAllItem = menuItem(QStringLiteral("Flatten All"),
+                                       QStringLiteral("panel:layers:flattenAll"), flattenAll);
+    connect(menu, &QMenu::aboutToShow, this, [this, flattenItem, flattenAllItem] {
+        flattenItem->setEnabled(m_flatten->isEnabled());
+        flattenAllItem->setEnabled(m_flattenAll->isEnabled());
+    });
+    connect(m_tree, &QWidget::customContextMenuRequested, this,
+            [this, menu](const QPoint &at) { menu->popup(m_tree->viewport()->mapToGlobal(at)); });
     connect(m_tree, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem *item) {
         if (!m_refreshing && kindOf(item) == LayerRow)
             m_collapsed.insert(item->data(NameColumn, Qt::UserRole).toString());
@@ -487,8 +555,14 @@ void LayersPanel::setCanvas(CanvasView *canvas)
     if (m_canvas)
         m_canvas->disconnect(this);
     m_canvas = canvas;
-    if (m_canvas)
-        connect(m_canvas, &CanvasView::selectionChanged, this, &LayersPanel::followSelection);
+    if (m_canvas) {
+        connect(m_canvas, &CanvasView::selectionChanged, this, [this] {
+            // Picking on the page is the end of a selection of layers.
+            if (!m_refreshing && !m_canvas->selection().isEmpty())
+                m_selectedLayers.clear();
+            followSelection();
+        });
+    }
 }
 
 void LayersPanel::queueRefresh()
@@ -538,6 +612,115 @@ void LayersPanel::moveLayerToRow(const QString &id, int row)
     m_undo->begin();
     m_publication->moveLayer(id, to);
     m_undo->commit(QStringLiteral("Move Layer"));
+    m_undo->breakMerge();
+}
+
+QStringList LayersPanel::selectedLayerIds() const
+{
+    QStringList ids;
+    // The tree is front to back, so the bottom of the stack is the last row.
+    for (int row = m_tree->topLevelItemCount() - 1; row >= 0; --row) {
+        QTreeWidgetItem *item = m_tree->topLevelItem(row);
+        if (item->isSelected() && kindOf(item) == LayerRow)
+            ids.append(item->data(NameColumn, Qt::UserRole).toString());
+    }
+    return ids;
+}
+
+void LayersPanel::updateFlattenButtons()
+{
+    const bool live = m_publication && !m_publication->isEditingMaster();
+    m_flatten->setEnabled(live && selectedLayerIds().size() >= 2);
+    m_flattenAll->setEnabled(live && m_publication->layers().size() >= 2);
+}
+
+void LayersPanel::mergeLayers(QStringList ids, QString into, const QString &text)
+{
+    if (!m_publication || !m_undo)
+        return;
+    const QVector<Doc::Layer> &layers = m_publication->layers();
+    QStringList hidden, locked, unprinted, between;
+    int first = -1, last = -1;
+    bool anyPrints = false;
+    for (int i = 0; i < layers.size(); ++i) {
+        const Doc::Layer &l = layers.at(i);
+        if (!ids.contains(l.id))
+            continue;
+        if (first < 0)
+            first = i;
+        last = i;
+        if (!l.visible)
+            hidden.append(l.name);
+        if (l.locked)
+            locked.append(l.name);
+        if (!l.printable)
+            unprinted.append(l.name);
+        anyPrints = anyPrints || l.printable;
+    }
+    for (int i = first + 1; i < last; ++i) {
+        if (!ids.contains(layers.at(i).id))
+            between.append(layers.at(i).name);
+    }
+    if (!anyPrints)
+        unprinted.clear();   // the merged layer does not print either
+
+    if (!hidden.isEmpty() || !locked.isEmpty() || !unprinted.isEmpty() || !between.isEmpty()) {
+        const auto names = [](const QStringList &l) {
+            QStringList bold;
+            for (const QString &name : l)
+                bold.append(QStringLiteral("<b>%1</b>").arg(name.toHtmlEscaped()));
+            return bold.join(QStringLiteral(", "));
+        };
+        QStringList lines;
+        if (!hidden.isEmpty())
+            lines << QStringLiteral("Hidden: %1. Merged, their objects will show on the page.")
+                         .arg(names(hidden));
+        if (!locked.isEmpty())
+            lines << QStringLiteral("Locked: %1. Each of their objects stays locked; "
+                                    "Arrange ▸ Unlock All releases them.")
+                         .arg(names(locked));
+        if (!unprinted.isEmpty())
+            lines << QStringLiteral("Not printed: %1. The merged layer prints, so their "
+                                    "objects will print too.")
+                         .arg(names(unprinted));
+        if (!between.isEmpty())
+            lines << QStringLiteral("Between them: %1. It will be behind every merged object.")
+                         .arg(names(between));
+
+        QMessageBox box(this);
+        box.setObjectName(QStringLiteral("flattenLayersDialog"));
+        box.setWindowTitle(text);
+        box.setIcon(QMessageBox::Question);
+        box.setTextFormat(Qt::RichText);
+        box.setText(QStringLiteral("Every object is kept. Before you merge:<ul><li>%1</li></ul>")
+                        .arg(lines.join(QStringLiteral("</li><li>"))));
+        QPushButton *merge = box.addButton(QStringLiteral("Merge"), QMessageBox::AcceptRole);
+        // Leaving the hidden ones out is only an answer when two are left.
+        QPushButton *skipHidden = nullptr;
+        if (!hidden.isEmpty() && ids.size() - hidden.size() >= 2)
+            skipHidden = box.addButton(QStringLiteral("Leave Hidden Layers Out"),
+                                       QMessageBox::AcceptRole);
+        box.addButton(QMessageBox::Cancel);
+        box.setDefaultButton(merge);
+        box.exec();
+        if (box.clickedButton() == skipHidden && skipHidden) {
+            QStringList visible;
+            for (const Doc::Layer &l : m_publication->layers()) {
+                if (ids.contains(l.id) && l.visible)
+                    visible.append(l.id);
+            }
+            ids = visible;
+            if (!ids.contains(into))
+                into = ids.last();
+        } else if (box.clickedButton() != merge) {
+            return;
+        }
+    }
+
+    m_selectedLayers.clear();
+    m_undo->begin();
+    m_publication->mergeLayers(ids, into);
+    m_undo->commit(text);
     m_undo->breakMerge();
 }
 
@@ -655,4 +838,19 @@ void LayersPanel::refresh()
 
     m_refreshing = false;
     followSelection();
+    m_refreshing = true;
+    // Back to the layers that were selected together, if there were several:
+    // making one current rebuilt the tree, and the rebuild selected only it.
+    m_selectedLayers.removeIf([&](const QString &id) { return !m_publication->layer(id); });
+    if (m_selectedLayers.size() >= 2) {
+        QItemSelectionModel *model = m_tree->selectionModel();
+        model->clearSelection();
+        for (int row = 0; row < m_tree->topLevelItemCount(); ++row) {
+            QTreeWidgetItem *item = m_tree->topLevelItem(row);
+            if (m_selectedLayers.contains(item->data(NameColumn, Qt::UserRole).toString()))
+                item->setSelected(true);
+        }
+    }
+    m_refreshing = false;
+    updateFlattenButtons();
 }

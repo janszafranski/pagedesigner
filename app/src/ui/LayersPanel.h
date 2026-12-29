@@ -63,6 +63,18 @@ private:
     void applyThenRefresh(const std::function<void()> &body);
     /** The layer id of the current row, or an empty string. */
     QString currentLayerId() const;
+    /** The ids of the selected layer rows, bottom of the stack first. */
+    QStringList selectedLayerIds() const;
+    /** Merge layers @a ids into @a into as one undo entry named @a text —
+     *  Merge Down, Flatten Layers and Flatten All (JAN-1108). If any of them
+     *  is hidden, locked or kept off the press, or another layer sits between
+     *  them, it says what the merge will do about it first and lets the
+     *  person leave the hidden ones out or cancel: never a silent change to
+     *  what is on the page. */
+    void mergeLayers(QStringList ids, QString into, const QString &text);
+    /** Flatten Layers is live for two selected layers, Flatten All for two
+     *  layers on the page. */
+    void updateFlattenButtons();
 
     QPointer<Doc::Publication> m_publication;
     QPointer<Doc::UndoStack> m_undo;
@@ -75,6 +87,11 @@ private:
     LayerTree *m_tree = nullptr;
     QComboBox *m_moveTo = nullptr;
     QToolButton *m_editAll = nullptr;
+    QToolButton *m_flatten = nullptr;
+    QToolButton *m_flattenAll = nullptr;
+    /** The layer rows selected together, by id, so a selection of several
+     *  survives the rebuild that making one of them current provokes. */
+    QStringList m_selectedLayers;
     bool m_refreshing = false;
     bool m_refreshQueued = false;
     /** Layers the person has folded shut, kept across rebuilds of the tree. */

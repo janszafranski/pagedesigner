@@ -69,6 +69,15 @@ void addActions(Table& t)
     A(t, "act-merge-down", "Merge Down", "Fold the item into the one below it.",
       {rowItem("b", 2.5), r("af", 4.5, 9.5, 9, 4), p("a", "M8 5.5v3M8 8.5 6.6 7.1M8 8.5l1.4-1.4")});
 
+    A(t, "act-flatten-layers", "Flatten Layers", "Merge the selected layers into one.",
+      {rowItem("b", 2.5), rowItem("b", 5.6), r("af", 4.5, 10.8, 9, 3),
+       p("a", "M8 8.4v2M6.8 9.3 8 10.5l1.2-1.2")});
+
+    A(t, "act-flatten-all", "Flatten All", "Merge every layer into one.",
+      {r("b", 2.5, 1.8, 11, 1.8, 0.4), r("b", 2.5, 4.4, 11, 1.8, 0.4),
+       r("b", 2.5, 7.0, 11, 1.8, 0.4), r("af", 2.5, 11.2, 11, 3, 0.5),
+       p("a", "M8 9.2v1.6")});
+
     A(t, "act-apply", "Apply", "Apply the values in this panel.",
       {c("b", 8, 8, 6), tick("a")});
 
