@@ -492,7 +492,7 @@ void WindowToolsRailRow::aFlyoutOpensOnHoverAsARowOfIconsWithTips()
     // JAN-996. Jan, 23 Dec: *"the submenus should flyout on hover over the
     // icon, and not by clicking it. Also, the flyout should be a row of icons,
     // not a menu list, with hint tips"*. Every flyout slot on the rail, so a
-    // ninth flyout added as a menu fails here.
+    // new flyout added as a menu fails here.
     MainWindow w;
     w.resize(1440, 900);
     w.show();
@@ -551,7 +551,7 @@ void WindowToolsRailRow::aFlyoutOpensOnHoverAsARowOfIconsWithTips()
         pointerLeaves(b);
         QTRY_VERIFY2_WITH_TIMEOUT(!row->isVisible(), qPrintable(slot.id), 2000);
     }
-    QCOMPARE(flyouts, 8);
+    QCOMPARE(flyouts, 9); // the Fill tool's, with the Eyedropper, since JAN-1067
 }
 
 void WindowToolsRailRow::theRowStaysOpenWhileThePointerCrossesIntoIt()
@@ -1953,7 +1953,7 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
         QStringLiteral("canvas:contextMenu"),   // JAN-1028 — right-click the canvas
         QStringLiteral("panel:pages:contextMenu"), // §11.3 — right-click a page
         QStringLiteral("toolbarAreaMenu"),      // Qt's own, with our toolbars in it
-        // The rail's eight flyouts are not here since JAN-996: they are rows
+        // The rail's flyouts are not here since JAN-996: they are rows
         // of icon buttons with hint tips now, not menus, and
         // WindowToolsRailRow::aFlyoutOpensOnHoverAsARowOfIconsWithTips holds
         // every one of their tips.

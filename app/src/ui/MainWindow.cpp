@@ -2603,6 +2603,8 @@ void MainWindow::buildToolsRail()
         // JAN-1064: the Brush, which paints a picture's pixels, and JAN-1065
         // the Eraser, which rubs them out.
         QStringLiteral("brush"),         QStringLiteral("eraser"),
+        // JAN-1067: the Eyedropper, on the Fill tool's flyout.
+        QStringLiteral("eyedropper"),
         QStringLiteral("mesh-warp"),     QStringLiteral("picture-frame"),
         QStringLiteral("picture"),       QStringLiteral("square-crop"),
         QStringLiteral("irregular-crop"), QStringLiteral("qr-code"),
@@ -3351,6 +3353,23 @@ void MainWindow::buildCanvasArea()
     connect(m_canvas, &CanvasView::brushTipChanged, this, &MainWindow::refreshContextToolbar,
             Qt::QueuedConnection);
     connect(m_canvas, &CanvasView::feedbackChanged, this, &MainWindow::showDragFeedback);
+    // The Eyedropper picked a colour (JAN-1067). The canvas has made it the
+    // Fill tool's foreground or background; the Colour panel shows a
+    // foreground pick as it goes, and the release gives it to the selection
+    // as the panel's target says, once.
+    connect(m_canvas, &CanvasView::colourSampled, this,
+            [this](const Ink::Colour &colour, bool background, bool done, bool apply) {
+                if (m_colourPanel && !background)
+                    m_colourPanel->setColour(colour);
+                if (!done)
+                    return;
+                if (apply)
+                    ColourPanelBase::applyToTarget(m_publication, m_undo, m_canvas, colour,
+                                                   false);
+                // Queued: the bar shows the two swatches.
+                QMetaObject::invokeMethod(this, &MainWindow::refreshContextToolbar,
+                                          Qt::QueuedConnection);
+            });
     connect(m_canvas, &CanvasView::toolFinished, this,
             [this] { setTool(QStringLiteral("pointer")); });
     connect(m_canvas, &CanvasView::pointerReleased, this, [this] {

@@ -6,6 +6,7 @@
 #include "../doc/Hyperlink.h"
 #include "../doc/ObjectStyle.h"
 #include "../doc/UndoStack.h"
+#include "../pic/Sample.h"
 #include "CanvasView.h"
 #include "Dialogs.h"
 #include "ObjectPanels.h"
@@ -1840,6 +1841,28 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
         return false;
     }
 
+    // PhotoCraft's `SAMPLE_SIZES` (engine-core `sample_cmds.rs`), for the
+    // Magic Wand's and the Eyedropper's Sample Size.
+    const auto sampleSize = [&](int current, void (CanvasView::*set)(int)) {
+        QComboBox *c = asCombo();
+        if (!c)
+            return false;
+        for (const int side : Pic::kSampleSizes)
+            c->addItem(side == 1 ? QStringLiteral("Point Sample")
+                                 : QStringLiteral("%1 by %1 Average").arg(side),
+                       side);
+        c->setCurrentIndex(qMax(0, c->findData(current)));
+        connect(c, &QComboBox::currentIndexChanged, this,
+                [this, c, set] { (m_canvas->*set)(c->currentData().toInt()); });
+        return true;
+    };
+
+    // --- §9.39: the Eyedropper (JAN-1067) ---------------------------------
+    // Its own Sample Size; its two colours are the Fill tool's, wired with
+    // them (MainWindowColour.cpp).
+    if (rowId == QLatin1String("eyedropper") && label == QLatin1String("Sample Size"))
+        return sampleSize(m_canvas->eyedropperSampleSize(), &CanvasView::setEyedropperSampleSize);
+
     // --- §9.36: the Magic Wand (JAN-1061) --------------------------------
     // The tool's own settings, like the Fill tool's: no selection needed and
     // no undo entry.
@@ -1868,19 +1891,8 @@ bool MainWindow::wireObjectControl(const QString &rowId, const QString &label, Q
             return toggle(m_canvas->wandContiguous(), &CanvasView::setWandContiguous);
         if (label == QLatin1String("Anti-alias"))
             return toggle(m_canvas->wandAntiAlias(), &CanvasView::setWandAntiAlias);
-        if (label == QLatin1String("Sample Size")) {
-            QComboBox *c = asCombo();
-            if (!c)
-                return false;
-            // PhotoCraft's `SAMPLE_SIZES` (engine-core `sample_cmds.rs`).
-            c->addItem(QStringLiteral("Point Sample"), 1);
-            for (const int side : {3, 5, 11, 31, 51, 101})
-                c->addItem(QStringLiteral("%1 by %1 Average").arg(side), side);
-            c->setCurrentIndex(qMax(0, c->findData(m_canvas->wandSampleSize())));
-            connect(c, &QComboBox::currentIndexChanged, this,
-                    [this, c] { m_canvas->setWandSampleSize(c->currentData().toInt()); });
-            return true;
-        }
+        if (label == QLatin1String("Sample Size"))
+            return sampleSize(m_canvas->wandSampleSize(), &CanvasView::setWandSampleSize);
         // Selection Mode is the Lasso's own, and falls through to it.
     }
 

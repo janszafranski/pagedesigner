@@ -941,6 +941,7 @@ void CanvasCursorRow::everyToolHasACursorOfItsOwn()
         {QStringLiteral("irregular-crop"), QStringLiteral("irregular-crop")},
         {QStringLiteral("qr-code"), QStringLiteral("qr-code")},
         {QStringLiteral("fill"), QStringLiteral("fill")},
+        {QStringLiteral("eyedropper"), QStringLiteral("eyedropper")},
         {QStringLiteral("transparency"), QStringLiteral("transparency")},
         {QStringLiteral("shadow"), QStringLiteral("shadow")},
         {QStringLiteral("table"), QStringLiteral("table")},

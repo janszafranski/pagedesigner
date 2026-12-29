@@ -318,8 +318,26 @@ bool ColourPanelBase::run(const QString &name, const std::function<bool()> &body
 
 bool ColourPanelBase::applyColour(const Ink::Colour &colour)
 {
-    if (!m_publication || !m_undo)
+    return applyToTarget(m_publication, m_undo, m_canvas, colour, true);
+}
+
+bool ColourPanelBase::applyToTarget(Doc::Publication *publication, Doc::UndoStack *undo,
+                                    CanvasView *canvas, const Ink::Colour &colour,
+                                    bool pixels)
+{
+    if (!publication || !undo)
         return false;
+    const auto run = [undo](const QString &name, const std::function<bool()> &body) {
+        undo->begin();
+        if (!body()) {
+            undo->abandon();
+            return false;
+        }
+        undo->commit(name);
+        undo->breakMerge();
+        return true;
+    };
+    const QStringList selection = canvas ? canvas->selection() : QStringList();
 
     // The text target: the caret's selection when there is a caret, which is
     // the text editor's business; otherwise the whole story of every selected
@@ -328,33 +346,38 @@ bool ColourPanelBase::applyColour(const Ink::Colour &colour)
     if (s_target == Target::Text) {
         Text::CharFormat format;
         format.colour = colour;
-        TextEditor *text = m_canvas ? m_canvas->textEditor() : nullptr;
+        TextEditor *text = canvas ? canvas->textEditor() : nullptr;
         if (text && text->isActive()) {
             text->applyCharFormat(format, QStringLiteral("Text Colour"));
             return true;
         }
-        const QStringList stories = m_publication->storiesOfTextObjects(selection());
+        const QStringList stories = publication->storiesOfTextObjects(selection);
         if (stories.isEmpty())
             return false;
-        return run(QStringLiteral("Text Colour"), [this, &stories, &format] {
-            return m_publication->applyCharFormatToStories(stories, format) > 0;
+        return run(QStringLiteral("Text Colour"), [publication, &stories, &format] {
+            return publication->applyCharFormatToStories(stories, format) > 0;
         });
     }
 
     // Marching ants on a picture: the colour goes onto the pixels inside
     // them, which is what a colour picked with part of a photograph selected
-    // means (JAN-1047).
-    if (s_target == Target::Fill && m_canvas && m_canvas->hasPixelSelection())
-        return m_canvas->fillPixelSelection(colour);
+    // means (JAN-1047). Not for the Eyedropper, whose pick is often from
+    // inside those very ants: the ants are left alone, and the selection
+    // they are on is not recoloured either (JAN-1067).
+    if (canvas && canvas->hasPixelSelection()) {
+        if (s_target == Target::Fill && pixels)
+            return canvas->fillPixelSelection(colour);
+        if (!pixels)
+            return false;
+    }
 
-    const QStringList ids = selection();
-    if (ids.isEmpty())
+    if (selection.isEmpty())
         return false;
     const bool fill = s_target == Target::Fill;
     return run(fill ? QStringLiteral("Fill Colour") : QStringLiteral("Line Colour"),
-               [this, &ids, &colour, fill] {
-                   return (fill ? m_publication->setObjectFillColour(ids, colour)
-                                : m_publication->setObjectLineColour(ids, colour))
+               [publication, &selection, &colour, fill] {
+                   return (fill ? publication->setObjectFillColour(selection, colour)
+                                : publication->setObjectLineColour(selection, colour))
                        > 0;
                });
 }

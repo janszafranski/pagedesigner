@@ -435,6 +435,17 @@ public:
      *  "block", a hard square of 16 screen points. */
     QString eraserMode() const;
     void setEraserMode(const QString &mode);
+    /** The Eyedropper's Sample Size (§9.39, JAN-1067): 1 is Point Sample,
+     *  3 … 101 the side of the square of the picture's own pixels averaged. */
+    int eyedropperSampleSize() const { return m_eyedropperSampleSize; }
+    void setEyedropperSampleSize(int side) { m_eyedropperSampleSize = qBound(1, side, 101); }
+    /** What the Eyedropper would pick at @a page (JAN-1067): over a picture
+     *  its own pixels, at its own resolution whatever the zoom, averaged over
+     *  the Sample Size; over a shape, a line or letters the colour they are
+     *  painted in; on bare page the paper. Never the screen, so no handle,
+     *  marching ant or guide is ever picked. Nothing when the pixels there are
+     *  fully transparent and nothing shows through them. */
+    std::optional<Ink::Colour> sampleColourAt(const QPointF &page) const;
 
     // --- what is on screen -----------------------------------------------
     /** How the canvas lays the pages out: one page, a spread of facing pages,
@@ -743,6 +754,14 @@ Q_SIGNALS:
     /** The Brush's size or hardness changed from the keyboard ([ and ]), so
      *  the bar that shows them is out of date. */
     void brushTipChanged();
+    /** The Eyedropper picked @a colour (JAN-1067). The canvas has already
+     *  made it the Fill tool's foreground, or with @a background its
+     *  background. @a done is false while the drag is still sampling and true
+     *  on the release; @a apply says whether the window should also give it
+     *  to the selection, as the Colour panel's target says — a plain click
+     *  with the Eyedropper does, Alt and the Fill tool's and the Brush's
+     *  Alt-click do not. */
+    void colourSampled(const Ink::Colour &colour, bool background, bool done, bool apply);
     /** The live readout changed to @a text, or to empty when the gesture that
      *  was reporting it ended. The window puts it on the Hintline for the
      *  length of the drag, which is where Serif puts tool feedback — see
@@ -829,6 +848,9 @@ private:
         /** A stroke of the Brush, or of the Eraser, on a picture's pixels
          *  (JAN-1064, JAN-1065). */
         Brush,
+        /** The Eyedropper's press, still sampling as it is dragged
+         *  (JAN-1067). */
+        Eyedropper,
         // --- the `P5` drags ---
         /** A handle of the Square Crop tool. */
         CropHandle,
@@ -1343,6 +1365,14 @@ private:
     Pic::BrushTip &activeTip();
     /** The stroke being painted, and the ring round the pointer. */
     void paintBrush(QPainter &p);
+    /** The Eyedropper's press, drag and release (CanvasEyedropper.cpp): the
+     *  tool itself, and Alt with the Fill tool or the Brush, which samples
+     *  into the foreground as PhotoCraft's painting tools do. */
+    bool eyedropperPress(QMouseEvent *event, const QPointF &page);
+    bool eyedropperMove(QMouseEvent *event, const QPointF &page);
+    bool eyedropperRelease(QMouseEvent *event, const QPointF &page);
+    /** Sample at @a page and hand the colour on; false if nothing is there. */
+    bool eyedropperSample(const QPointF &page);
     /** Make @a frameArea, in the picture's frame and already clipped to what
      *  of it is drawn, the pixel selection on @a pictureId as it stands —
      *  selectPixels() without the path arithmetic, which on a wand area of
@@ -1492,6 +1522,14 @@ private:
     bool m_wandContiguous = true;
     bool m_wandAntiAlias = true;
     int m_wandSampleSize = 1;
+    /** PhotoCraft's default Sample Size is Point Sample
+     *  (`EyedropperOptions::default`). */
+    int m_eyedropperSampleSize = 1;
+    /** The Eyedropper gesture in progress: whether it sets the background,
+     *  and whether its colour goes to the selection too. */
+    bool m_eyedropperBackground = false;
+    bool m_eyedropperApply = false;
+    std::optional<Ink::Colour> m_eyedropperLast;
     Pic::BrushTip m_brushTip;
     /** The Eraser's tip: its Brush mode is a plain tip, Pencil sets `pixel`
      *  and Block sets `block` (JAN-1065). */

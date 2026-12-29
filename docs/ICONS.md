@@ -144,7 +144,7 @@ base-toned element at all would come out blank, so it fails the build.
 
 | Prefix | Count | Covers |
 | --- | --- | --- |
-| `tool-` | 37 | every slot and flyout member on the Tools rail (UI-SPEC §7.1) |
+| `tool-` | 38 | every slot and flyout member on the Tools rail (UI-SPEC §7.1) |
 | `shape-` | 27 | the 24 Smart Shapes plus the three picture-frame-only shapes |
 | `std-` | 19 | the Standard toolbar (§4) |
 | `attr-` | 5 | the Attributes toolbar controls that are not tool aliases (§5, §16.3) |

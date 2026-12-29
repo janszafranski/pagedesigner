@@ -468,7 +468,7 @@ member becomes what a plain click activates (x5. 202).
 | 12 | **Pencil** ▸ | Pencil · Pen · Straight Line · Brush · Eraser | `N` |
 | 13 | **Smart Shapes** ▸ | Rectangle · Ellipse · Triangle · Right Triangle · Diamond · Pentagon · Hexagon · Octagon · Star 5 · Star 6 · Arrow · Double Arrow · Chevron · Cross · Parallelogram · Trapezoid · Heart · Lightning · Speech Bubble · Cloud · Starburst · Seal · Ribbon · Pennant | `S` |
 | | `sep` | — | |
-| 14 | Fill | — | `L` |
+| 14 | **Fill** ▸ | Fill · Eyedropper | `L` |
 | 15 | Transparency | — | `Y` |
 | 16 | Shadow | — | `W` |
 | 17 | Mesh Warp | — | `M` |
@@ -552,8 +552,8 @@ Resolution order, first match wins:
 
 1. A **modal tool** is active — Zoom, Pan, Guide, Crop, Fill, Transparency,
    Shadow, Mesh Warp, Connector, Connection Point, Hyperlink, Magic Wand,
-   Brush, Eraser. The tool's own bar shows (§9.6–9.8, 9.18–9.19, 9.26–9.31,
-   9.36–9.38).
+   Brush, Eraser, Eyedropper. The tool's own bar shows (§9.6–9.8, 9.18–9.19,
+   9.26–9.31, 9.36–9.39).
 2. A **sub-selection** exists — a caret or range in text, a selected table
    cell, a selected curve node. The Text (§9.12), Table (§9.13) or Curve
    (§9.25) bar shows.
@@ -1456,6 +1456,16 @@ change with the category, which is why zone A's first control is the category.
 | 2 | Brush Size | `slide` | A | 1 … 5000 px | 20 px | the tip's diameter, in the picture's pixels; not in Block mode |
 | 3 | Hardness | `slide` | A | 0 … 100% | 100% | how much of the tip is solid before its edge fades; Brush mode only |
 | 4 | Brush Opacity | `slide` | A | 0 … 100% | 100% | the most one stroke takes away; not in Block mode |
+
+### 9.39 Eyedropper
+
+`Icons: fill`. Picks a colour from the page, PhotoCraft's Eyedropper (JAN-1067), on the Fill tool's flyout. It reads the document, not the screen: over a picture it takes the picture's own pixels at the picture's own resolution, as its filters and cutout show them, whatever the zoom and however the frame scales it, averaged over the Sample Size with each pixel weighted by its opacity; over a shape, a line or letters it takes the colour they are painted in — a CMYK, spot or scheme colour as itself when that is what shows; on bare page the paper. No handle, guide or marching ant is ever picked. A click makes the colour the foreground colour (§9.26), shows it on the Colour panel and gives it to the selection as the Colour panel's Fill / Line / Text target says, as one undo step; marching ants are left alone. Alt-click makes it the background colour and changes nothing else. A drag keeps sampling, and the release is the one change. Where a picture is fully clear it picks nothing and keeps the colour picked so far. With the Fill tool or the Brush, Alt-click picks the foreground colour in the same way without leaving the tool. Pick from Screen (§11.3) stays for other windows.
+
+| # | Control | Type | Zone | Values | Default | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Sample Size | `drop` | A | Point Sample, 3 by 3 Average, 5 by 5 Average, 11 by 11 Average, 31 by 31 Average, 51 by 51 Average, 101 by 101 Average | Point Sample | the square of the picture's own pixels averaged round the one under the pointer (PhotoCraft `SAMPLE_SIZES`) |
+| 2 | Foreground Colour | `swatch` | A | | black | what a click picks into; the Fill tool's own (§9.26) |
+| 3 | Background Colour | `swatch` | A | | white | what an Alt-click picks into; the Fill tool's own (§9.26) |
 
 ---
 
@@ -2398,6 +2408,7 @@ Per-tool idle hints:
 | Eraser | Drag on a picture to rub its pixels out. [ and ] change the size. |
 | Smart Shapes | Drag to draw. Drag the diamond handles to change the shape. |
 | Fill | Click to fill what is under the pointer, right-click for the background colour. Drag for a gradient. |
+| Eyedropper | Click to pick a colour from the page. Alt-click picks the background colour. |
 | Transparency | Drag across the object to fade it. |
 | Shadow | Drag the nodes to set blur, opacity and offset. |
 | Mesh Warp | Drag a mesh node to warp the object. |

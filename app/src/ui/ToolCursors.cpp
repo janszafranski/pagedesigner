@@ -28,8 +28,6 @@ Recipe recipeFor(const QString &name)
         return {Mark::Zoom, {}, +1};
     if (name == QLatin1String("zoom-out"))
         return {Mark::Zoom, {}, -1};
-    if (name == QLatin1String("eyedropper"))
-        return {Mark::Cross, QStringLiteral("act-pick-from-screen"), 0};
     // The Polygonal Lasso where a click closes its outline: PhotoCraft's
     // close badge (polygon.rs `cursor()`, `CursorBadge::Close`), JAN-1060.
     if (name == QLatin1String("polygonal-lasso-close"))

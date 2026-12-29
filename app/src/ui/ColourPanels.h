@@ -62,6 +62,14 @@ public:
     Target target() const { return s_target; }
     void setTarget(Target target);
 
+    /** Apply @a colour to @a canvas's selection as the shared target says,
+     *  as one undo entry — what applyColour() does, for a caller that has
+     *  no panel: the Eyedropper (JAN-1067), whose Colour panel may not have
+     *  been built yet. With @a pixels false, marching ants are not filled and
+     *  the picture they are on is left as it is. */
+    static bool applyToTarget(Doc::Publication *publication, Doc::UndoStack *undo,
+                              CanvasView *canvas, const Ink::Colour &colour, bool pixels);
+
 public Q_SLOTS:
     virtual void refresh() = 0;
     /** Refresh after the current event has been delivered.

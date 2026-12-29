@@ -222,6 +222,7 @@ void ContextInertCensusRow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     // --- the remaining tool rows, each its own bar -------------------------
     for (const QString &tool : {QStringLiteral("lasso"), QStringLiteral("magic-wand"),
                                 QStringLiteral("brush"), QStringLiteral("eraser"),
+                                QStringLiteral("eyedropper"),
                                 QStringLiteral("rotate"),
                                 QStringLiteral("pan"), QStringLiteral("zoom"),
                                 QStringLiteral("frame-text"),
@@ -315,6 +316,8 @@ void ContextInertCensusRow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         {QStringLiteral("brush"), {}},
         // §9.38, the Eraser: all four wired from the start (JAN-1065).
         {QStringLiteral("eraser"), {}},
+        // §9.39, the Eyedropper: all three wired from the start (JAN-1067).
+        {QStringLiteral("eyedropper"), {}},
         // §9.5's pivot. The drag on the page was built and the three controls
         // that set the same pivot numerically were not; JAN-631 gave what was a
         // private `m_pivot` its `rotationCentre()` / `setRotationCentre()` /

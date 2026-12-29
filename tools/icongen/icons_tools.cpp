@@ -171,6 +171,14 @@ void addTools(Table& t)
       {p("b", "M3.1 8.6 8.2 3.5l4.3 4.3-5.1 5.1z"), l("b", 6.1 , 5.6, 4.6, 4.1),
        p("af", "M13.4 9.4c1 1.2 1.4 2 1.4 2.6a1.4 1.4 0 0 1-2.8 0c0-0.6.4-1.4 1.4-2.6z")});
 
+    // JAN-1067: a pipette leaning down to the left, its bulb at the top and
+    // the colour it has drawn up in the accent.
+    I(t, "tool-eyedropper", "tool", "Eyedropper",
+      "Click to pick a colour from the page. Alt-click picks the background colour.",
+      {p("b", "M10.4 2.7a1.9 1.9 0 0 1 2.9 2.9l-1.5 1.5-2.9-2.9z"), l("b", 8.4, 4.6, 11.4, 7.6),
+       p("b", "M9.4 5.6 4 11l-.9 2.4 2.4-.9 5.4-5.4"),
+       p("af", "M6.4 8.6 4.6 10.4l-.6 1.6 1.6-.6 1.8-1.8z")});
+
     I(t, "tool-transparency", "tool", "Transparency",
       "Drag across the object to fade it.",
       {frame("b"), r("bf", 2.5, 2.5, 5.5, 5.5), r("bf", 8, 8, 5.5, 5.5),
