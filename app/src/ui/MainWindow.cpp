@@ -4507,7 +4507,18 @@ void MainWindow::connectActions()
             m_undo->redo();
     });
     wire(QStringLiteral("edit.delete"), [this] { m_canvas->deleteSelection(); });
-    wire(QStringLiteral("edit.select-all"), [this] { m_canvas->selectAll(); });
+    // With a caret in a story, Select All is the story's text, as in every
+    // text editor -- PhotoCraft's `menus/invoke.rs` sends `select.all` to the
+    // type editor while `text_edit` is open (#1355, #2893). Before, Ctrl+A in
+    // text selected every object on the page and left the text unselected, so
+    // a Paragraph panel change reached only the caret's paragraph (JAN-1073).
+    wire(QStringLiteral("edit.select-all"), [this] {
+        if (TextEditor *text = m_canvas->textEditor(); text && text->isActive()) {
+            text->selectAll();
+            return;
+        }
+        m_canvas->selectAll();
+    });
     wire(QStringLiteral("edit.deselect-all"), [this] {
         m_canvas->clearPixelSelection();
         m_canvas->clearSelection();
