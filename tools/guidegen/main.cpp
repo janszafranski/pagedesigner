@@ -15,7 +15,7 @@
 //   - the Studio panels and the rail overlays, with their controls
 //   - the modal studios and dialogs
 //   - the whole keyboard register, sorted and de-duplicated
-//   - the 24 How To topics, with their steps   (app/src/asset/HowTo.h)
+//   - every How To topic, with its steps   (app/src/asset/HowTo.h)
 //   - the design templates and the themes      (app/src/asset/Templates.h)
 //   - where every file is kept                 (app/src/app/)
 //
@@ -531,6 +531,49 @@ void theWindow(Guide &g)
         "<b>Right-drag</b> pans instead, whatever tool you are holding, like dragging "
         "with the middle button. Once the pointer has moved a few pixels with the "
         "button down, it is a pan and no menu opens."));
+
+    g.section(QStringLiteral("Text, shapes and layers"));
+    g.prose(QStringLiteral(
+        "With the <b>Artistic Text</b> tool, drag a box and the capitals fill its "
+        "height: the top edge is the top of the capitals and the bottom edge is the "
+        "line they stand on. The width follows the text as you type, and Enter adds "
+        "lines at the same size. Or click once and type at the blinking caret; no box "
+        "is drawn until you click away or press Esc. Resizing the box afterwards "
+        "rescales the letters. <b>Right-click</b> any text and choose "
+        "<b>Properties…</b> for its font, size, fill, outline colour and width, bold, "
+        "italic, alignment and line spacing. Each change shows at once and is one "
+        "Undo; with letters selected only they change."));
+    g.prose(QStringLiteral(
+        "The Artistic Text bar's <b>Text Effects</b> button, also on the Frame Text "
+        "bar, gives one-click looks: Echo, Hollow, Splice, Neon, Glitch and Background "
+        "Box, each in the text's own colour, and None to take it off. Edit Effects "
+        "then adjusts the look. <b>Curve</b>, on the same bar, bends the line from "
+        "straight (0) up over a circle or down round one, all the way round at ±100, "
+        "and the letters keep their size."));
+    g.prose(QStringLiteral(
+        "A new shape is drawn in the last fill colour you picked — the bar's Fill "
+        "swatch, Format ▸ Fill, or the Colour or Swatches panel with nothing selected "
+        "— and until you pick one, in pale blue with a dark outline, whatever the "
+        "desktop's colours. A selected shape has Fill, Line Colour, Line Width and Line "
+        "Style on its bar. Format ▸ Fill has a <b>Colour</b> row: No Fill, the "
+        "publication's colours, and <b>Choose…</b> for the Colour Selector."));
+    g.prose(QStringLiteral(
+        "A picture frame's Fill shows only where the picture does not cover the "
+        "frame; when the picture covers all of it, the hint line says so and what "
+        "will work. To colour a strip of page beside a picture, use the Fill tool on "
+        "the page, or select an area that runs past the picture's edge and pick a "
+        "colour: the part off the picture is filled as a shape. The Brush paints "
+        "only a picture's pixels, and on bare page it says to use the Fill tool."));
+    g.prose(QStringLiteral(
+        "The <b>Layers</b> panel opens in the right-hand column under Colour. Each "
+        "layer is a row with its objects listed under it, front to back; the eye, "
+        "lock and printer columns show, lock and print the layer, and the current "
+        "layer is in bold. Drag a layer row up or down to restack it, as one Undo. "
+        "<b>Move to</b> puts the selected objects on the layer you choose. Ctrl-click "
+        "or Shift-click several layers and <b>Flatten Layers</b> merges them into the "
+        "top one; <b>Flatten All</b> merges every layer of the page. Both are also on "
+        "the panel's right-click menu, keep every object where it was on the page, and "
+        "ask first when a hidden, locked or not-printed layer would be merged."));
 }
 
 void theMenus(Guide &g)

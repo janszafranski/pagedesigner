@@ -11,8 +11,8 @@ struct Recipe
     const char *title;
     const char *action;
     const char *keywords;
-    /** Up to five steps; a null ends the list. */
-    const char *steps[5];
+    /** Up to five steps, and a null to end the list. */
+    const char *steps[6];
     /** The pictures, `;`-separated, each `<step> <target>` with the step
      *  counted from 1 as the panel numbers it. HowToShot says what a target
      *  can be. */
@@ -54,6 +54,15 @@ const Recipe kTopics[] = {
       "background run across the fold.",
       nullptr},
      "1 menu:file.new;2 dialog:file.publication-setup"},
+    {"resize-publication", "Starting out", "Put the design on another size of page",
+     "file.resize-publication", "resize publication page size scale refit landscape portrait copy",
+     {"File ▸ Resize Publication… and pick the new paper size and orientation.",
+      "Make a resized copy opens the copy in a new window and leaves this one as "
+      "it was; Resize this publication changes it, as one undo step.",
+      "Everything is scaled by one amount and centred, so nothing is distorted; "
+      "text frames are refitted so the words fall on the same lines.",
+      nullptr},
+     "1 dialog:file.resize-publication"},
     {"open-pageplus", "Starting out", "Open a PagePlus publication",
      "file.import.pageplus-publication", "ppp pageplus serif import open",
      {"File ▸ Import ▸ PagePlus Publication.",
@@ -90,11 +99,16 @@ const Recipe kTopics[] = {
      {"Select a text frame, or click into one.", "Press F5.", nullptr},
      "2 menu:insert.placeholder-text@text"},
     {"artistic-text", "Text", "Make a headline with artistic text", "",
-     "artistic text headline title heading font size path curve",
-     {"Choose the Artistic Text tool. Click to type, or drag to set the size: "
-      "artistic text scales as artwork.",
-      "Select it with the Pointer and the Character panel sets the face, size "
-      "and colour for all of it; a colour from Swatches colours its letters too.",
+     "artistic text headline title heading font size path curve bend arc effects "
+     "echo hollow neon glitch outline properties",
+     {"Choose the Artistic Text tool. Drag a box and the capitals fill its height, "
+      "or click and type at the caret; the box shows when you click away. "
+      "Artistic text scales as artwork.",
+      "Right-click the text and choose Properties… for its font, size, fill, "
+      "outline colour and width; the Character panel and Swatches colour it too.",
+      "On the Artistic Text bar, Text Effects gives one-click looks — Echo, "
+      "Hollow, Splice, Neon, Glitch, Background Box — and Curve bends the line "
+      "from straight to a full circle.",
       "The path text tools in the same flyout run text along a line, a curve or "
       "a freehand path.",
       "Tools ▸ Convert to ▸ Text Frame lets it wrap in a frame; ▸ Artistic Text "
@@ -143,13 +157,47 @@ const Recipe kTopics[] = {
       nullptr},
      "1 panel:assets;3 panel:gallery"},
     {"crop-picture", "Pictures", "Crop a picture", "",
-     "crop square irregular clip shape trim",
-     {"Choose the Square Crop tool and drag the handles to take the edges in.",
+     "crop square irregular clip shape trim shift handle marching ants selection",
+     {"Select the picture with the Pointer, hold Shift and drag one of its handles: "
+      "that edge moves in or out and the picture stays put. While Shift is held "
+      "the handles show as crop marks. A drag without Shift resizes.",
+      "Or choose the Square Crop tool and drag the handles to take the edges in. "
       "The Irregular Crop tool crops to a path you draw.",
-      "Cropping never changes the file: the whole picture is still there, and "
-      "the crop can be dragged back out.",
+      "To crop to an area, select it with Rectangle Select or the Lasso, then "
+      "choose Arrange ▸ Crop to Selection.",
+      "Cropping never changes the file: what is cut off is hidden, not deleted, "
+      "and the crop can be dragged back out.",
       nullptr},
-     "1 tool:square-crop;2 tool:square-crop/irregular-crop"},
+     "2 tool:square-crop;2 tool:square-crop/irregular-crop;3 menu:arrange.crop-to-selection@picture"},
+    {"edit-pixels", "Pictures", "Select, paint or erase part of a picture", "",
+     "select selection area marching ants magic wand lasso polygonal rectangle ellipse "
+     "feather modify brush eraser pencil eyedropper pick colour pixels paint erase",
+     {"Choose Rectangle Select, Ellipse Select, the Lasso, the Polygonal Lasso or the "
+      "Magic Wand from the Pointer's flyout and drag, click or loop on the picture. "
+      "Marching ants show the area; Shift adds to it and Alt takes away.",
+      "Feather on the bar softens the edge of the next area, and Edit ▸ Modify "
+      "Selection expands, contracts, feathers or smooths the one you have.",
+      "A colour from the Colour panel or a click with the Fill tool fills the area, "
+      "Delete clears it to transparent, and a Photo Filter changes only that area. "
+      "Drag the knob above the ants to turn the pixels.",
+      "The Brush, on the Pencil's flyout, paints the picture's pixels in the "
+      "foreground colour; the Eraser beside it rubs them out. With ants on show "
+      "both stay inside them.",
+      "The Eyedropper, beside the Fill tool, picks a colour from the picture's "
+      "own pixels.",
+      nullptr},
+     "1 tool:pointer/magic-wand;2 menu:edit.modify-selection.feather;4 tool:pencil/brush;"
+     "4 tool:pencil/eraser;5 tool:fill/eyedropper"},
+    {"picture-grid", "Pictures", "Make a picture grid or collage", "insert.picture-grid",
+     "grid collage cells gallery photos pictures layout gap margin",
+     {"Insert ▸ Picture Grid… and pick a plain grid or one of the collages. Set "
+      "the gap between the cells and the margin round them.",
+      "Each cell is an empty picture frame. Drag pictures in from the file "
+      "manager, or press Fill Cells on the grid's bar to fill the empty cells in "
+      "reading order.",
+      "Gap and Margin on the grid's bar reflow the cells, as one undo step.",
+      nullptr},
+     "1 dialog:insert.picture-grid"},
     {"cutout", "Pictures", "Take the background out of a photograph",
      "edit.edit-in-cutout", "cutout background remove mask keep discard",
      {"Select the picture and choose Edit ▸ Cutout.",
@@ -216,9 +264,14 @@ const Recipe kTopics[] = {
       nullptr},
      "1 dialog:file.publication-setup;2 menu:view.booklet-view"},
     {"layers", "Layout", "Work with layers", "",
-     "layer layers above below hide lock select flatten merge combine",
-     {"The Layers panel shows the publication's layers.",
-      "Edit ▸ Select ▸ Objects on Layer selects everything on the current layer.",
+     "layer layers above below hide lock print select flatten merge combine reorder "
+     "drag move to",
+     {"The Layers panel, open in the right-hand column, lists the layers with "
+      "each object under its layer. The eye, lock and printer columns show, lock "
+      "and print each one; the current layer is in bold.",
+      "Drag a layer up or down to restack it. Move to puts the selected objects "
+      "on another layer, and Edit ▸ Select ▸ Objects on Layer selects everything "
+      "on the current one.",
       "To merge layers, Ctrl-click or Shift-click them and press Flatten Layers, "
       "or right-click: they become the top one, every object kept where it was. "
       "Flatten All does the whole page.",
@@ -234,6 +287,9 @@ const Recipe kTopics[] = {
       "curves, or Straight Line.",
       "The Pointer selects it again: drag a handle to resize it, and Shift keeps "
       "its proportions.",
+      "A new shape is drawn in the last fill colour you picked, or pale blue with "
+      "a dark outline until you pick one. Its bar has Fill and Line Colour, and "
+      "Format ▸ Fill has a Colour row with No Fill and Choose….",
       nullptr},
      "1 tool:smart-shapes;2 tool:pencil;3 tool:pointer"},
     {"fill-and-line", "Objects", "Colour, outline, transparency and shadow", "",
@@ -261,17 +317,21 @@ const Recipe kTopics[] = {
     {"arrange-objects", "Objects", "Move, align and group objects",
      "arrange.align-and-distribute",
      "move align distribute group ungroup rotate transform arrange select lasso marquee "
-     "rectangle polygonal position turn angle knob snap",
+     "rectangle polygonal position turn angle knob snap tidy lock",
      {"Select with the Pointer, or drag a loop round several objects with the Lasso, "
       "click corner to corner round them with the Polygonal Lasso, or drag a box "
       "across them with Rectangle Select.",
       "The Transform panel sets position, size and angle exactly. To turn an object "
       "by hand, drag the round knob on the line above it: it catches on 0°, 90°, "
       "180° and 270°, and Shift turns it in 15° steps.",
-      "The Align panel, or Arrange ▸ Align, lines several objects up.",
+      "The Align panel, or Arrange ▸ Align, lines several objects up; Arrange ▸ "
+      "Tidy Up snaps a loose row, column or grid into line with even gaps.",
       "Arrange ▸ Group keeps them together as one.",
+      "Arrange ▸ Lock Position fixes where an object sits, its size and angle, "
+      "and leaves it editable; Lock Object fixes everything.",
       nullptr},
-     "1 tool:pointer/lasso;2 panel:transform;3 panel:align;4 menu:arrange.group"},
+     "1 tool:pointer/lasso;2 panel:transform;3 panel:align;3 menu:arrange.tidy-up;"
+     "4 menu:arrange.group;5 menu:arrange.lock-position"},
     {"tables-charts", "Objects", "Add a table, chart or calendar", "insert.table",
      "table tables chart graph calendar data rows columns cells",
      {"Choose the Table tool and drag to place a table, then pick a format.",
@@ -545,6 +605,13 @@ const Context kContexts[] = {
     // The Tools rail.
     {"tool:pointer", "arrange-objects"},
     {"tool:lasso", "arrange-objects"},
+    {"tool:polygonal-lasso", "edit-pixels"},
+    {"tool:rectangle-select", "edit-pixels"},
+    {"tool:ellipse-select", "edit-pixels"},
+    {"tool:magic-wand", "edit-pixels"},
+    {"tool:brush", "edit-pixels"},
+    {"tool:eraser", "edit-pixels"},
+    {"tool:eyedropper", "edit-pixels"},
     {"tool:rotate", "arrange-objects"},
     {"tool:pan", "move-around"},
     {"tool:zoom", "move-around"},

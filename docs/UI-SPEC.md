@@ -2435,7 +2435,7 @@ Per-tool idle hints:
 | Pan | Drag to scroll the page. |
 | Zoom | Click to zoom in, Shift-click out, or drag a region. |
 | Guide | Click a guide to select it. Drag from a ruler to make a new one. |
-| Artistic Text | Click to type, or drag to set the size. Artistic text scales as artwork. |
+| Artistic Text | Drag a box and the capitals fill its height, or click to type. Artistic text scales as artwork. |
 | Frame Text | Drag to draw a text frame, then type. Text wraps and flows. |
 | Straight Path Text | Click a line to run the text along it. |
 | Curved Path Text | Click a curve to run the text along it. |
