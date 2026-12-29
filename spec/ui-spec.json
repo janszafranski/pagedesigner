@@ -13808,7 +13808,7 @@
     {
       "tool": "Pointer",
       "id": "pointer",
-      "hint": "Click to select. Drag a handle to resize; Shift+drag a picture's handle to crop it. Bottom-right turns it; Ctrl-drag it to resize, or Ctrl-drag the centre block to move the pivot."
+      "hint": "Click to select. Drag a handle to resize; Shift+drag a picture's handle to crop it. Drag the knob above it to turn it; Ctrl-drag the centre block to move the pivot."
     },
     {
       "tool": "Lasso",

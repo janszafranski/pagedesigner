@@ -736,14 +736,14 @@ bool CanvasView::antsPress(Qt::KeyboardModifiers mods, const QPointF &page)
     return true;
 }
 
-QPointF CanvasView::antsTurnCorner() const
+QRectF CanvasView::antsTurnBox() const
 {
     if (!hasPixelSelection()
         || !(isSelectionTool(m_tool) || m_tool == QLatin1String("magic-wand")
              || m_tool == QLatin1String("polygonal-lasso"))
         || !m_polygon.isEmpty())
         return {};
-    return pixelSelection().boundingRect().bottomRight();
+    return pixelSelection().boundingRect();
 }
 
 QPointF CanvasView::antsRotationCentre() const
@@ -756,8 +756,8 @@ QPointF CanvasView::antsRotationCentre() const
 // same transformSelectedPixels() the move and Arrange ▸ Rotate use.
 bool CanvasView::antsTurnPress(QMouseEvent *event, const QPointF &page)
 {
-    const QPointF corner = antsTurnCorner();
-    if (corner.isNull())
+    const QRectF box = antsTurnBox();
+    if (box.isNull())
         return false;
     const QPoint vp = event->position().toPoint();
     // Ctrl on the marker moves it, as on the Pointer's; anywhere else in the
@@ -769,7 +769,7 @@ bool CanvasView::antsTurnPress(QMouseEvent *event, const QPointF &page)
         m_dragMoved = false;
         return true;
     }
-    if (!onTurnArrows(vp, corner))
+    if (!onTurnKnob(vp, knobFor(antsRotationCentre(), QPolygonF(box), 0)))
         return false;
     const PageObject *object = m_publication->object(m_pixelPicture);
     if (!object)
@@ -804,6 +804,8 @@ double CanvasView::antsDragAngle() const
     by = std::remainder(by, 360.0);
     if ((m_antsDragMods & Qt::ShiftModifier) && m_constrain > 0)
         by = std::round(by / m_constrain) * m_constrain;
+    else
+        by = softSnapAngle(by); // JAN-1112: pixels have no angle of their own
     return by;
 }
 

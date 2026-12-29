@@ -1820,7 +1820,6 @@ void ShiftCropRow::shiftOnEachHandleCropsAndAPlainDragResizes()
     w.undoStack()->undo();
     QVERIFY(w.publication()->toJson() == start);
     canvas->setSelection({id});
-    // The top left: the bottom right turns the selection (JAN-1103).
     drag(canvas, box.topLeft(), box.topLeft() + QPointF(100, 0), Qt::NoModifier,
          Qt::ShiftModifier);
     const QRectF resized = w.publication()->object(id)->box;

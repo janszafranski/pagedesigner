@@ -1,5 +1,5 @@
 [
-  {"name": "tool-pointer", "category": "tool", "label": "Pointer", "hint": "Click to select. Drag a handle to resize; Shift keeps proportions. Bottom-right turns it; Ctrl-drag it to resize, or Ctrl-drag the centre block to move the pivot."},
+  {"name": "tool-pointer", "category": "tool", "label": "Pointer", "hint": "Click to select. Drag a handle to resize; Shift keeps proportions. Drag the knob above it to turn it; Ctrl-drag the centre block to move the pivot."},
   {"name": "tool-lasso", "category": "tool", "label": "Lasso", "hint": "Drag a loop over a picture to select part of it, or round objects to select them."},
   {"name": "tool-polygonal-lasso", "category": "tool", "label": "Polygonal Lasso", "hint": "Click corner to corner over a picture to select a straight-sided part of it."},
   {"name": "tool-rectangle-select", "category": "tool", "label": "Rectangle Select", "hint": "Drag a box over a picture to select part of it, or across objects to select them."},

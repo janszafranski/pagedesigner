@@ -3,6 +3,8 @@
 // One of `tst_window`'s files of row groups, a class per row: see
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
+#include <QJsonObject>
+#include <QScrollBar>
 
 // §9.31, §9.34: the Rotate tool and the mesh warp
 class RotateAndWarpRow : public WindowTest
@@ -508,9 +510,8 @@ void ToolFeedbackRow::theToolFeedbackReportsLiveValues()
     QVERIFY(canvas->toolFeedback().isEmpty());
 
     // Resizing reports the size as it changes (X9's tool feedback, §13.4).
-    // Ctrl, because a plain drag on the bottom-right handle turns (JAN-1103).
     const QPoint handle = canvas->toViewport(QPointF(300, 200)).toPoint();
-    QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::ControlModifier, handle);
+    QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, handle);
     QTest::mouseMove(canvas->viewport(), canvas->toViewport(QPointF(360, 240)).toPoint());
     QApplication::processEvents();
     const QString sizing = canvas->toolFeedback();
@@ -866,27 +867,40 @@ void LockPositionRow::lockPositionLeavesTheObjectSelectableAndEditable()
 }
 
 
-// JAN-1103: the Pointer's bottom-right handle turns the selection about a
-// centre marker that can be dragged somewhere else.
+// JAN-1103, JAN-1112: the knob on a stalk above the selection turns it about
+// a centre marker that can be dragged somewhere else.
 class TurnHandleRow : public WindowTest
 {
     Q_OBJECT
 
 private Q_SLOTS:
-    void theBottomRightHandleTurnsAboutTheCentre();
+    void theKnobOnTheStalkTurnsAboutTheCentre();
+    void theStalkTurnsWithTheObjectAndReachesPastSmallOnes();
     void aMovedCentreIsWhatItTurnsAboutAndIsSaved();
     void aLockedObjectSaysWhyItWillNotTurn();
+    void aTurnCatchesOnTheQuarters();
 
 private:
     /** @a from dragged round @a pivot by @a degrees, in four steps on the
-     *  circle, so the drag never passes over the pivot itself. */
+     *  circle, so the drag never passes over the pivot itself. With a
+     *  @a radius the steps after the press are that many screen pixels out
+     *  from the pivot instead, so a pixel is a small angle when the angle has
+     *  to be aimed closely. */
     void turnOnCanvas(CanvasView *canvas, const QPointF &pivot, const QPointF &from,
-                      double degrees, Qt::KeyboardModifiers modifiers = Qt::NoModifier) const
+                      double degrees, Qt::KeyboardModifiers modifiers = Qt::NoModifier,
+                      double radius = 0) const
     {
         const QPointF arm = from - pivot;
         const auto at = [&](double turn) {
             const QTransform r = QTransform().rotate(turn);
-            return canvas->toViewport(pivot + r.map(arm)).toPoint();
+            if (turn == 0 || radius <= 0)
+                return canvas->toViewport(pivot + r.map(arm)).toPoint();
+            // From the pixel actually pressed, which is where the turn's
+            // angle is measured from.
+            const QPointF onScreen = QPointF(canvas->toViewport(from).toPoint())
+                - canvas->toViewport(pivot);
+            const QPointF unit = onScreen / std::hypot(onScreen.x(), onScreen.y());
+            return (canvas->toViewport(pivot) + r.map(unit * radius)).toPoint();
         };
         QTest::mousePress(canvas->viewport(), Qt::LeftButton, modifiers, at(0));
         for (int step = 1; step <= 4; ++step) {
@@ -911,9 +925,9 @@ private:
     }
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(TurnHandleRow, "objects-transform/TurnHandleRow", 915, 3);
+PAGEDESIGNER_WINDOW_ROW_GROUP(TurnHandleRow, "objects-transform/TurnHandleRow", 915, 5);
 
-void TurnHandleRow::theBottomRightHandleTurnsAboutTheCentre()
+void TurnHandleRow::theKnobOnTheStalkTurnsAboutTheCentre()
 {
     MainWindow w;
     Scene scene(&w);
@@ -928,19 +942,27 @@ void TurnHandleRow::theBottomRightHandleTurnsAboutTheCentre()
     QVERIFY(canvas->showsTurnHandle());
     w.undoStack()->clear();
 
-    // The corner wears the turn cursor and the middle is still a move; with
-    // Ctrl the corner is the resize it was and the middle the centre
-    // marker's crosshair.
-    QCOMPARE(hoverAt(canvas, box.bottomRight()), QStringLiteral("rotate-handle"));
+    // The knob is straight up from the centre, 24 screen pixels past the top
+    // edge, clear of the top-middle handle.
+    const QPointF knob = canvas->turnKnob();
+    QVERIFY(qAbs(knob.x() - box.center().x()) < 0.01);
+    const double past = canvas->toViewport(QPointF(0, box.top())).y()
+        - canvas->toViewport(knob).y();
+    QVERIFY2(qAbs(past - 24) < 0.5, qPrintable(QStringLiteral("%1 px past the top").arg(past)));
+
+    // The knob wears the turn cursor and the middle is still a move; all
+    // four corners resize again, the bottom right with no Ctrl; with Ctrl
+    // the middle is the centre marker's crosshair.
+    QCOMPARE(hoverAt(canvas, knob), QStringLiteral("rotate-handle"));
     QCOMPARE(hoverAt(canvas, box.center()), QStringLiteral("move"));
     QCOMPARE(hoverAt(canvas, box.center(), Qt::ControlModifier), QStringLiteral("cross"));
-    QCOMPARE(hoverAt(canvas, box.bottomRight(), Qt::ControlModifier),
-             QStringLiteral("resize-fdiag"));
+    QCOMPARE(hoverAt(canvas, box.bottomRight()), QStringLiteral("resize-fdiag"));
     QCOMPARE(hoverAt(canvas, box.topLeft()), QStringLiteral("resize-fdiag"));
+    QCOMPARE(hoverAt(canvas, QPointF(box.center().x(), box.top())), QStringLiteral("resize-ver"));
 
-    // A quarter turn from the corner, about the middle: the box turns on the
+    // A quarter turn from the knob, about the middle: the box turns on the
     // spot and does not travel.
-    turnOnCanvas(canvas, box.center(), box.bottomRight(), 90);
+    turnOnCanvas(canvas, box.center(), knob, 90);
     const PageObject *o = w.publication()->object(id);
     QVERIFY2(qAbs(o->rotation - 90) < 2, qPrintable(QStringLiteral("turned %1°").arg(o->rotation)));
     QVERIFY(QLineF(o->box.center(), box.center()).length() < 0.5);
@@ -963,18 +985,88 @@ void TurnHandleRow::theBottomRightHandleTurnsAboutTheCentre()
 
     // Shift snaps to 15°: 40° of drag is 45°.
     canvas->setSelection({id});
-    turnOnCanvas(canvas, box.center(), box.bottomRight(), 40, Qt::ShiftModifier);
+    turnOnCanvas(canvas, box.center(), canvas->turnKnob(), 40, Qt::ShiftModifier);
     QCOMPARE(w.publication()->object(id)->rotation, 45.0);
     w.action(QStringLiteral("edit.undo"))->trigger();
 
-    // Ctrl on the corner resizes, and does not turn.
+    // A plain drag on the bottom-right corner resizes, and does not turn.
     canvas->setSelection({id});
-    dragOnCanvas(canvas, box.bottomRight(), box.bottomRight() + QPointF(40, 20),
-                 Qt::ControlModifier);
+    dragOnCanvas(canvas, box.bottomRight(), box.bottomRight() + QPointF(40, 20));
     o = w.publication()->object(id);
     QCOMPARE(o->rotation, 0.0);
     QVERIFY2(o->box.width() > box.width() + 30,
              qPrintable(QStringLiteral("width %1").arg(o->box.width())));
+    QVERIFY2(o->box.height() > box.height() + 10,
+             qPrintable(QStringLiteral("height %1").arg(o->box.height())));
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Resize Object"));
+}
+
+void TurnHandleRow::theStalkTurnsWithTheObjectAndReachesPastSmallOnes()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+    const QRectF box(200, 200, 200, 100);
+    const QString id = scene.shape(QStringLiteral("rectangle"), box);
+    canvas->setSelection({id});
+    QApplication::processEvents();
+
+    // Turned a quarter clockwise, the object's top faces right, and so does
+    // its stalk: the knob is right of the centre, past what was the top edge.
+    canvas->setSelection({id});
+    turnOnCanvas(canvas, box.center(), canvas->turnKnob(), 90, Qt::ShiftModifier);
+    QCOMPARE(w.publication()->object(id)->rotation, 90.0);
+    const QPointF knob = canvas->turnKnob();
+    QVERIFY(qAbs(knob.y() - box.center().y()) < 0.01);
+    const double past = canvas->toViewport(knob).x()
+        - canvas->toViewport(QPointF(box.center().x() + box.height() / 2, 0)).x();
+    QVERIFY2(qAbs(past - 24) < 0.5, qPrintable(QStringLiteral("%1 px past the edge").arg(past)));
+    QCOMPARE(hoverAt(canvas, knob), QStringLiteral("rotate-handle"));
+
+    // A tiny object still has its knob the same 24 px out, where it can be
+    // taken hold of, and it turns.
+    const QRectF tiny(500, 400, 4, 4);
+    const QString small = scene.shape(QStringLiteral("rectangle"), tiny);
+    canvas->setSelection({small});
+    QApplication::processEvents();
+    const QPointF tinyKnob = canvas->turnKnob();
+    const double out = canvas->toViewport(QPointF(0, tiny.top())).y()
+        - canvas->toViewport(tinyKnob).y();
+    QVERIFY2(qAbs(out - 24) < 0.5, qPrintable(QStringLiteral("%1 px out").arg(out)));
+    turnOnCanvas(canvas, tiny.center(), tinyKnob, 30, Qt::ShiftModifier);
+    QCOMPARE(w.publication()->object(small)->rotation, 30.0);
+
+    // Several objects have the page's up.
+    canvas->setSelection({id, small});
+    QApplication::processEvents();
+    const QRectF both = canvas->selectionBounds();
+    const QPointF several = canvas->turnKnob();
+    QVERIFY(qAbs(several.x() - both.center().x()) < 0.01);
+    QVERIFY(several.y() < both.top());
+
+    // Scrolled so the top of the object is at the top of the canvas, there
+    // is no room for the knob above it, and it goes below instead.
+    PageObject upright = *w.publication()->object(id);
+    upright.rotation = 0.0;
+    w.publication()->updateObject(upright);
+    canvas->setSelection({id});
+    QApplication::processEvents();
+    // Close in, so the page is taller than the canvas and can be scrolled.
+    canvas->setZoom(2.0);
+    QApplication::processEvents();
+    QScrollBar *bar = canvas->verticalScrollBar();
+    bar->setValue(bar->value() + qRound(canvas->toViewport(box.topLeft()).y()) - 8);
+    QApplication::processEvents();
+    QVERIFY2(canvas->toViewport(box.topLeft()).y() < 20,
+             qPrintable(QStringLiteral("top at %1 px").arg(canvas->toViewport(box.topLeft()).y())));
+    const QPointF below = canvas->turnKnob();
+    QVERIFY2(below.y() > box.bottom(),
+             qPrintable(QStringLiteral("knob at %1, box bottom %2").arg(below.y()).arg(box.bottom())));
+    QVERIFY(canvas->viewport()->rect().contains(canvas->toViewport(below).toPoint()));
+    turnOnCanvas(canvas, box.center(), below, 90, Qt::ShiftModifier);
+    QCOMPARE(w.publication()->object(id)->rotation, 90.0);
 }
 
 void TurnHandleRow::aMovedCentreIsWhatItTurnsAboutAndIsSaved()
@@ -1020,9 +1112,12 @@ void TurnHandleRow::aMovedCentreIsWhatItTurnsAboutAndIsSaved()
     QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Move Rotation Centre"));
     const QPointF at = canvas->rotationCentre();
 
+    // The stalk now rises from the marker.
+    QVERIFY(qAbs(canvas->turnKnob().x() - at.x()) < 0.01);
+    QVERIFY(canvas->turnKnob().y() < box.top());
     // A quarter turn now swings the box's middle round the marker: it was
     // (300, 250), so it lands at the marker plus (80, 40) turned clockwise.
-    turnOnCanvas(canvas, at, box.bottomRight(), 90);
+    turnOnCanvas(canvas, at, canvas->turnKnob(), 90);
     o = w.publication()->object(id);
     QVERIFY2(qAbs(o->rotation - 90) < 2, qPrintable(QStringLiteral("turned %1°").arg(o->rotation)));
     const QPointF arm = box.center() - at;
@@ -1074,9 +1169,13 @@ void TurnHandleRow::aLockedObjectSaysWhyItWillNotTurn()
     QVERIFY(w.publication()->object(id)->locked);
     QVERIFY(!canvas->showsTurnHandle());
 
-    // No turn cursor, and the press says why instead of doing nothing.
-    QVERIFY(hoverAt(canvas, box.bottomRight()) != QStringLiteral("rotate-handle"));
-    dragOnCanvas(canvas, box.bottomRight(), box.bottomRight() + QPointF(-40, 60));
+    // No knob, and no turn cursor where it would be; a press there says why
+    // instead of doing nothing.
+    QVERIFY(canvas->turnKnob().isNull());
+    const QPointF where =
+        canvas->toPage(canvas->toViewport(QPointF(box.center().x(), box.top())) - QPointF(0, 24));
+    QVERIFY(hoverAt(canvas, where) != QStringLiteral("rotate-handle"));
+    dragOnCanvas(canvas, where, where + QPointF(80, 40));
     QCOMPARE(w.publication()->object(id)->rotation, 0.0);
     QVERIFY2(w.hintText().contains(QStringLiteral("locked")), qPrintable(w.hintText()));
 
@@ -1084,10 +1183,100 @@ void TurnHandleRow::aLockedObjectSaysWhyItWillNotTurn()
     w.action(QStringLiteral("arrange.lock-object"))->trigger();
     w.action(QStringLiteral("arrange.lock-position"))->trigger();
     QVERIFY(w.publication()->object(id)->positionLocked);
-    dragOnCanvas(canvas, box.bottomRight(), box.bottomRight() + QPointF(-40, 60));
+    dragOnCanvas(canvas, where, where + QPointF(80, 40));
     QCOMPARE(w.publication()->object(id)->rotation, 0.0);
     QVERIFY2(w.hintText().contains(QStringLiteral("position is locked")),
              qPrintable(w.hintText()));
+}
+
+void TurnHandleRow::aTurnCatchesOnTheQuarters()
+{
+    // JAN-1112: within a degree of 0°, 90°, 180° and 270° a turn is caught.
+    QCOMPARE(CanvasView::softSnapAngle(89.2), 90.0);
+    QCOMPARE(CanvasView::softSnapAngle(0.8), 0.0);
+    QCOMPARE(CanvasView::softSnapAngle(-0.4), 0.0);
+    QCOMPARE(CanvasView::softSnapAngle(271.0), 270.0);
+    QCOMPARE(CanvasView::softSnapAngle(179.1), 180.0);
+    QCOMPARE(CanvasView::softSnapAngle(88.5), 88.5);
+    QCOMPARE(CanvasView::softSnapAngle(45.0), 45.0);
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+    const QRectF box(200, 200, 200, 100);
+    const QString id = scene.shape(QStringLiteral("rectangle"), box);
+    canvas->setSelection({id});
+    QApplication::processEvents();
+
+    // A drag that lands at about 89.2° (to the nearest screen pixel, far out
+    // so a pixel is a small angle) leaves it at exactly 90°, the pointer says
+    // so, and the file says 90.
+    QPointF knob = canvas->turnKnob();
+    const QPoint press = canvas->toViewport(knob).toPoint();
+    const QPointF up = QPointF(press) - canvas->toViewport(box.center());
+    const QPointF unit = up / std::hypot(up.x(), up.y());
+    const auto movedTo = [&](double degrees) {
+        return (canvas->toViewport(box.center()) + QTransform().rotate(degrees).map(unit * 250))
+            .toPoint();
+    };
+    QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, press);
+    for (double d : {30.0, 60.0, 89.2}) {
+        const QPoint to = movedTo(d);
+        QMouseEvent move(QEvent::MouseMove, QPointF(to), canvas->viewport()->mapToGlobal(QPointF(to)),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas->viewport(), &move);
+        QApplication::processEvents();
+    }
+    QCOMPARE(canvas->toolFeedback(), QStringLiteral("90°"));
+    QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, movedTo(89.2));
+    QApplication::processEvents();
+    QCOMPARE(w.publication()->object(id)->rotation, 90.0);
+    const QJsonObject saved = w.publication()->object(id)->toJson();
+    QCOMPARE(saved.value(QStringLiteral("rotation")).toDouble(), 90.0);
+    QCOMPARE(QString::number(saved.value(QStringLiteral("rotation")).toDouble(), 'f', 3),
+             QStringLiteral("90.000"));
+    w.action(QStringLiteral("edit.undo"))->trigger();
+
+    // Outside the band it turns freely: 88.5° is not caught.
+    canvas->setSelection({id});
+    knob = canvas->turnKnob();
+    turnOnCanvas(canvas, box.center(), knob, 88.5, Qt::NoModifier, 250);
+    double got = w.publication()->object(id)->rotation;
+    QVERIFY2(got != 90.0 && qAbs(got - 88.5) < 0.4, qPrintable(QStringLiteral("%1°").arg(got)));
+    w.action(QStringLiteral("edit.undo"))->trigger();
+
+    // The catch is on the object's own angle, not on the turn: from 10° a
+    // turn of about 79.4° lands on exactly 90°.
+    const auto setAngle = [&](double degrees) {
+        PageObject next = *w.publication()->object(id);
+        next.rotation = degrees;
+        w.publication()->updateObject(next);
+        canvas->setSelection({id});
+        QApplication::processEvents();
+    };
+    setAngle(10.0);
+    turnOnCanvas(canvas, box.center(), canvas->turnKnob(), 79.4, Qt::NoModifier, 250);
+    QCOMPARE(w.publication()->object(id)->rotation, 90.0);
+
+    // 0.8° from zero is caught on zero, and a drag to just short of 271° on
+    // 270° (271° exactly is the edge of the band, checked above: a drag can
+    // only aim to within a screen pixel).
+    setAngle(0.0);
+    turnOnCanvas(canvas, box.center(), canvas->turnKnob(), 3, Qt::NoModifier, 250);
+    QVERIFY(w.publication()->object(id)->rotation > 2);
+    setAngle(0.0);
+    turnOnCanvas(canvas, box.center(), canvas->turnKnob(), 0.8, Qt::NoModifier, 250);
+    QCOMPARE(w.publication()->object(id)->rotation, 0.0);
+    setAngle(180.0);
+    turnOnCanvas(canvas, box.center(), canvas->turnKnob(), 90.7, Qt::NoModifier, 250);
+    QCOMPARE(w.publication()->object(id)->rotation, 270.0);
+
+    // Shift is the 15° steps, as it was.
+    setAngle(0.0);
+    turnOnCanvas(canvas, box.center(), canvas->turnKnob(), 50, Qt::ShiftModifier);
+    QCOMPARE(w.publication()->object(id)->rotation, 45.0);
 }
 
 #include "objects-transform.moc"

@@ -101,15 +101,25 @@ public:
      *  as `PageObject::pivot` and undone like any other edit (JAN-1103); for
      *  several it is the canvas's, and goes when the selection does. */
     void setRotationCentre(const QPointF &pagePoint, bool moved = true);
-    /** JAN-1103: the Pointer's bottom-right handle turns the selection rather
-     *  than resizing it, about the centre marker; Ctrl on it still resizes,
-     *  and Ctrl-drag on the marker moves it.
-     *  True when the selection shows that handle and the marker. */
+    /** JAN-1103, JAN-1112: the Pointer's selection has a turn handle on a
+     *  stalk — a line straight up from the centre marker, past the top edge,
+     *  to a round knob — that turns it about the marker; Ctrl-drag on the
+     *  marker moves it. The eight handles all resize.
+     *  True when the selection shows the stalk, the knob and the marker. */
     bool showsTurnHandle() const;
-    /** The same for the marching ants under a selection tool: the bottom-right
-     *  corner of their box, where the handle is drawn, in page points — or a
-     *  null point when there are no ants or the tool does not turn them. */
-    QPointF antsTurnCorner() const;
+    /** The knob on the end of the stalk, in page points: the Pointer's, or
+     *  the marching ants' under a selection tool — or a null point when
+     *  neither shows one. It turns with the object, so it is "above" it in
+     *  the object's own frame, a fixed distance on screen past its top edge;
+     *  below the bottom edge instead when above would be off the canvas. */
+    QPointF turnKnob() const;
+    /** JAN-1112's soft snap: @a degrees caught on 0°, 90°, 180° or 270° (or
+     *  any multiple of 90°) when it is within a degree of one, else as it is.
+     *  A turn drag without Shift goes through it; a typed angle does not. */
+    static double softSnapAngle(double degrees);
+    /** The marching ants' box under a selection tool that turns them, in page
+     *  points — or a null rectangle when there are none. */
+    QRectF antsTurnBox() const;
     /** The point the ants turn about: their middle, until the marker that
      *  shows it is dragged somewhere else. */
     QPointF antsRotationCentre() const;
@@ -1199,10 +1209,18 @@ private:
     bool pivotMarkerFits() const;
     /** Is @a vp on the centre marker at @a centre? */
     bool onPivotMarker(const QPoint &vp, const QPointF &centre) const;
-    /** Is @a vp on the turn arrows drawn round @a corner? */
-    bool onTurnArrows(const QPoint &vp, const QPointF &corner) const;
-    /** Draw the centre marker, and the turn arrows round @a corner. */
-    void paintTurnMarks(QPainter &p, const QPointF &centre, const QPointF &corner) const;
+    /** The knob of a stalk from @a centre, for something whose corners are
+     *  @a outline (page points) and whose own up is @a angle degrees
+     *  clockwise of the page's — in viewport pixels. */
+    QPointF knobFor(const QPointF &centre, const QPolygonF &outline, double angle) const;
+    /** The Pointer selection's knob in viewport pixels, locked or not; a null
+     *  point when nothing is selected. */
+    QPointF selectionKnob() const;
+    /** Is @a vp on the knob at @a knob (viewport pixels)? */
+    bool onTurnKnob(const QPoint &vp, const QPointF &knob) const;
+    /** Draw the centre marker at @a centre (page) and the stalk from it to
+     *  @a knob (viewport). */
+    void paintTurnMarks(QPainter &p, const QPointF &centre, const QPointF &knob) const;
 
     QString m_shapeId = QStringLiteral("rectangle");
     QString m_penSegment = QStringLiteral("bezier");

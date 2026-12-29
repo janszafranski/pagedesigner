@@ -15,7 +15,7 @@ std::string handle(double x, double y) { return r("af", x - 1, y - 1, 2, 2); }
 void addTools(Table& t)
 {
     I(t, "tool-pointer", "tool", "Pointer",
-      "Click to select. Drag a handle to resize; Shift keeps proportions. Bottom-right turns it; Ctrl-drag it to resize, or Ctrl-drag the centre block to move the pivot.",
+      "Click to select. Drag a handle to resize; Shift keeps proportions. Drag the knob above it to turn it; Ctrl-drag the centre block to move the pivot.",
       {p("bf", "M4 1.4 4 12.2 6.9 9.4 8.9 13.7 10.9 12.8 8.9 8.6 12.8 8.3z"),
        r("af", 11, 11, 3.5, 3.5)});
 

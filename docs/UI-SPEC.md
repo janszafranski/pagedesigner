@@ -2425,7 +2425,7 @@ Per-tool idle hints:
 
 | Tool | Hint |
 | --- | --- |
-| Pointer | Click to select. Drag a handle to resize; Shift+drag a picture's handle to crop it. Bottom-right turns it; Ctrl-drag it to resize, or Ctrl-drag the centre block to move the pivot. |
+| Pointer | Click to select. Drag a handle to resize; Shift+drag a picture's handle to crop it. Drag the knob above it to turn it; Ctrl-drag the centre block to move the pivot. |
 | Lasso | Drag a loop over a picture to select part of it, or round objects to select them. |
 | Polygonal Lasso | Click corner to corner over a picture to select a straight-sided part of it. |
 | Rectangle Select | Drag a box over a picture to select part of it, or across objects to select them. |
