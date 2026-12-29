@@ -6,6 +6,7 @@
 #include <QString>
 #include <QStringList>
 
+class QIcon;
 class QWidget;
 
 namespace Doc {
@@ -24,6 +25,10 @@ class UndoStack;
 // returns a colour rather than touching the document: it is a picker, and what
 // is done with the colour is the caller's business.
 namespace ColourDialogs {
+
+/** A square of @a colour for a button face, with the red diagonal that says
+ *  "no colour" when it has none. */
+QIcon swatchIcon(const Ink::Colour &colour, const Ink::Context &ink, int size = 20);
 
 /** §14.33 Colour Selector — the "More Colours…" dialog at the end of every
  *  colour popup (`X9` p. 104).

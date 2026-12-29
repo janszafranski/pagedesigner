@@ -135,6 +135,12 @@ public:
      *  — as one the person has set. */
     void setToolLine(const Ink::Stroke &line, LineField field);
     void setToolFill(const Ink::Fill &fill);
+    /** What a shape is filled and outlined with until a colour is picked.
+     *  Fixed colours, because they are written into the document: they used to
+     *  be read off the desktop theme, and on a dark theme a new box came out
+     *  near-black and printed that way (JAN-1107). */
+    static QColor defaultShapeFill() { return QColor(0xe4, 0xed, 0xfb); }
+    static QColor defaultShapeLine() { return QColor(0x1b, 0x20, 0x26); }
 
     /** True while the Pen is part way through a curve. Enter keeps it, Escape
      *  throws it away, and so does changing tool. */

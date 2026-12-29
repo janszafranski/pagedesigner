@@ -923,6 +923,7 @@ void MainWindow::refreshContextToolbar()
         id = QStringLiteral("lasso");
     // §8.1 rule 4's "with the generic object run (§9.2) appended".
     bool appendGeneric = false;
+    bool strokeAndFill = false;
 
     // §9.34: Instant 3D replaces whatever bar was there while it is on, which
     // is what the specification says of it — "shown while the Attributes
@@ -1036,8 +1037,16 @@ void MainWindow::refreshContextToolbar()
             } else if (one && one->type == Doc::ObjectType::TextFrame) {
                 id = QStringLiteral("frame-text");
                 appendGeneric = true;
-            } else
+            } else {
                 id = QStringLiteral("pointer-one-object-selected");
+                // JAN-1107: a selected shape is still §9.2, with §9.24's
+                // stroke and fill group in front. Drawing one hands back to
+                // the Pointer, and §9.2 alone has no colour on it, so a box's
+                // fill was two menus deep.
+                strokeAndFill = one
+                    && (one->type == Doc::ObjectType::SmartShape
+                        || one->type == Doc::ObjectType::Curves);
+            }
         } else {
             id = QStringLiteral("pointer-several-objects-selected");
         }
@@ -1055,12 +1064,15 @@ void MainWindow::refreshContextToolbar()
     // Text Wrap, which do the same as §9.2's, and two widgets of one name would
     // leave `context:Rotation` meaning whichever was found first.
     QSet<QString> onBar;
-    const auto addRow = [&](const UiSpec::ContextToolbar &from) {
+    const auto addRow = [&](const UiSpec::ContextToolbar &from, const QSet<QString> &only = {}) {
         for (const UiSpec::Control &c : from.controls) {
             if (c.separator) {
-                m_contextBar->addSeparator();
+                if (only.isEmpty())
+                    m_contextBar->addSeparator();
                 continue;
             }
+            if (!only.isEmpty() && !only.contains(c.label))
+                continue;
             if (onBar.contains(c.label))
                 continue;
             onBar.insert(c.label);
@@ -1075,6 +1087,14 @@ void MainWindow::refreshContextToolbar()
             m_contextBar->addWidget(w);
         }
     };
+    if (strokeAndFill) {
+        if (const UiSpec::ContextToolbar *shapes =
+                UiSpec::contextToolbarFor(QStringLiteral("smart-shapes"))) {
+            addRow(*shapes, {QStringLiteral("Fill"), QStringLiteral("Line Colour"),
+                             QStringLiteral("Line Width"), QStringLiteral("Line Style")});
+            m_contextBar->addSeparator();
+        }
+    }
     addRow(*row);
     if (appendGeneric) {
         if (const UiSpec::ContextToolbar *generic =

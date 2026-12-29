@@ -251,6 +251,34 @@ void MainWindow::connectAttributeControls()
         fill->setPopupMode(QToolButton::InstantPopup);
         auto *menu = new QMenu(fill);
         Hints::showOnHover(menu);
+        // The colour first (JAN-1107): it is what "Fill" means to somebody
+        // with a black box in front of them. The selection's fill, in one undo
+        // entry — or, with nothing selected, the next shape's.
+        hintItem(menu->addAction(QStringLiteral("Fill Colour…"), this, [this] {
+            const QStringList ids = colourTargets();
+            const PageObject *o = m_publication && !ids.isEmpty()
+                ? m_publication->object(ids.first())
+                : nullptr;
+            const Ink::Fill was = o ? o->fill : m_canvas->toolFill();
+            bool ok = false;
+            const Ink::Colour chosen = ColourDialogs::selectColour(
+                this, was.colour(), m_publication, QStringLiteral("Fill Colour"), &ok);
+            if (!ok)
+                return;
+            const auto change = [chosen](Ink::Fill &fill) {
+                if (fill.type == Ink::FillType::Solid || Ink::isGradient(fill.type))
+                    fill.setColour(chosen);
+                else
+                    fill = Ink::Fill::solid(chosen);
+            };
+            if (o) {
+                applyFillChange(QStringLiteral("Fill Colour"), change);
+            } else {
+                Ink::Fill pending = m_canvas->toolFill();
+                change(pending);
+                m_canvas->setToolFill(pending);
+            }
+        }), QStringLiteral("Fill"));
         hintItem(menu->addAction(QStringLiteral("Fill Tool"), this,
                                  [this] { setTool(QStringLiteral("fill")); }),
                  QStringLiteral("Fill"));
@@ -264,6 +292,10 @@ void MainWindow::connectAttributeControls()
         menu->addSeparator();
         hintItem(menu->addAction(QStringLiteral("No Fill"), this, [this] {
             const QStringList ids = colourTargets();
+            if (ids.isEmpty() && m_canvas) {
+                m_canvas->setToolFill(Ink::Fill::none()); // the next shape's (JAN-1107)
+                return;
+            }
             if (ids.isEmpty() || !m_publication || !m_undo)
                 return;
             m_undo->begin();
@@ -669,10 +701,20 @@ bool MainWindow::wireStrokeAndFillControl(const QString &rowId, const QString &l
         return true;
     };
 
+    /** A swatch control's face is the colour it holds — the selection's, or
+     *  the next shape's — not a blank square (JAN-1107). */
+    const auto showFace = [this](QToolButton *b, const Ink::Colour &colour) {
+        const int s = Tokens::px(QStringLiteral("icon"), 16);
+        b->setIconSize(QSize(s, s));
+        b->setIcon(ColourDialogs::swatchIcon(colour, m_publication->inkContext(), s));
+    };
+
     if (label == QLatin1String("Line Colour")) {
         if (!button)
             return false;
-        connect(button, &QToolButton::clicked, this, [this, shownLine, editLine] {
+        showFace(button, shownLine().isNone() ? Ink::Colour::none() : shownLine().colour());
+        connect(button, &QToolButton::clicked, this, [this, button, shownLine, editLine,
+                                                      showFace] {
             bool ok = false;
             const Ink::Colour chosen =
                 ColourDialogs::selectColour(this, shownLine().colour(), m_publication,
@@ -689,6 +731,7 @@ bool MainWindow::wireStrokeAndFillControl(const QString &rowId, const QString &l
                          if (stroke.style == Ink::LineStyle::None)
                              stroke.style = Ink::LineStyle::Single;
                      });
+            showFace(button, shownLine().colour());
         });
         return true;
     }
@@ -779,7 +822,9 @@ bool MainWindow::wireStrokeAndFillControl(const QString &rowId, const QString &l
     if (label == QLatin1String("Fill")) {
         if (!button)
             return false;
-        connect(button, &QToolButton::clicked, this, [this, shownFill, editFill] {
+        showFace(button, shownFill().isNone() ? Ink::Colour::none() : shownFill().colour());
+        connect(button, &QToolButton::clicked, this, [this, button, shownFill, editFill,
+                                                      showFace] {
             bool ok = false;
             const Ink::Colour chosen =
                 ColourDialogs::selectColour(this, shownFill().colour(), m_publication,
@@ -792,6 +837,7 @@ bool MainWindow::wireStrokeAndFillControl(const QString &rowId, const QString &l
                 else
                     fill.setColour(chosen);
             });
+            showFace(button, shownFill().colour());
         });
         return true;
     }

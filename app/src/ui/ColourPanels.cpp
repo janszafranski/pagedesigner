@@ -373,9 +373,24 @@ bool ColourPanelBase::applyToTarget(Doc::Publication *publication, Doc::UndoStac
             return false;
     }
 
-    if (selection.isEmpty())
-        return false;
     const bool fill = s_target == Target::Fill;
+    if (selection.isEmpty()) {
+        // Nothing selected: the colour is what the next shape is drawn with,
+        // the same pending fill and line the drawing bars set (JAN-1107). Not
+        // a document change, so no undo entry.
+        if (!canvas)
+            return false;
+        if (fill) {
+            canvas->setToolFill(colour.isSet() ? Ink::Fill::solid(colour) : Ink::Fill::none());
+        } else {
+            Ink::Stroke line = canvas->toolLine();
+            line.fill = colour.isSet() ? Ink::Fill::solid(colour) : Ink::Fill::none();
+            if (colour.isSet() && line.style == Ink::LineStyle::None)
+                line.style = Ink::LineStyle::Single;
+            canvas->setToolLine(line, CanvasView::LineField::Colour);
+        }
+        return true;
+    }
     if (fill && canvas)
         canvas->explainHiddenFill(selection);
     return run(fill ? QStringLiteral("Fill Colour") : QStringLiteral("Line Colour"),
@@ -1003,8 +1018,17 @@ void InkColourPanel::refresh()
             if (was.isSet())
                 setColour(was);
         }
+    } else if (m_publication && m_canvas && ids.isEmpty() && target() != Target::Text) {
+        // Nothing selected: what the next shape will be drawn with, which is
+        // where a colour picked now goes (JAN-1107).
+        const Ink::Colour pending = target() == Target::Line ? m_canvas->toolLine().colour()
+                                                             : m_canvas->toolFill().colour();
+        if (pending.isSet())
+            setColour(pending);
     }
-    const bool enabled = m_publication && (!ids.isEmpty() || target() == Target::Text);
+    // No Colour works with nothing selected too: it makes the next shape
+    // unfilled (JAN-1107).
+    const bool enabled = m_publication && (m_canvas || !ids.isEmpty() || target() == Target::Text);
     m_addToPalette->setEnabled(m_publication != nullptr);
     m_none->setEnabled(enabled);
     m_spot->setEnabled(m_publication != nullptr);

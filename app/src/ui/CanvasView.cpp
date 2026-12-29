@@ -2262,14 +2262,14 @@ Ink::Stroke CanvasView::defaultToolLine() const
     // is kept for as long as nobody sets a width and no longer: `toolLine()`
     // overlays the pending width on this one, and only the pending width.
     const double width = m_tool == QLatin1String("smart-shapes") ? 0.5 : 1.0;
-    return Ink::Stroke::solidRgb(token("fill-path", QColor("#1b2026")), width);
+    return Ink::Stroke::solidRgb(defaultShapeLine(), width);
 }
 
 Ink::Fill CanvasView::defaultToolFill() const
 {
     if (m_tool == QLatin1String("connector") || m_tool == QLatin1String("elbow-connector"))
         return Ink::Fill::none();
-    return Ink::Fill::solidRgb(token("accent-wash", QColor("#e4edfb")));
+    return Ink::Fill::solidRgb(defaultShapeFill());
 }
 
 Ink::Stroke CanvasView::toolLine() const
