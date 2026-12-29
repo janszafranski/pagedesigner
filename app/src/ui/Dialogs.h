@@ -58,6 +58,12 @@ struct ResizeChoice
  *  this publication or make a copy. */
 ResizeChoice resizePublication(QWidget *parent, const Doc::Publication *publication);
 
+/** §14.45 Picture Grid (JAN-1083): a plain grid of so many rows and columns
+ *  or one of the collages, with the gap between the cells and the margin
+ *  round them. Puts the grid inside the page's margins as one undo entry and
+ *  returns its group's id, or empty when cancelled. */
+QString pictureGrid(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
 /** §14.3 Layout Guides: the margin, row and column guides, and the two grids
  *  they are measured against. */
 bool layoutGuides(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);

@@ -31,6 +31,7 @@
 #include <QJsonObject>
 #include <QObject>
 #include <QPainterPath>
+#include <QRect>
 #include <QRectF>
 #include <QString>
 #include <QStringList>
@@ -406,6 +407,13 @@ struct PageObject
      *  group's `parentId` rather than by nesting the objects — which is what
      *  keeps a page's objects one flat list in paint order. */
     QString groupId;
+    /** Which cell of its picture grid this frame is (JAN-1083): the column
+     *  and row it starts in as x and y, and how many it spans as width and
+     *  height. Null for anything that is not a cell. Kept on the frame rather
+     *  than as a list of ids in the grid, so that every route that copies
+     *  objects and groups — duplicate, paste, a duplicated page, a template —
+     *  carries the grid along without knowing it is one. */
+    QRect gridCell;
     /** Crop to Shape's outline, in the object's own coordinates. Empty for an
      *  uncropped object. Kept apart from `wrap.outline` on purpose: one is
      *  what you see and the other is where the text goes (parity E). */
@@ -437,6 +445,47 @@ struct PageObject
     static PageObject fromJson(const QJsonObject &o);
 };
 
+/** What makes a group a picture grid (JAN-1083, Insert ▸ Picture Grid): the
+ *  relative widths of its columns and heights of its rows, the space between
+ *  cells and the space round them. The cells are the group's picture frames,
+ *  each carrying its own slot in PageObject::gridCell, so a cell is an
+ *  ordinary picture frame in every other respect: a picture put into one fills
+ *  it and is cropped to it, and its pan and zoom are the frame's own. */
+struct PictureGrid
+{
+    QVector<double> columns;
+    QVector<double> rows;
+    double gap = 0;    // points between neighbouring cells
+    double margin = 0; // points between the outer cells and the grid's edge
+
+    bool isOn() const { return !columns.isEmpty() && !rows.isEmpty(); }
+    QJsonObject toJson() const;
+    static PictureGrid fromJson(const QJsonObject &o);
+};
+
+/** One of Insert ▸ Picture Grid's layouts: a grid's tracks, and the cells
+ *  laid over them. A plain rows-by-columns grid is one of these with a cell
+ *  in every slot; a collage is one where some cells span several. */
+struct PictureGridLayout
+{
+    QString id;
+    QString name;
+    QVector<double> columns;
+    QVector<double> rows;
+    QVector<QRect> cells;
+};
+
+/** A plain @a rows by @a columns grid, every track the same size. */
+PictureGridLayout uniformPictureGrid(int rows, int columns);
+/** The ready-made collages Insert ▸ Picture Grid offers beside the plain
+ *  grid. Our own arrangements, named for what they look like. */
+const QVector<PictureGridLayout> &pictureGridCollages();
+/** Where each of @a cells goes in @a box: the box less @a grid's margin,
+ *  shared out between the tracks by their weights with the gap between
+ *  them. A cell spanning tracks takes the gaps it spans too. */
+QVector<QRectF> pictureGridRects(const QRectF &box, const PictureGrid &grid,
+                                 const QVector<QRect> &cells);
+
 /** A group of objects (parity I, "Group / ungroup; enter a group to edit one
  *  member").
  *
@@ -455,6 +504,8 @@ struct Group
      *  (UI spec §9.33). */
     bool scaleLineWidths = true;
     bool scaleText = true;
+    /** Set when the group is a picture grid (JAN-1083). */
+    PictureGrid grid;
 
     QJsonObject toJson() const;
     static Group fromJson(const QJsonObject &o);
@@ -1149,6 +1200,27 @@ public:
      *  pasting a grouped selection needs, and the only way a group arrives
      *  other than by grouping objects. */
     void addGroup(const Group &group);
+
+    // --- picture grids (JAN-1083) ------------------------------------------
+    // The implementation is in PictureGrid.cpp.
+    /** Insert ▸ Picture Grid: one empty picture frame per cell of @a layout,
+     *  laid out in @a box with @a gap between them and @a margin round them,
+     *  grouped as a grid. Returns the group's id. */
+    QString insertPictureGrid(const QRectF &box, const PictureGridLayout &layout, double gap,
+                              double margin);
+    /** The grid @a groupId is, or null when it is not one. */
+    const PictureGrid *pictureGrid(const QString &groupId) const;
+    /** Change a grid's spacing and lay its cells out again. The grid keeps
+     *  its outer edge, wherever it has been moved or resized to; the cells
+     *  are what give way. False when @a groupId is not a grid. */
+    bool setPictureGridSpacing(const QString &groupId, double gap, double margin);
+    /** Put @a paths into the empty cells of grid @a groupId in reading order,
+     *  linked, each filling and cropped to its cell. With @a firstCell the
+     *  first picture goes into that cell whether it is empty or not, and the
+     *  rest into the empty ones after it and then before it. Returns how many
+     *  were placed; @a unplaced gets the rest. */
+    int fillPictureGrid(const QString &groupId, const QStringList &paths,
+                        const QString &firstCell = {}, QStringList *unplaced = nullptr);
 
     void setObjectsLocked(const QStringList &ids, bool locked);
     /** Unlock every locked object on the current page. Returns how many. */

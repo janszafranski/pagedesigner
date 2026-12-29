@@ -5,7 +5,11 @@
 #include "../pic/ImageStore.h"
 #include "../pic/SelectionMask.h"
 
+#include <QDropEvent>
+#include <QFileInfo>
+#include <QMimeData>
 #include <QMouseEvent>
+#include <QUrl>
 #include <QPainter>
 #include <QtMath>
 
@@ -832,4 +836,114 @@ void CanvasView::paintPictureTools(QPainter &p)
             p.drawRect(QRectF(at.x() - handle / 2, at.y() - handle / 2, handle, handle));
         }
     }
+}
+
+// ----------------------------------------------------- dropped picture files
+
+namespace {
+
+/** The picture files in a drag, in the order they were dragged. */
+QStringList picturesIn(const QMimeData *data)
+{
+    QStringList paths;
+    if (!data || !data->hasUrls())
+        return paths;
+    for (const QUrl &url : data->urls()) {
+        const QString path = url.toLocalFile();
+        if (!path.isEmpty() && QFileInfo(path).isFile() && Pic::canRead(path))
+            paths.append(path);
+    }
+    return paths;
+}
+
+} // namespace
+
+void CanvasView::dragEnterEvent(QDragEnterEvent *event)
+{
+    if (m_publication && m_undo && !picturesIn(event->mimeData()).isEmpty())
+        event->acceptProposedAction();
+    else
+        event->ignore();
+}
+
+void CanvasView::dragMoveEvent(QDragMoveEvent *event)
+{
+    if (m_publication && m_undo && !picturesIn(event->mimeData()).isEmpty())
+        event->acceptProposedAction();
+    else
+        event->ignore();
+}
+
+void CanvasView::dropEvent(QDropEvent *event)
+{
+    const QStringList paths = picturesIn(event->mimeData());
+    if (paths.isEmpty() || !m_publication || !m_undo) {
+        event->ignore();
+        return;
+    }
+    event->acceptProposedAction();
+    dropPictures(paths, toPage(event->position()));
+}
+
+int CanvasView::dropPictures(const QStringList &paths, const QPointF &pagePoint)
+{
+    if (!m_publication || !m_undo || paths.isEmpty())
+        return 0;
+
+    const QString hit = objectAt(pagePoint);
+    const PageObject *over = hit.isEmpty() ? nullptr : m_publication->object(hit);
+    const bool intoFrame = over && !over->locked
+        && (over->type == ObjectType::Picture || over->type == ObjectType::Pdf);
+
+    m_undo->begin();
+    int placed = 0;
+    QStringList unplaced;
+    QStringList select;
+    QString error;
+    if (intoFrame && m_publication->pictureGrid(over->groupId)) {
+        // A grid's cell: the first picture into it, the rest into the empty
+        // cells after it, so dragging four photographs onto a 2 × 2 grid
+        // fills it.
+        placed = m_publication->fillPictureGrid(over->groupId, paths, hit, &unplaced);
+        select = {hit};
+    } else if (intoFrame) {
+        if (m_publication->setPictureSource(hit, paths.first(), false, &error)) {
+            placed = 1;
+            unplaced = paths.mid(1);
+            select = {hit};
+        }
+    } else {
+        // Nowhere to go but the page: each picture at its own size, from the
+        // point it was dropped, a little apart so none hides another.
+        QPointF at = pagePoint;
+        for (const QString &path : paths) {
+            QSize pixels;
+            if (!Pic::probe(path, &pixels, nullptr))
+                continue;
+            const QString id = m_publication->placePicture(
+                QRectF(at, placedPictureSize(pixels)), path, false, &error);
+            if (id.isEmpty())
+                continue;
+            select.append(id);
+            ++placed;
+            at += QPointF(18, 18);
+        }
+    }
+
+    if (placed == 0) {
+        m_undo->abandon();
+        Q_EMIT hint(error.isEmpty() ? QStringLiteral("That picture could not be placed.")
+                                    : error);
+        return 0;
+    }
+    m_undo->commit(placed == 1 ? QStringLiteral("Drop Picture")
+                               : QStringLiteral("Drop Pictures"));
+    m_undo->breakMerge();
+    setSelection(select);
+    if (!unplaced.isEmpty())
+        Q_EMIT hint(QStringLiteral("Placed %1; %2 picture%3 had no empty frame to go in.")
+                        .arg(placed)
+                        .arg(unplaced.size())
+                        .arg(unplaced.size() == 1 ? QString() : QStringLiteral("s")));
+    return placed;
 }

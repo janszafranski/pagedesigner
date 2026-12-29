@@ -3,10 +3,15 @@
 #include "doc/Publication.h"
 #include "doc/UndoStack.h"
 
+#include <QFileInfo>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
+
+#include <algorithm>
 
 using namespace Doc;
 
@@ -58,6 +63,8 @@ private Q_SLOTS:
     void everythingNewSurvivesAJsonRoundTrip();
     void resizingRefitsEveryPageAndMaster();
     void resizingToAnotherShapeCentresAndKeepsProportions();
+    void aPictureGridLaysItsCellsOutAndReflows();
+    void aPictureCollageSpansCellsAndSurvivesAFile();
 
     // --- P7: the structured content (parity F) ---
     void aTableOnAPageTakesItsOwnSize();
@@ -1130,6 +1137,193 @@ void TestModel::resizingToAnotherShapeCentresAndKeepsProportions()
         QVERIFY(qAbs(d.onMaster(d.folio).box.center().x() - size.width() / 2) < 0.5);
         QCOMPARE(d.p->setup().stockId, QString());
     }
+}
+
+namespace {
+
+/** The cells of grid @a groupId on the current page, in reading order. */
+QVector<PageObject> gridCells(const Publication &p, const QString &groupId)
+{
+    QVector<PageObject> out;
+    for (const PageObject &o : p.objects())
+        if (o.groupId == groupId && !o.gridCell.isNull())
+            out.append(o);
+    std::stable_sort(out.begin(), out.end(), [](const PageObject &a, const PageObject &b) {
+        return a.gridCell.y() != b.gridCell.y() ? a.gridCell.y() < b.gridCell.y()
+                                                : a.gridCell.x() < b.gridCell.x();
+    });
+    return out;
+}
+
+bool near(const QRectF &a, const QRectF &b)
+{
+    return qAbs(a.left() - b.left()) < 1e-6 && qAbs(a.top() - b.top()) < 1e-6
+        && qAbs(a.right() - b.right()) < 1e-6 && qAbs(a.bottom() - b.bottom()) < 1e-6;
+}
+
+} // namespace
+
+void TestModel::aPictureGridLaysItsCellsOutAndReflows()
+{
+    // JAN-1083: Insert ▸ Picture Grid. A 2 × 2 grid in a 410 × 310 box with a
+    // 10pt gap and a 5pt margin: each cell is (400 − 10) / 2 = 195 wide and
+    // (300 − 10) / 2 = 145 high.
+    Publication p;
+    UndoStack undo(&p);
+    const QRectF box(100, 100, 410, 310);
+    undo.begin();
+    const QString grid = p.insertPictureGrid(box, uniformPictureGrid(2, 2), 10, 5);
+    undo.commit(QStringLiteral("Insert Picture Grid"));
+    QVERIFY(!grid.isEmpty());
+    QVERIFY(p.pictureGrid(grid));
+    QCOMPARE(p.objectsInGroup(grid).size(), 4);
+    QVector<PageObject> cells = gridCells(p, grid);
+    QCOMPARE(cells.size(), 4);
+    for (const PageObject &c : cells)
+        QVERIFY(c.isEmptyPictureFrame());
+    QVERIFY(near(cells.at(0).box, QRectF(105, 105, 195, 145)));
+    QVERIFY(near(cells.at(1).box, QRectF(310, 105, 195, 145)));
+    QVERIFY(near(cells.at(2).box, QRectF(105, 260, 195, 145)));
+    QVERIFY(near(cells.at(3).box, QRectF(310, 260, 195, 145)));
+
+    // A picture dropped on the second cell fills it, cropped to it: the frame
+    // keeps the cell's size rather than taking the picture's shape, and the
+    // picture fills it. Two more go into the empty cells after it.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QStringList paths;
+    for (int i = 0; i < 4; ++i) {
+        QImage image(i % 2 ? 300 : 120, i % 2 ? 100 : 240, QImage::Format_RGB32);
+        image.fill(QColor::fromHsv(i * 80, 200, 200));
+        paths.append(dir.filePath(QStringLiteral("p%1.png").arg(i)));
+        QVERIFY(image.save(paths.last()));
+    }
+    QStringList unplaced;
+    undo.begin();
+    QCOMPARE(p.fillPictureGrid(grid, paths.mid(0, 3), cells.at(1).id, &unplaced), 3);
+    undo.commit(QStringLiteral("Drop Pictures"));
+    QVERIFY(unplaced.isEmpty());
+    cells = gridCells(p, grid);
+    QVERIFY(cells.at(0).isEmptyPictureFrame());
+    QCOMPARE(cells.at(1).source, QFileInfo(paths.at(0)).absoluteFilePath());
+    QCOMPARE(cells.at(2).source, QFileInfo(paths.at(1)).absoluteFilePath());
+    QCOMPARE(cells.at(3).source, QFileInfo(paths.at(2)).absoluteFilePath());
+    QVERIFY(near(cells.at(1).box, QRectF(310, 105, 195, 145)));
+    QCOMPARE(cells.at(1).picture.fit, Pic::Fit::ScaleToMaximum);
+    const QRectF shown = cells.at(1).contentRect(QSizeF(120, 240));
+    QVERIFY(shown.adjusted(-1e-6, -1e-6, 1e-6, 1e-6).contains(cells.at(1).box));
+    QVERIFY(shown.height() > cells.at(1).box.height() + 1); // cropped top and bottom
+    // The last picture goes into the one cell left, and a fifth has nowhere.
+    QCOMPARE(p.fillPictureGrid(grid, {paths.at(3), paths.at(0)}, QString(), &unplaced), 1);
+    QCOMPARE(unplaced, QStringList{paths.at(0)});
+    QCOMPARE(gridCells(p, grid).at(0).source, QFileInfo(paths.at(3)).absoluteFilePath());
+
+    // A pan inside a cell is the frame's own and survives a reflow.
+    PageObject panned = gridCells(p, grid).at(1);
+    panned.picture.pan = QPointF(0, 12);
+    p.updateObject(panned);
+
+    // Changing the gap reflows the cells inside the same outer edge.
+    undo.begin();
+    QVERIFY(p.setPictureGridSpacing(grid, 20, 5));
+    undo.commit(QStringLiteral("Picture Grid Gap"));
+    cells = gridCells(p, grid);
+    QCOMPARE(p.pictureGrid(grid)->gap, 20.0);
+    QVERIFY(near(cells.at(0).box, QRectF(105, 105, 190, 140)));
+    QVERIFY(near(cells.at(3).box, QRectF(315, 265, 190, 140)));
+    // The pan scales with the cell, as a resize scales it, so the same part
+    // of the picture stays in view.
+    QVERIFY(qAbs(cells.at(1).picture.pan.y() - 12.0 * 140 / 145) < 1e-6);
+    QCOMPARE(cells.at(1).source, QFileInfo(paths.at(0)).absoluteFilePath());
+
+    // One undo puts the gap back, and redo brings it again.
+    undo.undo();
+    QCOMPARE(p.pictureGrid(grid)->gap, 10.0);
+    QVERIFY(near(gridCells(p, grid).at(0).box, QRectF(105, 105, 195, 145)));
+    undo.redo();
+    QCOMPARE(p.pictureGrid(grid)->gap, 20.0);
+
+    // Moved, the grid reflows where it now is, not where it was made.
+    for (const QString &id : p.objectsInGroup(grid)) {
+        PageObject o = *p.object(id);
+        o.box.translate(-50, 30);
+        p.updateObject(o);
+    }
+    QVERIFY(p.setPictureGridSpacing(grid, 20, 0));
+    cells = gridCells(p, grid);
+    QVERIFY(near(cells.at(0).box, QRectF(50, 130, 195, 145)));
+    QVERIFY(near(cells.at(3).box, QRectF(265, 295, 195, 145)));
+
+    // Ungrouped, the cells are ordinary picture frames and keep their pictures.
+    const QStringList freed = p.ungroup(grid);
+    QCOMPARE(freed.size(), 4);
+    for (const QString &id : freed) {
+        QVERIFY(p.object(id)->gridCell.isNull());
+        QVERIFY(p.object(id)->groupId.isEmpty());
+    }
+    QVERIFY(!p.pictureGrid(grid));
+}
+
+void TestModel::aPictureCollageSpansCellsAndSurvivesAFile()
+{
+    // "Big picture left, two on the right": the big one is two columns' worth
+    // of three and both rows, the gap included.
+    const PictureGridLayout *layout = nullptr;
+    for (const PictureGridLayout &l : pictureGridCollages())
+        if (l.id == QLatin1String("feature-left-2"))
+            layout = &l;
+    QVERIFY(layout);
+    QCOMPARE(layout->cells.size(), 3);
+    QVERIFY(pictureGridCollages().size() >= 3);
+
+    Publication p;
+    const QString grid = p.insertPictureGrid(QRectF(0, 0, 310, 210), *layout, 10, 0);
+    QVector<PageObject> cells = gridCells(p, grid);
+    QCOMPARE(cells.size(), 3);
+    // 300 across shared 2:1 is 200 and 100; 200 down is 95 and 95.
+    QVERIFY(near(cells.at(0).box, QRectF(0, 0, 200, 210)));
+    QVERIFY(near(cells.at(1).box, QRectF(210, 0, 100, 100)));
+    QVERIFY(near(cells.at(2).box, QRectF(210, 110, 100, 100)));
+
+    // Every layout's cells tile its box with nothing overlapping.
+    for (const PictureGridLayout &l : pictureGridCollages()) {
+        PictureGrid g;
+        g.columns = l.columns;
+        g.rows = l.rows;
+        g.gap = 8;
+        const QVector<QRectF> rects = pictureGridRects(QRectF(0, 0, 600, 400), g, l.cells);
+        QCOMPARE(rects.size(), l.cells.size());
+        for (int i = 0; i < rects.size(); ++i) {
+            QVERIFY2(rects.at(i).width() > 50 && rects.at(i).height() > 50, qPrintable(l.id));
+            for (int j = i + 1; j < rects.size(); ++j)
+                QVERIFY2(!rects.at(i).intersects(rects.at(j)), qPrintable(l.id));
+        }
+    }
+
+    // Saved and read back: the grid, its spacing and each cell's slot.
+    Publication back;
+    QString error;
+    QVERIFY2(back.loadJson(p.toJson(), &error), qPrintable(error));
+    const PictureGrid *read = back.pictureGrid(grid);
+    QVERIFY(read);
+    QCOMPARE(read->columns, (QVector<double>{2, 1}));
+    QCOMPARE(read->rows, (QVector<double>{1, 1}));
+    QCOMPARE(read->gap, 10.0);
+    QCOMPARE(back.toJson(), p.toJson());
+    // And it still reflows after the round trip.
+    QVERIFY(back.setPictureGridSpacing(grid, 0, 0));
+    cells = gridCells(back, grid);
+    QVERIFY(near(cells.at(0).box, QRectF(0, 0, 206.6666666666667, 210)));
+    QVERIFY(near(cells.at(2).box, QRectF(206.6666666666667, 105, 103.3333333333333, 105)));
+
+    // A duplicated grid is a grid of its own: same slots, new group.
+    const QStringList copies = back.duplicateObjects(back.objectsInGroup(grid), QPointF(0, 300));
+    QCOMPARE(copies.size(), 3);
+    const QString copyGrid = back.object(copies.first())->groupId;
+    QVERIFY(!copyGrid.isEmpty() && copyGrid != grid);
+    QVERIFY(back.pictureGrid(copyGrid));
+    QVERIFY(back.setPictureGridSpacing(copyGrid, 20, 0));
+    QCOMPARE(gridCells(back, grid).at(0).box.width(), cells.at(0).box.width());
 }
 
 void TestModel::layoutGuidesComputeRowsAndColumns()

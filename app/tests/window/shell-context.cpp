@@ -85,6 +85,17 @@ void ContextInertCensusRow::theInertContextControlsAreTheOnesWeSaidTheyAre()
     visit(QStringLiteral("group"));
     w.action(QStringLiteral("arrange.ungroup"))->trigger();
 
+    // --- §9.40: a group that is a picture grid -----------------------------
+    {
+        const QString grid =
+            p->insertPictureGrid(QRectF(60, 300, 200, 100), Doc::uniformPictureGrid(1, 2), 6, 0);
+        canvas->setSelection(p->objectsInGroup(grid));
+        visit(QStringLiteral("picture-grid"));
+        for (const QString &cell : p->objectsInGroup(grid))
+            p->removeObject(cell);
+        canvas->clearSelection();
+    }
+
     // --- §9.34: Instant 3D, which replaces the bar while it is on ----------
     canvas->setSelection({a});
     auto *instant = w.findChild<QToolButton *>(QStringLiteral("attributesToolbar:Instant 3D"));
@@ -422,6 +433,7 @@ void ContextInertCensusRow::theInertContextControlsAreTheOnesWeSaidTheyAre()
         {QStringLiteral("connection-point"), {}},
         {QStringLiteral("hyperlink"), {}},
         {QStringLiteral("group"), {}},
+        {QStringLiteral("picture-grid"), {}},
         {QStringLiteral("instant-3d"), {}},
         // Delete Master is the other one that is NOT a gap: correctly guarded
         // `masters().size() <= 1`, and `visit()` reaches this row with a single

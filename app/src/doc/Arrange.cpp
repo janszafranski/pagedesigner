@@ -69,6 +69,8 @@ QJsonObject Group::toJson() const
         o[QStringLiteral("scaleLineWidths")] = false;
     if (!scaleText)
         o[QStringLiteral("scaleText")] = false;
+    if (grid.isOn())
+        o[QStringLiteral("grid")] = grid.toJson();
     return o;
 }
 
@@ -80,6 +82,7 @@ Group Group::fromJson(const QJsonObject &o)
     g.parentId = o.value(QStringLiteral("parent")).toString();
     g.scaleLineWidths = o.value(QStringLiteral("scaleLineWidths")).toBool(true);
     g.scaleText = o.value(QStringLiteral("scaleText")).toBool(true);
+    g.grid = PictureGrid::fromJson(o.value(QStringLiteral("grid")).toObject());
     return g;
 }
 
@@ -613,8 +616,11 @@ QStringList Publication::ungroup(const QString &groupId)
     QVector<PageObject> &objects = mutableObjects();
     QVector<Group> &groupList = mutableGroups();
     for (PageObject &o : objects) {
-        if (o.groupId == groupId)
+        if (o.groupId == groupId) {
             o.groupId = parent;
+            // Ungrouped, a cell is a picture frame like any other.
+            o.gridCell = QRect();
+        }
     }
     for (Group &other : groupList) {
         if (other.parentId == groupId)

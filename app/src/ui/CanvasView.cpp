@@ -79,6 +79,8 @@ CanvasView::CanvasView(QWidget *parent)
 {
     setFocusPolicy(Qt::StrongFocus);
     viewport()->setMouseTracking(true);
+    setAcceptDrops(true);
+    viewport()->setAcceptDrops(true);
     m_text = new TextEditor(this, this);
     connect(m_text, &TextEditor::changed, this, &CanvasView::textEditingChanged);
     setMinimumSize(Tokens::px(QStringLiteral("region-canvas-min-w"), 320),

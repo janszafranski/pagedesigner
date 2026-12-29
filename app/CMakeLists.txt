@@ -117,6 +117,7 @@ set(APP_SOURCES
     src/doc/AiLayout.cpp
     src/doc/AiLayout.h
     src/doc/Arrange.cpp
+    src/doc/PictureGrid.cpp
     src/doc/Resize.cpp
     src/doc/Colours.cpp
     src/doc/Content.cpp

@@ -11,6 +11,7 @@
 #include "../pic/Texture.h"
 #include "AssetPanels.h"
 #include "CanvasView.h"
+#include "Dialogs.h"
 #include "ImagesPanel.h"
 #include "PictureDialogs.h"
 #include "Render.h"
@@ -98,6 +99,7 @@ void MainWindow::connectPictureActions()
     wire(QStringLiteral("insert.picture.create-with-ai"),
          [this] { createPictureWithAiDialog(); });
     wire(QStringLiteral("insert.qr-code"), [this] { insertQrCode(); });
+    wire(QStringLiteral("insert.picture-grid"), [this] { insertPictureGrid(); });
     wire(QStringLiteral("edit.edit-in-cutout"), [this] { editInCutout(); });
     wire(QStringLiteral("edit.edit-in-photo-filters"), [this] { editInPhotoFilters(); });
     wire(QStringLiteral("edit.edit-in-paintcanvas"), [this] { editInPaintCanvas(); });
@@ -304,6 +306,42 @@ void MainWindow::insertQrCode()
     m_undo->commit(QStringLiteral("Insert QR Code"));
     m_undo->breakMerge();
     m_canvas->setSelection({id});
+}
+
+void MainWindow::insertPictureGrid()
+{
+    const QString id = Dialogs::pictureGrid(this, m_publication, m_undo);
+    if (id.isEmpty())
+        return;
+    m_canvas->setSelection(m_publication->objectsInGroup(id));
+    showHint(QStringLiteral("Drop a picture on a cell to fill it, or use Fill Cells for "
+                            "several. Double-click a cell to pan or zoom its picture."));
+}
+
+void MainWindow::fillPictureGrid(const QString &groupId)
+{
+    const QStringList paths = QFileDialog::getOpenFileNames(
+        this, QStringLiteral("Fill the grid's empty cells"),
+        Pic::sharedFolder(Pic::SharedFolder::Pictures), Pic::openFilter());
+    if (paths.isEmpty())
+        return;
+    QStringList unplaced;
+    m_undo->begin();
+    const int placed = m_publication->fillPictureGrid(groupId, paths, QString(), &unplaced);
+    if (placed > 0)
+        m_undo->commit(QStringLiteral("Fill Picture Grid"));
+    else
+        m_undo->abandon();
+    m_undo->breakMerge();
+    if (placed == 0)
+        showHint(QStringLiteral("Every cell of this grid already has a picture. Drop one on a "
+                                "cell to replace its picture."));
+    else if (!unplaced.isEmpty())
+        showHint(QStringLiteral("Filled %1 cell%2; %3 picture%4 had no empty cell to go in.")
+                     .arg(placed)
+                     .arg(placed == 1 ? QString() : QStringLiteral("s"))
+                     .arg(unplaced.size())
+                     .arg(unplaced.size() == 1 ? QString() : QStringLiteral("s")));
 }
 
 void MainWindow::autoFlowPictures()

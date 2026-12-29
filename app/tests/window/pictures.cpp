@@ -4,6 +4,11 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include <QDropEvent>
+#include <QFile>
+#include <QMimeData>
+#include <QUrl>
+
 namespace {
 
 /** A picture provider on the loopback interface, so that Create with AI can be
@@ -1541,6 +1546,143 @@ void SectionGPageRow::sectionGRendersItsOwnPage()
     QVERIFY2(QString::fromUtf8(process.readAllStandardOutput())
                  .startsWith(QStringLiteral("https://example.com/pagedesigner")),
              "the QR code on the rendered page has to scan");
+}
+
+// §14.45 Picture Grid and §9.40 (JAN-1083)
+class PictureGridRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void aPictureGridFillsFromDroppedFilesAndReflows();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(PictureGridRow, "pictures/PictureGridRow", 1390, 1);
+
+void PictureGridRow::aPictureGridFillsFromDroppedFilesAndReflows()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *p = w.publication();
+    CanvasView *canvas = w.canvas();
+
+    QAction *insert = w.action(QStringLiteral("insert.picture-grid"));
+    QVERIFY(insert);
+    QCOMPARE(insert->text(), QStringLiteral("Picture Grid…"));
+
+    // The dialog: the plain grid first, then the collages, each drawn.
+    QStringList offered;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("pictureGridDialog"));
+        QVERIFY(dialog);
+        auto *list = dialog->findChild<QListWidget *>(QStringLiteral("pictureGridLayouts"));
+        QVERIFY(list);
+        for (int i = 0; i < list->count(); ++i) {
+            offered << list->item(i)->text();
+            QVERIFY(!list->item(i)->icon().isNull());
+        }
+        QCOMPARE(list->currentRow(), 0);
+        dialog->findChild<QSpinBox *>(QStringLiteral("pictureGridRows"))->setValue(2);
+        dialog->findChild<QSpinBox *>(QStringLiteral("pictureGridColumns"))->setValue(2);
+        dialog->findChild<QDoubleSpinBox *>(QStringLiteral("pictureGridGap"))
+            ->setValue(Units::fromPoints(10, p->unit()));
+        dialog->accept();
+    });
+    insert->trigger();
+    QApplication::processEvents();
+    QCOMPARE(offered.size(), 1 + Doc::pictureGridCollages().size());
+    QCOMPARE(offered.first(), QStringLiteral("2 × 2 grid"));
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Insert Picture Grid"));
+
+    QVERIFY(!canvas->selection().isEmpty());
+    const QString grid = p->outermostGroup(canvas->selection().first());
+    QVERIFY(p->pictureGrid(grid));
+    QStringList cells = p->objectsInGroup(grid);
+    QCOMPARE(cells.size(), 4);
+    // The grid fills the page's margins.
+    QVERIFY(qAbs(p->boundsOf(cells).left() - p->setup().marginRect().left()) < 1e-6);
+    QVERIFY(qAbs(p->boundsOf(cells).right() - p->setup().marginRect().right()) < 1e-6);
+
+    // §9.40 is the bar, and it says what the selection is.
+    QApplication::processEvents();
+    QVERIFY(w.contextRowsBuilt().contains(QStringLiteral("picture-grid")));
+    auto *label = w.findChild<QLabel *>(QStringLiteral("context:Grid"));
+    QVERIFY(label);
+    QCOMPARE(label->text(), QStringLiteral("Picture grid of 4"));
+
+    // Picture files dropped from a file manager onto the second cell: a real
+    // drop event, through the viewport, as Qt delivers one.
+    const QString wide = testPicture(QStringLiteral("grid-wide.png"), 600, 200);
+    const QString tall = testPicture(QStringLiteral("grid-tall.png"), 200, 600);
+    const QString third = testPicture(QStringLiteral("grid-third.png"), 300, 300);
+    const PageObject second = *p->object(cells.at(1));
+    auto *mime = new QMimeData;
+    mime->setUrls({QUrl::fromLocalFile(wide), QUrl::fromLocalFile(tall),
+                   QUrl::fromLocalFile(third)});
+    const QPointF at = canvas->toViewport(second.box.center());
+    QDragEnterEvent enter(at.toPoint(), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(canvas->viewport(), &enter);
+    QVERIFY(enter.isAccepted());
+    QDropEvent drop(at, Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(canvas->viewport(), &drop);
+    QVERIFY(drop.isAccepted());
+    delete mime;
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Drop Pictures"));
+
+    const PageObject filled = *p->object(cells.at(1));
+    QCOMPARE(filled.source, QFileInfo(wide).absoluteFilePath());
+    QCOMPARE(filled.box, second.box); // fills the cell, does not take the picture's shape
+    QCOMPARE(filled.picture.fit, Pic::Fit::ScaleToMaximum);
+    QCOMPARE(p->object(cells.at(2))->source, QFileInfo(tall).absoluteFilePath());
+    QCOMPARE(p->object(cells.at(3))->source, QFileInfo(third).absoluteFilePath());
+    QVERIFY(p->object(cells.at(0))->isEmptyPictureFrame());
+
+    // The Gap on the bar reflows the cells inside the same outer edge, as one
+    // undo entry.
+    canvas->setSelection(cells);
+    QApplication::processEvents();
+    const QRectF edge = p->boundsOf(cells);
+    auto *gap = w.findChild<QDoubleSpinBox *>(QStringLiteral("context:Gap"));
+    QVERIFY(gap);
+    QVERIFY(qAbs(Units::pointsFrom(gap->value(), p->unit()) - 10) < 0.01);
+    gap->setValue(Units::fromPoints(30, p->unit()));
+    Q_EMIT gap->editingFinished();
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Picture Grid Gap"));
+    QVERIFY(qAbs(p->pictureGrid(grid)->gap - 30) < 0.01);
+    QVERIFY(qAbs(p->object(cells.at(1))->box.left() - p->object(cells.at(0))->box.right() - 30)
+            < 0.01);
+    const QRectF after = p->boundsOf(cells);
+    QVERIFY(qAbs(after.left() - edge.left()) < 1e-6 && qAbs(after.right() - edge.right()) < 1e-6);
+    QCOMPARE(p->object(cells.at(1))->source, QFileInfo(wide).absoluteFilePath());
+
+    // Saved and reopened: the grid, its gap and its pictures.
+    const QString path = m_dir.filePath(QStringLiteral("grid.pagc"));
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(path, p, &error), qPrintable(error));
+    Publication back;
+    QVERIFY(Doc::PagcFile::read(path, &back).ok);
+    QVERIFY(back.pictureGrid(grid));
+    QVERIFY(qAbs(back.pictureGrid(grid)->gap - 30) < 0.01);
+    QCOMPARE(back.objectsInGroup(grid).size(), 4);
+    QCOMPARE(back.object(cells.at(1))->source, QFileInfo(wide).absoluteFilePath());
+    QCOMPARE(back.object(cells.at(1))->box, p->object(cells.at(1))->box);
+
+    // And it exports: one page, with the three pictures in it.
+    const QString pdf = m_dir.filePath(QStringLiteral("grid.pdf"));
+    const Out::PdfResult result = Out::publishPdf(&back, Out::Job(), Out::PdfOptions(), pdf);
+    QVERIFY2(result.ok, qPrintable(result.error));
+    QCOMPARE(result.pages, 1);
+    QFile file(pdf);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll().count("/Subtype /Image") >= 3);
+
+    // Dropped on empty page, a picture is placed where it fell.
+    QCOMPARE(canvas->dropPictures({third}, QPointF(30, 30)), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Drop Picture"));
+    const PageObject *placed = p->object(canvas->selection().value(0));
+    QVERIFY(placed && placed->groupId.isEmpty());
+    QCOMPARE(placed->box.topLeft(), QPointF(30, 30));
 }
 
 #include "pictures.moc"

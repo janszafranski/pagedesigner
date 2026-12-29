@@ -172,14 +172,25 @@ Publication::ResizeResult Publication::resizePublication(const QSizeF &size,
                 + (g.orientation == Qt::Horizontal ? offset.y() : offset.x());
     };
 
+    // A picture grid's spacing is a length of the design like a line width,
+    // so its cells keep their proportions the next time it reflows.
+    const auto scaleGrids = [&](QVector<Group> &groups) {
+        for (Group &g : groups) {
+            g.grid.gap *= s;
+            g.grid.margin *= s;
+        }
+    };
+
     for (Page &page : m_pages) {
         refit(page.objects);
         moveGuides(page.guides);
+        scaleGrids(page.groups);
     }
     for (Master &master : m_masters) {
         refit(master.objects);
         refit(master.rightObjects);
         moveGuides(master.guides);
+        scaleGrids(master.groups);
     }
     // A story is scaled once however many frames show it.
     for (const QString &id : std::as_const(stories)) {

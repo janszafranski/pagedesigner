@@ -439,6 +439,11 @@ private:
      *  in are this one method, because they are one feature. */
     void createPictureWithAiDialog();
     void insertQrCode();
+    /** Insert ▸ Picture Grid… (§14.45, JAN-1083). */
+    void insertPictureGrid();
+    /** §9.40's Fill Cells: choose several files and put them into the grid's
+     *  empty cells in reading order. */
+    void fillPictureGrid(const QString &groupId);
     /** §9.16's AutoFlow Pictures: choose several files and fill the empty
      *  frames with them. */
     void autoFlowPictures();
