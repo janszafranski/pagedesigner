@@ -145,6 +145,12 @@ void paintMasterObjects(QPainter &p, const Doc::Publication *publication,
  *  thumbnail. */
 QImage thumbnail(const Doc::Publication *publication, int pageIndex, const QSize &size);
 
+/** Page @a pageIndex as the audience sees it in View ▸ Present (JAN-1089):
+ *  the largest image of the page that fits @a size, in the page's own
+ *  proportions, with nothing that is only on the screen — no frame edges, no
+ *  overflow marks, no border round the paper. */
+QImage slide(const Doc::Publication *publication, int pageIndex, const QSize &size);
+
 /** Master @a masterId drawn to fit @a size. */
 QImage masterThumbnail(const Doc::Publication *publication, const QString &masterId,
                        const QSize &size);

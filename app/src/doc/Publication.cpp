@@ -1460,6 +1460,14 @@ void Publication::setPageTitle(int index, const QString &title)
     Q_EMIT structureChanged();
 }
 
+void Publication::setPageNotes(int index, const QString &notes)
+{
+    if (index < 0 || index >= m_pages.size() || m_pages.at(index).notes == notes)
+        return;
+    m_pages[index].notes = notes;
+    touch();
+}
+
 void Publication::setPageMaster(int index, const QString &masterId)
 {
     assignMaster({index}, masterId);
@@ -2742,6 +2750,8 @@ QJsonObject Publication::toJson() const
             o[QStringLiteral("groups")] = groupArray(p.groups);
         if (p.section.start)
             o[QStringLiteral("section")] = p.section.toJson();
+        if (!p.notes.isEmpty())
+            o[QStringLiteral("notes")] = p.notes;
         pages.append(o);
     }
     root[QStringLiteral("pages")] = pages;
@@ -2902,6 +2912,7 @@ bool Publication::loadJson(const QJsonObject &root, QString *error)
             p.id = newId();
         p.title = o.value(QStringLiteral("title")).toString(
             QStringLiteral("Page %1").arg(m_pages.size() + 1));
+        p.notes = o.value(QStringLiteral("notes")).toString();
         p.masterIds = stringList(o.value(QStringLiteral("masters")));
         if (p.masterIds.isEmpty()) {
             const QString one = o.value(QStringLiteral("master")).toString();

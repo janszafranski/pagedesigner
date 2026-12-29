@@ -103,6 +103,8 @@ private Q_SLOTS:
     void curvedTextIsTheSameInThePdfAndAfterReopening();
     void aTaggedPdfCarriesItsStructureInReadingOrder();
     void aPasswordProtectedPdfCannotBeReadWithoutIt();
+    // --------------------------------------------- speaker notes (JAN-1089)
+    void speakerNotesAreNeverPrintedOrPublished();
 
     // ------------------------------------------- the other ways out
     void aZipRoundTripsThroughItsOwnReader();
@@ -2781,6 +2783,87 @@ void TestPublish::aPasswordProtectedPdfCannotBeReadWithoutIt()
     QVERIFY(!refused.ok);
     QVERIFY(refused.error.contains(QStringLiteral("PDF/X")));
     QVERIFY(!QFileInfo::exists(press));
+}
+
+void TestPublish::speakerNotesAreNeverPrintedOrPublished()
+{
+    // A page with words on it and notes under it. The notes must not reach
+    // the printer, the PDF or a picture; the words must, or the test is not
+    // looking at the right thing.
+    std::unique_ptr<Publication> p(cleanPublication());
+    PageObject title;
+    title.type = ObjectType::ArtisticText;
+    title.box = QRectF(40, 40, 400, 60);
+    title.text = QStringLiteral("Winter Fair");
+    p->addObject(title);
+
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const Out::Job job;
+    const QVector<Out::Sheet> sheets = Out::sheets(p.get(), job);
+    QCOMPARE(sheets.size(), 1);
+    const QImage before = renderSheet(p.get(), job, sheets.first(), 2.0);
+    const QString pdfBefore = dir.filePath(QStringLiteral("before.pdf"));
+    QVERIFY(Out::publishPdf(p.get(), job, Out::PdfOptions::forProfile(Out::PdfProfile::Standard),
+                            pdfBefore).ok);
+
+    const QString notes = QStringLiteral("SPEAKERNOTE remember to thank the volunteers");
+    p->setPageNotes(0, notes);
+    QCOMPARE(p->page(0).notes, notes);
+
+    // Print: Out::paintSheet() is what the printer is handed, and the page it
+    // draws is the same to the pixel with notes as without.
+    QCOMPARE(renderSheet(p.get(), job, Out::sheets(p.get(), job).first(), 2.0), before);
+
+    // PDF: the notes are not in the file's text, nor anywhere in its bytes
+    // (the title, the XMP, an annotation) — looked for again with every
+    // stream decompressed when qpdf is here to do it. The page itself is
+    // inked, and draws the same as it did before it had notes. (Its own
+    // words are outlines, not text — PdfDevice.h — so they cannot be looked
+    // for the same way.)
+    const QString pdf = dir.filePath(QStringLiteral("notes.pdf"));
+    const Out::PdfResult made =
+        Out::publishPdf(p.get(), job, Out::PdfOptions::forProfile(Out::PdfProfile::Standard), pdf);
+    QVERIFY2(made.ok, qPrintable(made.error));
+    QPdfDocument document;
+    QCOMPARE(document.load(pdf), QPdfDocument::Error::None);
+    QVERIFY(!document.getAllText(0).text().contains(QStringLiteral("SPEAKERNOTE")));
+    QFile raw(pdf);
+    QVERIFY(raw.open(QIODevice::ReadOnly));
+    const QByteArray bytes = raw.readAll();
+    QVERIFY(!bytes.contains("SPEAKERNOTE"));
+    QVERIFY(!bytes.contains("volunteers"));
+    const QString qpdf = QStandardPaths::findExecutable(QStringLiteral("qpdf"));
+    if (!qpdf.isEmpty()) {
+        const QString expanded = pdf + QStringLiteral(".qdf");
+        QProcess process;
+        process.start(qpdf, {QStringLiteral("--qdf"), QStringLiteral("--object-streams=disable"),
+                             pdf, expanded});
+        QVERIFY(process.waitForFinished(30000));
+        QFile file(expanded);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray all = file.readAll();
+        QVERIFY(all.size() > bytes.size());
+        QVERIFY(!all.contains("SPEAKERNOTE"));
+        QVERIFY(!all.contains("volunteers"));
+    }
+    const QImage page = document.render(0, QSize(300, 420));
+    QVERIFY(inkedPixels(page.convertToFormat(QImage::Format_RGB32)) > 50);
+    QPdfDocument plain;
+    QCOMPARE(plain.load(pdfBefore), QPdfDocument::Error::None);
+    QCOMPARE(page, plain.render(0, QSize(300, 420)));
+
+    // A picture of the page.
+    Out::PictureRequest request;
+    request.format = QStringLiteral("png");
+    request.sizeBy = Out::SizeBy::Scale;
+    request.scale = 100;
+    const QString png = dir.filePath(QStringLiteral("page.png"));
+    QVERIFY(Out::exportPicture(p.get(), request, png).ok);
+    p->setPageNotes(0, QString());
+    const QString pngPlain = dir.filePath(QStringLiteral("plain.png"));
+    QVERIFY(Out::exportPicture(p.get(), request, pngPlain).ok);
+    QCOMPARE(QImage(png), QImage(pngPlain));
 }
 
 QTEST_MAIN(TestPublish)

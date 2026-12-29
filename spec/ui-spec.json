@@ -1016,7 +1016,19 @@
           "shortcut": null
         },
         {
+          "kind": "item",
+          "label": "Page Notes",
+          "id": "page-notes",
+          "shortcut": null
+        },
+        {
           "kind": "sep"
+        },
+        {
+          "kind": "item",
+          "label": "Present",
+          "id": "present",
+          "shortcut": "Shift+F5"
         },
         {
           "kind": "item",
@@ -14314,6 +14326,13 @@
     },
     {
       "section": "14.46",
+      "window": "Present and the presenter window",
+      "openedFrom": "View menu",
+      "phase": "M",
+      "shape": "the publication's pages one at a time, full screen, from the page on the canvas (JAN-1089). With a second screen the audience's screen shows only the page, and the screen the window is on shows the presenter window: this page large, the next page beside it, this page's speaker notes under that, *Page n of N*, the time since the show started (with Reset Timer), the clock, Previous, Next and End Show. With one screen the page fills it and N lays the notes over the foot of the page and takes them off again. Right, Down, Page Down, Space, Return and a click go forward; Left, Up, Page Up, Backspace and a right-click go back; Home and End go to the first and last page; after the last page comes a black end slide; Esc ends the show and leaves the window on the page it ended on. The notes are the **Notes** field under the canvas (View ▸ Page Notes shows and hides it): one per page, kept in the `.pagc` file, one undo step per run of typing, and never drawn — not on a PDF, a print, a picture or an e-book"
+    },
+    {
+      "section": "14.46",
       "window": "Alt Text",
       "openedFrom": "Format menu, right-click an object, §14.7",
       "phase": "M",
@@ -14321,7 +14340,7 @@
     }
   ],
   "counts": {
-    "menuItems": 321,
+    "menuItems": 323,
     "contextToolbars": 40,
     "contextControls": 475,
     "toolsRailSlots": 19,

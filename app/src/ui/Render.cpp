@@ -1082,6 +1082,33 @@ QImage thumbnail(const Doc::Publication *publication, int pageIndex, const QSize
     });
 }
 
+QImage slide(const Doc::Publication *publication, int pageIndex, const QSize &size)
+{
+    if (!publication || size.isEmpty() || pageIndex < 0 || pageIndex >= publication->pageCount())
+        return {};
+    const Doc::PageSetup setup = publication->setup();
+    if (setup.width <= 0 || setup.height <= 0)
+        return {};
+    const double scale = qMin(size.width() / setup.width, size.height() / setup.height);
+    const QSize paper(qMax(1, qRound(setup.width * scale)), qMax(1, qRound(setup.height * scale)));
+
+    QImage image(paper, QImage::Format_ARGB32_Premultiplied);
+    // A slide is paper, whatever the theme calls the page on the canvas.
+    image.fill(Qt::white);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setRenderHint(QPainter::TextAntialiasing, true);
+    p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+    p.setClipRect(QRect(QPoint(), paper));
+    Options o;
+    o.scale = scale;
+    o.pageIndex = pageIndex;
+    o.frameEdges = false;
+    o.flowIndicators = false;
+    paintPage(p, publication, pageIndex, o);
+    return image;
+}
+
 QImage masterThumbnail(const Doc::Publication *publication, const QString &masterId,
                        const QSize &size)
 {

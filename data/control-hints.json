@@ -884,6 +884,8 @@
     "view.facing-pages": "Show left and right pages together, as a spread",
     "view.formatting-marks": "Show spaces, tabs and paragraph ends as symbols",
     "view.frame-edges": "Outline text and picture frames, so an empty one can be seen",
+    "view.present": "Show the pages full screen, one at a time, with your notes, the next page and a timer on your own screen",
+    "view.page-notes": "Show or hide the Notes field under the page, for what you want to say when you present it",
     "view.full-screen": "Fill the screen with the page, hiding the window's own chrome",
     "view.hint-bar": "Show the line along the bottom that says what the current tool does",
     "view.margin-guides": "Show the margins set in Publication Setup",

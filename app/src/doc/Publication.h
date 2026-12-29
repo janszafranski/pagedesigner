@@ -711,6 +711,10 @@ struct Page
     QVector<Layer> layers;
     QVector<Group> groups;
     Section section;
+    /** Speaker notes (JAN-1089): what the presenter window shows beside the
+     *  page during View ▸ Present. Kept in the file and never drawn — no
+     *  renderer reads it, so it cannot reach a PDF, a print or a picture. */
+    QString notes;
 
     /** The first master, which is "the" master in every place that needs one
      *  name — the status bar, the Pages panel's badge. */
@@ -814,6 +818,9 @@ public:
     /** Move page @a from to position @a to — the Pages panel's drag. */
     void movePage(int from, int to);
     void setPageTitle(int index, const QString &title);
+    /** Page @a index's speaker notes. Emits `changed()` and nothing about the
+     *  structure: the Pages panel has nothing to redraw for a note. */
+    void setPageNotes(int index, const QString &notes);
     /** Replace page @a index's masters with @a masterId alone. An empty id
      *  leaves the page with none. */
     void setPageMaster(int index, const QString &masterId);
