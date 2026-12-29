@@ -111,7 +111,7 @@ int main(int argc, char *argv[])
     const int fonts = App::Fonts::loadBundled();
     int failed = 0;
     QJsonObject catalogue;
-    catalogue[QStringLiteral("version")] = App::Build::versionWithVariant();
+    catalogue[QStringLiteral("version")] = QStringLiteral(PAGEDESIGNER_VERSION);
 
     // --- design templates, each in its own colours -----------------------
     QJsonArray templates;

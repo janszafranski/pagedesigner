@@ -78,7 +78,7 @@ QLabel *banner(QWidget *parent)
     // some other way — and it is Jan's own banner from the app this one
     // replaces, the same image in both, so the marker is the only thing that
     // tells a screen-reader user which of the two opened (JAN-474).
-    label->setAccessibleName(App::Build::displayName());
+    label->setAccessibleName(App::Build::plainName());
     return label;
 }
 
@@ -222,7 +222,7 @@ StartupAssistant::StartupAssistant(QWidget *parent, const QStringList &recentFil
     // apps open one, so this window says which (JAN-474). The wordmark below
     // is left alone: it is a picture, and what it should say is a design
     // question rather than this one.
-    setWindowTitle(App::Build::displayName());
+    setWindowTitle(App::Build::plainName());
     // §14.1 calls it full-window. A dialog that opens at the size of the
     // window behind it is the same thing without taking the window away.
     //

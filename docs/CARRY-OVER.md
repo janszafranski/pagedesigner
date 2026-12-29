@@ -410,16 +410,18 @@ aborted on SIGABRT before printing anything. There was no way, from a window
 or from a shell, to answer "which one is open?" — and it is Jan's own
 double-click that decides, so the answer was not guessable either.
 
-So the display name carries a variant marker and the organisation and
-application do not change. They are different questions: `justapagecreator`
-and `PAGEdesigner` address a file, and §4 is why they must not move;
-`QGuiApplication::setApplicationDisplayName` addresses a reader.
-`app/src/app/Build.h` owns all four strings — window title, About box,
-`--version`, `--help` banner — so they cannot drift apart, and
-`install.sh`'s `LABEL_REBUILD` is where the `(rebuild)` wording comes from:
-the window is saying what the menu entry already said.
+So for a while the display name carried a variant marker, and the
+organisation and application did not change. They are different questions:
+`justapagecreator` and `PAGEdesigner` address a file, and §4 is why they must
+not move; `QGuiApplication::setApplicationDisplayName` addresses a reader.
 
-Two things that deliberately did **not** take the marker:
+The marker came off on 29 December 2026 (JAN-1114): the Python entry is hidden,
+this is the only PAGEdesigner Jan opens, and he asked for the suffix to go
+everywhere. `app/src/app/Build.h` still owns the name for the window title,
+About box and `--help` banner, and `install.sh`'s `LABEL` is the same string,
+so the window and the menu entry cannot drift apart.
+
+Two things that never took the marker:
 
 - **Producer strings in output.** `doc/PagcFile.cpp`'s `kAppName`, the EPS
   `%%Creator`, the PDF profile descriptions, the iCalendar `PRODID`, the

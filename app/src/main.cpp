@@ -43,17 +43,16 @@ namespace {
  *  preferences and recent files still on disk and no longer found, so they do
  *  not change. See docs/CARRY-OVER.md §4.
  *
- *  The *display* name is a different question from those two, and the answer
- *  moved: it carries the variant marker, because the Python app answers to the
- *  bare name too and a window that cannot be told apart from it cannot be
- *  reported on (JAN-474, app/src/app/Build.h). The organisation and the
+ *  The *display* name is a different question from those two: it is the
+ *  product name from app/src/app/Build.h, which once carried a "rebuild"
+ *  marker (JAN-474) and no longer does (JAN-1114). The organisation and the
  *  application are unchanged — they address a file, not a reader. */
 void identify()
 {
     QCoreApplication::setOrganizationName(QStringLiteral("justapagecreator"));
     QCoreApplication::setApplicationName(QStringLiteral("PAGEdesigner"));
-    QGuiApplication::setApplicationDisplayName(App::Build::displayName());
-    QCoreApplication::setApplicationVersion(App::Build::versionWithVariant());
+    QGuiApplication::setApplicationDisplayName(App::Build::plainName());
+    QCoreApplication::setApplicationVersion(QStringLiteral(PAGEDESIGNER_VERSION));
     QGuiApplication::setDesktopFileName(QStringLiteral("pagedesigner"));
 }
 
@@ -154,7 +153,7 @@ int main(int argc, char *argv[])
     // asks which build they have, and on this machine it is the quicker one
     // because the Python app ignores both options and simply opens a window.
     parser.setApplicationDescription(
-        App::Build::displayName() + QStringLiteral(" — desktop publishing. ")
+        App::Build::plainName() + QStringLiteral(" — desktop publishing. ")
         + App::Build::variant() + QStringLiteral("."));
     parser.addHelpOption();
     parser.addVersionOption();

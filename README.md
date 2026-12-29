@@ -333,9 +333,9 @@ Or, the supported way, which puts it where your desktop session will find it:
 ```sh
 cmake -S . -B build
 flock /var/tmp/paperclip-build.lock cmake --build build -j2
-./install.sh                # install or upgrade, as "… PAGEdesigner (rebuild)"
-./install.sh --replace      # take the plain name over from the Python build
-./install.sh --restore      # give it back
+./install.sh                # install or upgrade, as "just a... PAGEdesigner"
+./install.sh --replace      # the same, and hide the Python build's menu entry
+./install.sh --restore      # show the Python build's entry again
 ./install.sh --where        # print the destinations, and where each came from
 ./install.sh --check        # does the install match this checkout, and is it
                             # where your session looks?
@@ -393,12 +393,14 @@ environment for itself where the caller has given it none
 that proves it still does — every test binary, with the variables stripped and
 no display, asked to list its cases.
 
-**The name.** "just a... PAGEdesigner" is already in Jan's menu, pointing at the
-Python build. Two entries with one name is worse than no entry at all, so this
-one installs as *"(rebuild)"* and leaves the Python one exactly as it is until
-told otherwise. `--replace` takes the name and **hides** the Python entry rather
-than deleting it — it belongs to another repository — and `--restore` puts it
-back. `--check` measures the collision rather than trusting it.
+**The name.** "just a... PAGEdesigner" — the same name the Python build's entry
+carries. A plain install never touches that entry. Two entries with one name is
+worse than no entry at all, so the install warns when the Python one is still
+showing; `--replace` **hides** it rather than deleting it — it belongs to
+another repository — and `--restore` puts it back. `--check` measures the
+collision rather than trusting it. (Until JAN-1114 the default install added a
+suffix to keep the two apart; the Python entry is hidden now, and Jan asked
+for the suffix to go.)
 
 The destinations are resolved from the desktop **session's** environment and
 never from the shell the installer runs in, by the collection's own

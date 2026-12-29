@@ -27,34 +27,26 @@ class WindowTitleRow : public WindowTest
     Q_OBJECT
 
 private Q_SLOTS:
-    void theTitleSaysWhichOfTheTwoPagedesignersThisIs();
+    void theTitleNamesTheApplicationAndNothingElse();
 };
 
 PAGEDESIGNER_WINDOW_ROW_GROUP(WindowTitleRow, "shell-chrome/WindowTitleRow", 110, 1);
 
-void WindowTitleRow::theTitleSaysWhichOfTheTwoPagedesignersThisIs()
+void WindowTitleRow::theTitleNamesTheApplicationAndNothingElse()
 {
-    // Jan has two installed applications whose menu entries, icons, mime
-    // family and settings file all say "just a... PAGEdesigner". Measured
-    // 11 December 2026: their window titles did too, character for character
-    // apart from where each put the modified marker. So "it looks like the old
-    // one" could not be answered, and his own documents still open the Python
-    // one (JAN-474).
-    //
-    // The assertion is therefore about being *distinguishable*, not about a
-    // particular word: the title has to carry something the bare name does
-    // not.
+    // The title once carried a "rebuild" marker to tell this build from the
+    // Python one, which answered to the same name (JAN-474). The Python entry
+    // is hidden now and this is the only PAGEdesigner, and Jan asked for the
+    // marker to go everywhere (JAN-1114) — so the title ends in the plain name
+    // and nothing after it.
     MainWindow w;
     const QString title = w.windowTitle();
 
-    QVERIFY2(title.contains(App::Build::plainName()),
-             qPrintable(QStringLiteral("the title stopped naming the application: %1")
+    QVERIFY2(title.endsWith(QStringLiteral(" — ") + App::Build::plainName()),
+             qPrintable(QStringLiteral("the title does not end in the application's name: %1")
                             .arg(title)));
-    QVERIFY2(App::Build::displayName() != App::Build::plainName(),
-             "the display name no longer distinguishes this build from the Python one");
-    QVERIFY2(title.contains(App::Build::displayName()),
-             qPrintable(QStringLiteral("the title does not say which build this is: %1")
-                            .arg(title)));
+    QVERIFY2(!title.contains(QStringLiteral("rebuild"), Qt::CaseInsensitive),
+             qPrintable(QStringLiteral("the title still says \"rebuild\": %1").arg(title)));
 }
 
 // §4: the menu bar

@@ -221,7 +221,7 @@ private:
 
 QString title(Guide guide)
 {
-    return QStringLiteral("%1 — %2").arg(App::Build::displayName(),
+    return QStringLiteral("%1 — %2").arg(App::Build::plainName(),
                                          App::Collection::guideTitle(guide));
 }
 

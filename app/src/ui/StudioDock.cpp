@@ -316,7 +316,7 @@ PanelBanner::PanelBanner(QWidget *parent)
     setFocusPolicy(Qt::TabFocus);
     // The picture carries the name, so a screen reader is told it — and the
     // strip says it in words, so the name is the same either way.
-    setAccessibleName(App::Build::displayName());
+    setAccessibleName(App::Build::plainName());
     syncHint();
     // White on a dark banner, near-black on a light one, judged where the name
     // starts on the strip.
@@ -395,7 +395,7 @@ void PanelBanner::paintEvent(QPaintEvent *)
         p.setPen(stripTextColor());
         const int pad = tk("space-3", 6);
         p.drawText(r.adjusted(pad, 0, -pad, 0), Qt::AlignLeft | Qt::AlignVCenter,
-                   fontMetrics().elidedText(App::Build::displayName(), Qt::ElideRight,
+                   fontMetrics().elidedText(App::Build::plainName(), Qt::ElideRight,
                                             r.width() - 2 * pad));
     } else if (!m_scaled.isNull()) {
         const QSizeF shown = m_scaled.deviceIndependentSize();

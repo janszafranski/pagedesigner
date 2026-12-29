@@ -1643,13 +1643,13 @@ void StudioGroupRow::aClickFoldsTheBannerToOneLineOfTheAppNameAndBack()
 
     QCOMPARE(banner->cursor().shape(), Qt::PointingHandCursor);
     QCOMPARE(banner->toolTip(), QStringLiteral("Click to shrink banner"));
-    QCOMPARE(banner->accessibleName(), App::Build::displayName());
+    QCOMPARE(banner->accessibleName(), App::Build::plainName());
 
     QTest::mouseClick(banner, Qt::LeftButton, {}, banner->rect().center());
     QApplication::processEvents();
     QVERIFY(banner->isCollapsed());
     QCOMPARE(banner->toolTip(), QStringLiteral("Click to show banner"));
-    QCOMPARE(banner->accessibleName(), App::Build::displayName());
+    QCOMPARE(banner->accessibleName(), App::Build::plainName());
 
     // One line of text high.
     const QFontMetrics fm = banner->fontMetrics();

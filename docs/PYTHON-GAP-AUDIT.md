@@ -1012,7 +1012,7 @@ than fixed quietly: a `.ppp` still double-clicks into the retired app, because
 would land somewhere `--restore` does not read; and `install.sh --check`
 reports one false problem after a `--replace`, because it builds its reference
 by re-invoking itself with no arguments and so compares the plain name against
-the `(rebuild)` one.
+the suffixed one (fixed by JAN-314; the suffix itself is gone since JAN-1114).
 
 ### 8.2 Jan's verdict, and the build he is actually running
 

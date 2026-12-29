@@ -157,56 +157,67 @@ assert_action_intact "the default install"
 ok "the desktop action still offers \"New Publication\", running the installed command"
 
 # --- the name collision --------------------------------------------------
-# "just a... PAGEdesigner" is already in Jan's menu, pointing at the Python
-# build. Two entries with one name is worse than no entry at all, so by default
-# this one is labelled and the Python one is left alone.
-grep -q '^Name=just a\.\.\. PAGEdesigner (rebuild)$' \
+# The entry is the plain name — no "rebuild" suffix or any other (JAN-1114).
+grep -q '^Name=just a\.\.\. PAGEdesigner$' \
     "$WORK/share/applications/pagedesigner.desktop" \
-    || fail "the default install does not distinguish itself from the Python build"
+    || fail "the default install is not labelled with the plain name"
+grep -qi 'rebuild' "$WORK/share/applications/pagedesigner.desktop" \
+    && fail "the default install's menu entry still says \"rebuild\""
 
-# A Python entry under the name, as Jan's machine has.
-cat > "$WORK/share/applications/pagecreator.desktop" <<'ENTRY'
+# A Python entry under the same name, still showing. Two entries with one name
+# is worse than no entry at all, so the install says so — but a plain install
+# never touches another repository's file.
+PY="$WORK/share/applications/pagecreator.desktop"
+cat > "$PY" <<'ENTRY'
 [Desktop Entry]
 Type=Application
 Name=just a... PAGEdesigner
 Exec=pagecreator %f
 ENTRY
-# --check must not complain while the two names differ.
-PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" --check \
-    >"$WORK/check-name.log" 2>&1 || { cat "$WORK/check-name.log" >&2; fail "--check objected to a labelled install beside the Python build"; }
+cp "$PY" "$WORK/pagecreator.orig"
+PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" \
+    >"$WORK/install-beside.log" 2>&1 || { cat "$WORK/install-beside.log" >&2; fail "the default install failed beside the Python entry"; }
+cmp -s "$PY" "$WORK/pagecreator.orig" || fail "the default install changed the Python entry"
+grep -q 'showing under the same name' "$WORK/install-beside.log" \
+    || { cat "$WORK/install-beside.log" >&2; fail "the default install did not warn about the second entry"; }
+ok "a default install leaves the Python entry alone, and warns that it is showing"
 
-# --replace takes the name over and *hides* the Python entry rather than
-# deleting it: it is another repository's file.
-PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" --replace \
-    >"$WORK/replace.log" 2>&1 || { cat "$WORK/replace.log" >&2; fail "--replace failed"; }
-grep -q '^Name=just a\.\.\. PAGEdesigner$' \
-    "$WORK/share/applications/pagedesigner.desktop" \
-    || fail "--replace did not take the plain name"
-# The mode decides the entry's label, and the label is what used to leak into
-# the action, so the action is checked in this mode too (JAN-320).
-assert_action_intact "--replace"
-grep -q '^NoDisplay=true$' "$WORK/share/applications/pagecreator.desktop" \
-    || fail "--replace did not hide the Python entry"
-grep -q '^Exec=pagecreator' "$WORK/share/applications/pagecreator.desktop" \
-    || fail "--replace damaged the Python entry instead of hiding it"
-ok "--replace takes the name and hides the Python entry rather than deleting it"
-
-# --restore puts it back.
-bash "$SRC/install.sh" --restore >"$WORK/restore.log" 2>&1 || fail "--restore failed"
-grep -q '^NoDisplay=true$' "$WORK/share/applications/pagecreator.desktop" \
-    && fail "--restore left the Python entry hidden"
-ok "--restore shows the Python entry again"
-
-# And now the two names *do* collide, which is what --check has to notice.
-if PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" --replace --check \
+if PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" --check \
         >"$WORK/check-collide.log" 2>&1; then
     fail "--check passed with two menu entries of the same name"
 fi
 grep -q 'two entries called' "$WORK/check-collide.log" \
     || { cat "$WORK/check-collide.log" >&2; fail "--check did not name the collision"; }
 ok "--check notices two menu entries with one name"
-rm -f "$WORK/share/applications/pagecreator.desktop"
-# Back to the labelled install for the checks that follow.
+
+# --replace *hides* the Python entry rather than deleting it: it is another
+# repository's file.
+PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" --replace \
+    >"$WORK/replace.log" 2>&1 || { cat "$WORK/replace.log" >&2; fail "--replace failed"; }
+grep -q '^Name=just a\.\.\. PAGEdesigner$' \
+    "$WORK/share/applications/pagedesigner.desktop" \
+    || fail "--replace did not write the plain name"
+# The label is what used to leak into the action, so the action is checked in
+# this mode too (JAN-320).
+assert_action_intact "--replace"
+grep -q '^NoDisplay=true$' "$PY" || fail "--replace did not hide the Python entry"
+grep -q '^Exec=pagecreator' "$PY" || fail "--replace damaged the Python entry instead of hiding it"
+ok "--replace hides the Python entry rather than deleting it"
+
+# A plain install afterwards must not un-hide it — that is Jan's machine today.
+cp "$PY" "$WORK/pagecreator.hidden"
+PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" >/dev/null 2>&1 \
+    || fail "the default install failed beside a hidden Python entry"
+cmp -s "$PY" "$WORK/pagecreator.hidden" || fail "the default install changed the hidden Python entry"
+PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" --check \
+    >"$WORK/check-hidden.log" 2>&1 || { cat "$WORK/check-hidden.log" >&2; fail "--check objected beside a hidden Python entry"; }
+ok "a default install keeps the Python entry hidden, and --check is clean"
+
+# --restore puts it back.
+bash "$SRC/install.sh" --restore >"$WORK/restore.log" 2>&1 || fail "--restore failed"
+grep -q '^NoDisplay=true$' "$PY" && fail "--restore left the Python entry hidden"
+ok "--restore shows the Python entry again"
+rm -f "$PY"
 PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" >/dev/null 2>&1
 
 # And the installed binary agrees about where its settings go — the question
@@ -237,17 +248,12 @@ ok "--check notices a changed file and names it"
 
 # ------------------------------------------------- --check in both modes (JAN-314)
 #
-# The mode decides the menu entry's `Name`, and the entry is one of the files
-# --check compares. A --check that always built its reference without
-# `--replace` therefore reported exactly one problem against a `--replace`
-# install — the mode Jan installs in — every time, and the fix it suggested
-# would have renamed the entry back. So: clean in the mode Jan installs in, and
-# still loud about a genuinely stale entry in both.
-#
-# Every install and every --check here is a whole real install, which is why
-# this section only spends one on a case no other case reaches: a clean default
-# install is already checked above, and a foreign `Name` is only worth testing
-# against the bare spelling, which is the one that reads the `Name`.
+# A --check that built its reference in the wrong mode reported a problem
+# against every `--replace` install — the mode Jan installs in — and suggested
+# a fix that undid it. Both modes write the same entry since JAN-1114, and
+# --check reads the mode off the Python entry this script hid; so: clean in the
+# mode Jan installs in, and still loud about a genuinely stale entry in both,
+# with the fix in the mode that is installed.
 install_as() { # install_as [--replace]
     PAGEDESIGNER_COLLECTION="$WORK/no-collection" bash "$SRC/install.sh" "$@" \
         >"$WORK/install-mode.log" 2>&1 \
@@ -260,6 +266,12 @@ check_as() { # check_as <log name> [--replace]
 }
 ENTRY="$WORK/share/applications/pagedesigner.desktop"
 
+cat > "$PY" <<'ENTRY'
+[Desktop Entry]
+Type=Application
+Name=just a... PAGEdesigner
+Exec=pagecreator %f
+ENTRY
 # The --replace install: the one that reported a problem every time. Asked
 # without the flag, --check has to work out for itself which mode is installed;
 # asked with it, it has to agree.
@@ -278,16 +290,14 @@ if check_as stale-replace.log; then
 fi
 grep -q 'pagedesigner.desktop is not the version in this checkout' "$WORK/stale-replace.log" \
     || { cat "$WORK/stale-replace.log" >&2; fail "--check did not name the stale entry on a --replace install"; }
-# The fix it offers is the mode that is installed. Plain `install.sh` here would
-# rename the entry to "(rebuild)" and give the name back to the Python build,
-# which is not a fix for anything.
+# The fix it offers is the mode that is installed: plain `install.sh` would not
+# hide the Python entry again if it had come back.
 grep -qxF "Fix it with:  bash $SRC/install.sh --replace" "$WORK/stale-replace.log" \
     || { cat "$WORK/stale-replace.log" >&2; fail "--check offered the wrong mode on a --replace install"; }
 ok "--check catches a stale entry on a --replace install and says how to fix it"
 
-# Reading the mode off the installed entry must not mean believing whatever it
-# says: a `Name` that is neither of the two this script writes is itself a stale
-# entry, and has to be reported as one rather than taken for a mode.
+# A `Name` other than the one this script writes is itself a stale entry, and
+# has to be reported as one.
 #
 # Reinstalled first, so that the `Name` is the *only* thing wrong with the file.
 # Appending a stale line and rewriting the Name together would fail for either
@@ -299,8 +309,9 @@ if check_as stale-name.log; then
 fi
 ok "--check catches an entry labelled with neither name"
 
-# The same entry, stale the same way as above, on a default install — where it
-# carries the other name and the fix carries no flag.
+# The same entry, stale the same way as above, on a default install with no
+# Python entry — where the fix carries no flag.
+rm -f "$PY"
 install_as
 printf 'X-Stale=yes\n' >> "$ENTRY"
 if check_as stale-default.log; then
