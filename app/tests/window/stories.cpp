@@ -3460,28 +3460,48 @@ void JanTextToolRow::aClickTypesAtABlinkingCaretAndTheBoxComesAfter()
     // click and a click away with nothing typed leaves nothing."
     StoryWindow s(QStringLiteral("jan1106-click"));
     chooseTool(&s.w, QStringLiteral("artistic-text"));
-    // Counted against the same patch of page before the click, so a guide
-    // or a margin that happens to be in the selection's colour on some
-    // machine's theme is not taken for a box.
-    const QColor selection(QStringLiteral("#2f6fd0"));
-    const QRect around = s.canvas()->toViewport(QRectF(100, 130, 260, 80)).toRect();
-    const int bare = pixelsNear(s.canvas()->viewport()->grab().toImage(), around, selection, 30);
+    // The box is a line round the object's bounds in the selection's colour,
+    // so that is where it is looked for: along the top and bottom edges,
+    // which the caret -- one upright pixel -- cannot fill, whatever colour a
+    // machine's theme draws it in.
+    const auto boxEdges = [&](const QString &objectId) {
+        const QImage image = s.canvas()->viewport()->grab().toImage();
+        const QRect r = s.canvas()->toViewport(s.pub()->object(objectId)->bounds()).toRect();
+        // Blue enough to be the selection's line, antialiased into the page
+        // or not.
+        int count = 0;
+        for (int y : {r.top(), r.bottom()})
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int x = r.left(); x <= r.right(); ++x) {
+                    if (!image.rect().contains(x, y + dy))
+                        continue;
+                    const QColor c = image.pixelColor(x, y + dy);
+                    if (c.blue() - c.red() > 40 && c.blue() - c.green() > 20)
+                        ++count;
+                }
+        return std::pair<int, int>(count, r.width());
+    };
     s.click(QPointF(120, 150));
     QVERIFY(s.canvas()->isEditingText());
     QVERIFY(s.canvas()->textEditor()->isCaretBlinking());
     s.type(QStringLiteral("Plain text"));
     const QString id = onlyObject(s.pub())->id;
-    QVERIFY(around.contains(s.canvas()->toViewport(s.pub()->object(id)->box).toRect()));
     s.shot(QStringLiteral("typing"));
-    QCOMPARE(pixelsNear(s.canvas()->viewport()->grab().toImage(), around, selection, 30), bare);
+    const auto typing = boxEdges(id);
+    // A caret's ends may touch the two edges; a box would run along them.
+    QVERIFY2(typing.first * 4 < typing.second,
+             qPrintable(QStringLiteral("%1 pixels of box edge while typing, box %2 wide")
+                            .arg(typing.first).arg(typing.second)));
 
     s.click(QPointF(500, 600));
     QVERIFY(!s.canvas()->isEditingText());
     QCOMPARE(s.pub()->objects().size(), 1);
     QCOMPARE(s.canvas()->selection(), QStringList{id});
     s.shot(QStringLiteral("finished"));
-    QVERIFY(pixelsNear(s.canvas()->viewport()->grab().toImage(), around, selection, 30)
-            > bare + 20);
+    const auto finished = boxEdges(id);
+    QVERIFY2(finished.first > finished.second,
+             qPrintable(QStringLiteral("%1 pixels of box edge once finished, box %2 wide")
+                            .arg(finished.first).arg(finished.second)));
 
     // Empty: nothing is left.
     s.click(QPointF(120, 500));
@@ -3496,9 +3516,8 @@ void JanTextToolRow::aClickTypesAtABlinkingCaretAndTheBoxComesAfter()
     QVERIFY(s.canvas()->isEditingText());
     s.type(QStringLiteral("Big"));
     const QString big = s.pub()->objects().last().id;
-    const QRect bigArea =
-        s.canvas()->toViewport(s.pub()->object(big)->box.adjusted(-12, -12, 12, 12)).toRect();
-    QVERIFY(pixelsNear(s.canvas()->viewport()->grab().toImage(), bigArea, selection, 30) > 20);
+    const auto drawn = boxEdges(big);
+    QVERIFY(drawn.first > drawn.second);
 }
 
 void JanTextToolRow::propertiesSetsFontSizeFillAndOutlineOneUndoEach()
