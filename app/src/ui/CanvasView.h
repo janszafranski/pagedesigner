@@ -92,11 +92,27 @@ public:
     QPointF rotationCentre() const;
     /** Whether the centre has been moved off the selection's own. §9.5's
      *  Centre drop-down reads this as "Custom". */
-    bool isRotationCentreMoved() const { return m_pivotSet; }
+    bool isRotationCentreMoved() const;
     /** Put the centre at @a pagePoint. @a moved false lets it go back to
      *  following the selection, which is what the drop-down's "Centre" means
-     *  and is not the same as setting it to the centre once. */
+     *  and is not the same as setting it to the centre once.
+     *
+     *  With one object selected the centre is the object's own, saved with it
+     *  as `PageObject::pivot` and undone like any other edit (JAN-1103); for
+     *  several it is the canvas's, and goes when the selection does. */
     void setRotationCentre(const QPointF &pagePoint, bool moved = true);
+    /** JAN-1103: the Pointer's bottom-right handle turns the selection rather
+     *  than resizing it, about the centre marker; Ctrl on it still resizes,
+     *  and Ctrl-drag on the marker moves it.
+     *  True when the selection shows that handle and the marker. */
+    bool showsTurnHandle() const;
+    /** The same for the marching ants under a selection tool: the bottom-right
+     *  corner of their box, where the handle is drawn, in page points — or a
+     *  null point when there are no ants or the tool does not turn them. */
+    QPointF antsTurnCorner() const;
+    /** The point the ants turn about: their middle, until the marker that
+     *  shows it is dragged somewhere else. */
+    QPointF antsRotationCentre() const;
 
     /** The line and the fill the drawing tools give the next thing they draw —
      *  the stroke and fill group on §9.21–§9.24's and §9.30's bars.
@@ -850,6 +866,10 @@ private:
         Rotate,
         Shear,
         Pivot,
+        /** The marching ants' turn handle, and their centre marker
+         *  (JAN-1103). */
+        RotatePixels,
+        PixelPivot,
         /** The Lasso's freehand marquee. */
         Lasso,
         /** The Rectangle Select tool's box (JAN-1047), and the Ellipse
@@ -1148,6 +1168,27 @@ private:
     /** @a page snapped, and the readout set, for a node being dragged. */
     QPointF snapPoint(const QPointF &page);
     void setFeedback(const QString &text);
+    /** JAN-1103. The one object whose centre of rotation is saved with it:
+     *  the selection when it is a single object, else none. */
+    const Doc::PageObject *pivotObject() const;
+    /** Start turning the selection — @a kind Rotate — or moving its centre —
+     *  @a kind Pivot — from @a page. Shared by the Rotate tool and the
+     *  Pointer's turn handle. Refuses, saying why, when anything selected is
+     *  locked. */
+    bool beginTurn(Drag kind, const QPointF &page);
+    /** The Pointer's press on its turn handle or its centre marker. */
+    bool turnPress(QMouseEvent *event, const QPointF &page);
+    /** The same for the ants under a selection tool. */
+    bool antsTurnPress(QMouseEvent *event, const QPointF &page);
+    /** Whether the selection, or the ants, are big enough on screen to have
+     *  a centre marker in them. */
+    bool pivotMarkerFits() const;
+    /** Is @a vp on the centre marker at @a centre? */
+    bool onPivotMarker(const QPoint &vp, const QPointF &centre) const;
+    /** Is @a vp on the turn arrows drawn round @a corner? */
+    bool onTurnArrows(const QPoint &vp, const QPointF &corner) const;
+    /** Draw the centre marker, and the turn arrows round @a corner. */
+    void paintTurnMarks(QPainter &p, const QPointF &centre, const QPointF &corner) const;
 
     QString m_shapeId = QStringLiteral("rectangle");
     QString m_penSegment = QStringLiteral("bezier");
@@ -1202,6 +1243,10 @@ private:
     /** The angle from the pivot to the pointer when the drag started, and the
      *  rotations the objects had then. */
     double m_dragAngle = 0;
+    /** The ants' centre of rotation, when its marker has been dragged off
+     *  their middle (JAN-1103). Not saved: the ants are not. */
+    QPointF m_antsPivot;
+    bool m_antsPivotSet = false;
     QPolygonF m_lasso;
 
     // --- `P5`: the picture tools ------------------------------------------
@@ -1417,6 +1462,9 @@ private:
     bool cancelAntsDrag();
     /** The move of the ants drag so far, exact in the picture's pixels. */
     QTransform antsDragTransform() const;
+    /** How far the ants' turn handle has turned them, in degrees, Shift
+     *  snapping it to the constrain angle (JAN-1103). */
+    double antsDragAngle() const;
     QPointF m_antsDragStart;
     QPointF m_antsDragEnd;
     QTransform m_antsDragToPixel;

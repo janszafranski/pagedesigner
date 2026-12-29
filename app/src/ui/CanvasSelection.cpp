@@ -46,6 +46,7 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QtMath>
 
 #include <cmath>
 #include <utility>
@@ -430,6 +431,7 @@ void CanvasView::clearPixelSelection()
     m_pixelCoverage = QImage();
     m_pixelOverhang = QPainterPath();
     m_pixelSmooth = false;
+    m_antsPivotSet = false;
     if (m_antsTimer)
         m_antsTimer->stop();
     viewport()->update();
@@ -734,8 +736,85 @@ bool CanvasView::antsPress(Qt::KeyboardModifiers mods, const QPointF &page)
     return true;
 }
 
+QPointF CanvasView::antsTurnCorner() const
+{
+    if (!hasPixelSelection()
+        || !(isSelectionTool(m_tool) || m_tool == QLatin1String("magic-wand")
+             || m_tool == QLatin1String("polygonal-lasso"))
+        || !m_polygon.isEmpty())
+        return {};
+    return pixelSelection().boundingRect().bottomRight();
+}
+
+QPointF CanvasView::antsRotationCentre() const
+{
+    return m_antsPivotSet ? m_antsPivot : pixelSelectionMiddle();
+}
+
+// JAN-1103: the ants' own turn handle and centre marker, the Pointer's pair
+// for a picture's pixels. The turn is a cut, turned and put down, through the
+// same transformSelectedPixels() the move and Arrange ▸ Rotate use.
+bool CanvasView::antsTurnPress(QMouseEvent *event, const QPointF &page)
+{
+    const QPointF corner = antsTurnCorner();
+    if (corner.isNull())
+        return false;
+    const QPoint vp = event->position().toPoint();
+    // Ctrl on the marker moves it, as on the Pointer's; anywhere else in the
+    // ants Ctrl is still the drag that moves the pixels.
+    if (event->modifiers() & Qt::ControlModifier) {
+        if (!onPivotMarker(vp, antsRotationCentre()))
+            return false;
+        m_drag = Drag::PixelPivot;
+        m_dragMoved = false;
+        return true;
+    }
+    if (!onTurnArrows(vp, corner))
+        return false;
+    const PageObject *object = m_publication->object(m_pixelPicture);
+    if (!object)
+        return false;
+    if (object->locked) {
+        Q_EMIT hint(QStringLiteral("That picture is locked. Unlock it to rotate its pixels."));
+        return true;
+    }
+    PicturePixels pixels = picturePixels(*object);
+    if (pixels.image.isNull()) {
+        Q_EMIT hint(QStringLiteral("That picture has no pixels to rotate — its file is "
+                                   "missing."));
+        return true;
+    }
+    m_drag = Drag::RotatePixels;
+    m_antsDragStart = m_antsDragEnd = page;
+    m_antsDragToPixel = pixels.pageToPixel;
+    m_antsDragCopy = false;
+    m_antsDragMods = event->modifiers();
+    m_antsDragPiece = maskedPixels(pixels.image, alphaOf(pixelMask(*object, pixels)));
+    m_pivot = antsRotationCentre();
+    m_dragAngle = qRadiansToDegrees(std::atan2(page.y() - m_pivot.y(), page.x() - m_pivot.x()));
+    m_dragMoved = false;
+    return true;
+}
+
+double CanvasView::antsDragAngle() const
+{
+    const QPointF at = m_antsDragEnd;
+    double by = qRadiansToDegrees(std::atan2(at.y() - m_pivot.y(), at.x() - m_pivot.x()))
+        - m_dragAngle;
+    by = std::remainder(by, 360.0);
+    if ((m_antsDragMods & Qt::ShiftModifier) && m_constrain > 0)
+        by = std::round(by / m_constrain) * m_constrain;
+    return by;
+}
+
 QTransform CanvasView::antsDragTransform() const
 {
+    if (m_drag == Drag::RotatePixels) {
+        QTransform turn = QTransform::fromTranslate(-m_pivot.x(), -m_pivot.y());
+        turn *= QTransform().rotate(antsDragAngle());
+        turn *= QTransform::fromTranslate(m_pivot.x(), m_pivot.y());
+        return pixelExact(m_antsDragToPixel, turn);
+    }
     const QPointF d = m_antsDragEnd - m_antsDragStart;
     const QTransform move = QTransform::fromTranslate(d.x(), d.y());
     // A picture with no pixels to read (a link that has gone) moves its ants
@@ -745,8 +824,10 @@ QTransform CanvasView::antsDragTransform() const
 
 bool CanvasView::cancelAntsDrag()
 {
-    if (m_drag != Drag::MoveAnts && m_drag != Drag::MovePixels)
+    if (m_drag != Drag::MoveAnts && m_drag != Drag::MovePixels && m_drag != Drag::RotatePixels
+        && m_drag != Drag::PixelPivot)
         return false;
+    setFeedback(QString());
     m_drag = Drag::None;
     m_antsDragPiece = QImage();
     viewport()->update();
@@ -888,6 +969,8 @@ QString CanvasView::pictureReached(const QPainterPath &area, SelectionMode mode)
 // selection to combine with.
 bool CanvasView::selectionPress(QMouseEvent *event, const QPointF &page)
 {
+    if (antsTurnPress(event, page))
+        return true;
     // Inside the ants, a drag moves them or their pixels (JAN-1062) — for the
     // Polygonal Lasso only before its outline has a corner. The Magic Wand
     // drags them too, and a press of it that never moves is its click.
@@ -984,7 +1067,15 @@ bool CanvasView::selectionMove(QMouseEvent *event, const QPointF &page)
         }
         return false;
     }
-    if (m_drag == Drag::MoveAnts || m_drag == Drag::MovePixels) {
+    if (m_drag == Drag::RotatePixels) {
+        m_antsDragEnd = page;
+        // Shift is read as the drag goes, so it can be pressed part way.
+        m_antsDragMods = event->modifiers();
+        setFeedback(QStringLiteral("%1°").arg(qRound(antsDragAngle())));
+    } else if (m_drag == Drag::PixelPivot) {
+        m_antsPivot = page;
+        m_antsPivotSet = true;
+    } else if (m_drag == Drag::MoveAnts || m_drag == Drag::MovePixels) {
         m_antsDragEnd = page;
     } else if (m_drag == Drag::Lasso) {
         m_lasso << page;
@@ -1008,6 +1099,22 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
         polygonMods(event->modifiers());
         m_drag = Drag::None;
         viewport()->update();
+        return true;
+    }
+    if (m_drag == Drag::PixelPivot) {
+        m_drag = Drag::None;
+        viewport()->update();
+        return true;
+    }
+    if (m_drag == Drag::RotatePixels) {
+        const QTransform turn = antsDragTransform();
+        m_drag = Drag::None;
+        m_antsDragPiece = QImage();
+        setFeedback(QString());
+        viewport()->update();
+        applyCursor();
+        if (m_dragMoved && !turn.isIdentity())
+            transformSelectedPixels(turn, false, QStringLiteral("Rotate Pixels"));
         return true;
     }
     if (m_drag == Drag::MoveAnts || m_drag == Drag::MovePixels) {
@@ -1076,6 +1183,8 @@ bool CanvasView::selectionRelease(QMouseEvent *event, const QPointF &page)
 
     // The mode the press latched (resolveMode): Shift adds, Alt or Ctrl
     // subtracts, both intersect.
+    // A new outline turns about its own middle until its marker is moved.
+    m_antsPivotSet = false;
     commitSelectionArea(area, picture, m_dragMode, !lasso, ellipse);
     return true;
 }
@@ -1403,9 +1512,9 @@ void CanvasView::paintPixelSelection(QPainter &p)
     const QPointF origin = toViewport(QPointF(0, 0));
     const QTransform pageToView =
         QTransform::fromScale(s, s) * QTransform::fromTranslate(origin.x(), origin.y());
-    if (m_drag == Drag::MoveAnts || m_drag == Drag::MovePixels) {
+    if (m_drag == Drag::MoveAnts || m_drag == Drag::MovePixels || m_drag == Drag::RotatePixels) {
         const QTransform move = antsDragTransform();
-        if (m_drag == Drag::MovePixels && !m_antsDragPiece.isNull()) {
+        if (m_drag != Drag::MoveAnts && !m_antsDragPiece.isNull()) {
             // The pixels as they will be put down: for a cut, where they were
             // shows what the transparency will — the frame's own fill when it
             // has a solid one, else the paper — and they ride on top at the

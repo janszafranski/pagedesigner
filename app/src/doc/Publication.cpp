@@ -365,6 +365,9 @@ void PageObject::scaleGeometry(double sx, double sy)
     // frame has to carry it along or the picture jumps as the handle is
     // dragged (`P5`, parity G).
     picture.pan = QPointF(picture.pan.x() * sx, picture.pan.y() * sy);
+    // A moved centre of rotation keeps its place on the object (JAN-1103).
+    if (pivot)
+        pivot = QPointF(pivot->x() * sx, pivot->y() * sy);
     // A table's rows and columns are its own, so dragging a handle scales
     // them rather than leaving a 3cm table inside a 6cm box.
     if (hasTable() && !table.isEmpty()) {
@@ -373,6 +376,12 @@ void PageObject::scaleGeometry(double sx, double sy)
     }
     for (QPointF &point : connectorRoute)
         point = QPointF(point.x() * sx, point.y() * sy);
+}
+
+QPointF PageObject::pivotOnPage() const
+{
+    const QPointF centre = box.normalized().center();
+    return pivot ? transform().map(centre + *pivot) : centre;
 }
 
 QTransform PageObject::transform() const
@@ -580,6 +589,9 @@ QJsonObject PageObject::toJson() const
         o[QStringLiteral("shearX")] = shearX;
     if (!qFuzzyIsNull(shearY))
         o[QStringLiteral("shearY")] = shearY;
+    if (pivot)
+        o[QStringLiteral("pivot")] = QJsonObject{{QStringLiteral("x"), pivot->x()},
+                                                 {QStringLiteral("y"), pivot->y()}};
     if (flipH)
         o[QStringLiteral("flipH")] = true;
     if (flipV)
@@ -755,6 +767,11 @@ PageObject PageObject::fromJson(const QJsonObject &o)
     obj.rotation = o.value(QStringLiteral("rotation")).toDouble(0.0);
     obj.shearX = o.value(QStringLiteral("shearX")).toDouble(0.0);
     obj.shearY = o.value(QStringLiteral("shearY")).toDouble(0.0);
+    if (o.value(QStringLiteral("pivot")).isObject()) {
+        const QJsonObject at = o.value(QStringLiteral("pivot")).toObject();
+        obj.pivot = QPointF(at.value(QStringLiteral("x")).toDouble(),
+                            at.value(QStringLiteral("y")).toDouble());
+    }
     obj.flipH = o.value(QStringLiteral("flipH")).toBool(false);
     obj.flipV = o.value(QStringLiteral("flipV")).toBool(false);
     obj.opacity = o.value(QStringLiteral("opacity")).toDouble(1.0);

@@ -12,7 +12,7 @@
 
 namespace {
 
-enum class Mark { Cross, IBeam, Zoom };
+enum class Mark { Cross, IBeam, Zoom, Turn };
 
 struct Recipe
 {
@@ -28,6 +28,8 @@ Recipe recipeFor(const QString &name)
         return {Mark::Zoom, {}, +1};
     if (name == QLatin1String("zoom-out"))
         return {Mark::Zoom, {}, -1};
+    if (name == QLatin1String("rotate-handle"))
+        return {Mark::Turn, {}, 0};
     // The Polygonal Lasso where a click closes its outline: PhotoCraft's
     // close badge (polygon.rs `cursor()`, `CursorBadge::Close`), JAN-1060.
     if (name == QLatin1String("polygonal-lasso-close"))
@@ -77,6 +79,26 @@ qreal cursorRatio()
 
 namespace ToolCursors {
 
+QPainterPath turnArrows(const QPointF &corner, qreal radius)
+{
+    const QPointF top(corner.x() + radius, corner.y());
+    const QPointF left(corner.x(), corner.y() + radius);
+    const qreal head = qMax<qreal>(2.5, radius * 0.4);
+    QPainterPath path;
+    path.moveTo(top);
+    // y is down, so a positive sweep from 0° would go up: -90° goes round
+    // the bottom-right quarter, from the right-hand end to the bottom one.
+    path.arcTo(QRectF(corner.x() - radius, corner.y() - radius, 2 * radius, 2 * radius), 0,
+               -90);
+    path.moveTo(top + QPointF(-head, head * 0.2));
+    path.lineTo(top + QPointF(0, -head * 0.9));
+    path.lineTo(top + QPointF(head, head * 0.2));
+    path.moveTo(left + QPointF(head * 0.2, -head));
+    path.lineTo(left + QPointF(-head * 0.9, 0));
+    path.lineTo(left + QPointF(head * 0.2, head));
+    return path;
+}
+
 QPoint hotSpot(const QString &name)
 {
     switch (recipeFor(name).mark) {
@@ -84,6 +106,8 @@ QPoint hotSpot(const QString &name)
         return {7, 10};
     case Mark::Zoom:
         return {9, 9};
+    case Mark::Turn:
+        return {13, 13};
     case Mark::Cross:
         break;
     }
@@ -104,7 +128,7 @@ QCursor cursor(const QString &name)
     pm.setDevicePixelRatio(dpr);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
-    p.setRenderHint(QPainter::Antialiasing, r.mark == Mark::Zoom);
+    p.setRenderHint(QPainter::Antialiasing, r.mark == Mark::Zoom || r.mark == Mark::Turn);
 
     // Half-pixel coordinates put a 1px line on exactly one column at 100%.
     QPainterPath mark;
@@ -116,6 +140,9 @@ QCursor cursor(const QString &name)
         mark.moveTo(1.5, 8.5);  mark.lineTo(6.5, 8.5);
         mark.moveTo(10.5, 8.5); mark.lineTo(15.5, 8.5);
         outlined(p, mark);
+        break;
+    case Mark::Turn:
+        outlined(p, turnArrows(QPointF(7.5, 7.5), 13.0), 1.5);
         break;
     case Mark::IBeam:
         mark.moveTo(4.5, 2.5);  mark.lineTo(10.5, 2.5);

@@ -1007,6 +1007,22 @@ QString CanvasView::hoverCursorName(const QPoint &vp, const QPointF &page,
     if ((textTool || m_tool == QLatin1String("pointer")) && m_text && m_text->isActive()
         && !m_text->frameAt(page).isEmpty())
         return QStringLiteral("ibeam");
+    // JAN-1103: the turn arrows wear the turn cursor, and with Ctrl the
+    // centre marker a crosshair — for the Pointer's selection and for the ants
+    // alike. Without Ctrl the middle is what it was: a move.
+    const bool ctrl = modifiers & Qt::ControlModifier;
+    if (m_tool == QLatin1String("pointer") && showsTurnHandle()) {
+        if (ctrl && onPivotMarker(vp, rotationCentre()))
+            return QStringLiteral("cross");
+        if (!ctrl && onTurnArrows(vp, selectionBounds().bottomRight()))
+            return QStringLiteral("rotate-handle");
+    }
+    if (const QPointF corner = antsTurnCorner(); !corner.isNull()) {
+        if (ctrl && onPivotMarker(vp, antsRotationCentre()))
+            return QStringLiteral("cross");
+        if (!ctrl && onTurnArrows(vp, corner))
+            return QStringLiteral("rotate-handle");
+    }
     if (m_tool == QLatin1String("pointer")) {
         const Handle h = handleAt(vp);
         if (h != NoHandle)
@@ -1745,6 +1761,12 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
     // A node, a node's handle or a Smart Shape's slider, which all sit on top
     // of the object and so get the press before the resize handles do.
     if (overlayPress(event, page))
+        return;
+
+    // JAN-1103: the bottom-right handle turns the selection about its centre
+    // marker, and the marker can be dragged. Ctrl on the handle resizes, as
+    // the corner did before.
+    if (turnPress(event, page))
         return;
 
     const Handle handle = handleAt(vp);
@@ -2686,6 +2708,30 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
         && event->button() == Qt::LeftButton) {
         closePolygonAt(toPage(event->position()), event->modifiers());
         return;
+    }
+    // JAN-1103: a double-click on the centre marker puts it back in the
+    // middle — of the selection, for the Pointer and the Rotate tool, or of
+    // the ants. Only once it has been moved: a marker still in the middle has
+    // nothing to reset, and the middle of a text frame is where a
+    // double-click puts the caret.
+    if (event->button() == Qt::LeftButton && m_publication) {
+        const QPoint vp = event->position().toPoint();
+        const bool turning = showsTurnHandle()
+            || (m_tool == QLatin1String("rotate") && !m_selection.isEmpty());
+        if (turning && isRotationCentreMoved() && onPivotMarker(vp, rotationCentre())) {
+            m_drag = Drag::None;
+            setRotationCentre(selectionBounds().center(), false);
+            if (m_undo)
+                m_undo->breakMerge();
+            return;
+        }
+        if (m_antsPivotSet && !antsTurnCorner().isNull()
+            && onPivotMarker(vp, antsRotationCentre())) {
+            m_drag = Drag::None;
+            m_antsPivotSet = false;
+            viewport()->update();
+            return;
+        }
     }
     const bool textTool = m_tool == QLatin1String("frame-text")
         || m_tool == QLatin1String("artistic-text");

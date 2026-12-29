@@ -39,6 +39,7 @@
 #include <QVector>
 
 #include <memory>
+#include <optional>
 
 // The publication: pages, spreads, masters and the objects on them.
 //
@@ -213,6 +214,12 @@ struct PageObject
      *  gesture and the Transform panel's Shear X and Shear Y (`X5` p. 76). */
     double shearX = 0.0;
     double shearY = 0.0;
+    /** Where the centre of rotation has been dragged to (JAN-1103), as an
+     *  offset from the box centre in the object's own unturned frame — so it
+     *  rides with the object when it is moved, turned or flipped. Unset is the
+     *  box centre. pivotOnPage() is the same point on the page. */
+    std::optional<QPointF> pivot;
+    QPointF pivotOnPage() const;
     /** Mirrored left to right, or top to bottom. A flip is not a rotation and
      *  not a negative size: it is its own property, so that flipping twice
      *  gives back exactly what there was. */

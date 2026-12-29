@@ -2,6 +2,7 @@
 
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
+#include "ToolCursors.h"
 
 #include <QCursor>
 #include <QKeyEvent>
@@ -10,6 +11,7 @@
 #include <QtMath>
 
 #include <algorithm>
+#include <cmath>
 
 // The `P4` canvas: the Pencil, the Pen, the Straight Line, the Smart Shapes
 // and their slider handles, node editing, the mesh warp, the Rotate tool and
@@ -940,54 +942,201 @@ bool CanvasView::toolPress(QMouseEvent *event, const QPointF &page)
             }
             setSelection({hit});
         }
-        const QRectF bounds = selectionBounds();
-        if (bounds.isNull())
-            return true;
-        if (!m_pivotSet)
-            m_pivot = bounds.center();
-
         const double tolerance = Tokens::px(QStringLiteral("handle-hit"), 11)
             / qMax(0.01, scale());
-        m_dragOriginals.clear();
-        for (const QString &id : m_selection) {
-            if (const PageObject *o = m_publication->object(id))
-                m_dragOriginals.append(*o);
-        }
-        m_dragOriginalBounds = bounds;
-
-        if (QLineF(m_pivot, page).length() <= tolerance) {
-            m_drag = Drag::Pivot;
-            return true;
-        }
+        if (QLineF(rotationCentre(), page).length() <= tolerance)
+            return beginTurn(Drag::Pivot, page);
         // A side handle shears and everything else rotates — the two gestures
         // the Rotate tool has (`X5` p. 76).
         const Handle handle = handleAt(event->position().toPoint());
-        if (handle == Top || handle == Bottom || handle == Left || handle == Right) {
-            m_drag = Drag::Shear;
-            m_handle = handle;
+        const bool side = handle == Top || handle == Bottom || handle == Left || handle == Right;
+        if (!beginTurn(side ? Drag::Shear : Drag::Rotate, page))
             return true;
-        }
-        m_drag = Drag::Rotate;
-        m_dragAngle = qRadiansToDegrees(
-            std::atan2(page.y() - m_pivot.y(), page.x() - m_pivot.x()));
+        m_handle = side ? handle : NoHandle;
         return true;
     }
 
     return false;
 }
 
+const PageObject *CanvasView::pivotObject() const
+{
+    return m_publication && m_selection.size() == 1 ? m_publication->object(m_selection.first())
+                                                    : nullptr;
+}
+
+bool CanvasView::beginTurn(Drag kind, const QPointF &page)
+{
+    const QRectF bounds = selectionBounds();
+    if (bounds.isNull())
+        return false;
+    // Either lock fixes the angle, and so the centre it turns about (JAN-1085)
+    // — said on the hint line rather than a drag that does nothing (JAN-1103).
+    for (const QString &id : m_selection) {
+        const PageObject *o = m_publication->object(id);
+        if (o && o->fixedInPlace()) {
+            Q_EMIT hint(o->locked
+                            ? QStringLiteral("That object is locked. Unlock it to rotate it.")
+                            : QStringLiteral("That object's position is locked. Unlock its "
+                                             "position to rotate it."));
+            m_drag = Drag::None;
+            return false;
+        }
+    }
+    m_dragOriginals.clear();
+    for (const QString &id : m_selection) {
+        if (const PageObject *o = m_publication->object(id))
+            m_dragOriginals.append(*o);
+    }
+    m_dragOriginalBounds = bounds;
+    m_pivot = rotationCentre();
+    m_drag = kind;
+    m_dragAngle = qRadiansToDegrees(std::atan2(page.y() - m_pivot.y(), page.x() - m_pivot.x()));
+    return true;
+}
+
+bool CanvasView::showsTurnHandle() const
+{
+    if (m_tool != QLatin1String("pointer") || m_selection.isEmpty() || !m_publication
+        || (m_text && m_text->isActive()) || !m_wrapOutlineId.isEmpty())
+        return false;
+    for (const QString &id : m_selection) {
+        const PageObject *o = m_publication->object(id);
+        if (o && o->fixedInPlace())
+            return false;
+    }
+    return !selectionBounds().isNull();
+}
+
+bool CanvasView::pivotMarkerFits() const
+{
+    // Inside a selection drawn smaller than four handles across a press is
+    // a move (handleAt()), so a marker in its middle would leave nothing to
+    // move it by. The ants are measured the same way.
+    const QPointF corner = antsTurnCorner();
+    const QRectF box = !corner.isNull() ? pixelSelection().boundingRect() : selectionBounds();
+    const QRectF onScreen = toViewport(box);
+    const double crowded = 4 * Tokens::px(QStringLiteral("handle"), 7);
+    return onScreen.width() >= crowded && onScreen.height() >= crowded;
+}
+
+bool CanvasView::onPivotMarker(const QPoint &vp, const QPointF &centre) const
+{
+    if (!pivotMarkerFits())
+        return false;
+    const double reach = Tokens::px(QStringLiteral("handle-hit"), 11) / 2.0 + 1.0;
+    return QLineF(toViewport(centre), QPointF(vp)).length() <= reach;
+}
+
+bool CanvasView::onTurnArrows(const QPoint &vp, const QPointF &corner) const
+{
+    // The handle itself and the arc outside it, which is the bottom-right
+    // quarter of a circle round the corner.
+    const QPointF d = QPointF(vp) - toViewport(corner);
+    const double reach = Tokens::px(QStringLiteral("handle-hit"), 11) / 2.0;
+    if (qAbs(d.x()) <= reach && qAbs(d.y()) <= reach)
+        return true;
+    return d.x() >= -reach && d.y() >= -reach && std::hypot(d.x(), d.y()) <= 18.0;
+}
+
+void CanvasView::paintTurnMarks(QPainter &p, const QPointF &centre, const QPointF &corner) const
+{
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+    const QColor ink = token("handle-stroke", QColor("#2f6fd0"));
+    // The turn arrows round the corner, white under blue so they read on
+    // any colour.
+    const QPainterPath arrows = ToolCursors::turnArrows(toViewport(corner), 12.0);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(Qt::white, 3.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPath(arrows);
+    p.setPen(QPen(ink, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPath(arrows);
+    // The centre marker: a small solid block with a ring, so it is not
+    // mistaken for a resize handle.
+    if (!pivotMarkerFits()) {
+        p.restore();
+        return;
+    }
+    const QPointF v = toViewport(centre);
+    const double side = Tokens::px(QStringLiteral("handle"), 7);
+    p.setPen(QPen(ink, 1));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(v, side, side);
+    p.setBrush(ink);
+    p.setPen(QPen(Qt::white, 1));
+    p.drawRect(QRectF(v.x() - side / 2.0, v.y() - side / 2.0, side, side));
+    p.restore();
+}
+
+bool CanvasView::turnPress(QMouseEvent *event, const QPointF &page)
+{
+    if (m_tool != QLatin1String("pointer") || m_selection.isEmpty() || !m_publication)
+        return false;
+    const QPoint vp = event->position().toPoint();
+    // Ctrl gives the corner and the centre their other job: Ctrl on the
+    // corner resizes, as it did before it turned, and Ctrl on the centre
+    // marker moves the marker. A plain drag from the middle still moves the
+    // object, which is where people take hold of one.
+    const bool ctrl = event->modifiers() & Qt::ControlModifier;
+    if (!showsTurnHandle()) {
+        // A locked selection has no turn handle, and a press on its
+        // bottom-right corner says why rather than doing nothing.
+        if (ctrl || handleAt(vp) != BottomRight)
+            return false;
+        for (const QString &id : m_selection) {
+            const PageObject *o = m_publication->object(id);
+            if (o && o->fixedInPlace())
+                return !beginTurn(Drag::Rotate, page);
+        }
+        return false;
+    }
+    if (ctrl)
+        return onPivotMarker(vp, rotationCentre()) && beginTurn(Drag::Pivot, page);
+    if (onTurnArrows(vp, selectionBounds().bottomRight()))
+        return beginTurn(Drag::Rotate, page);
+    return false;
+}
+
 QPointF CanvasView::rotationCentre() const
 {
+    if (const PageObject *o = pivotObject())
+        return o->pivotOnPage();
     if (m_pivotSet)
         return m_pivot;
     const QRectF bounds = selectionBounds();
     return bounds.isNull() ? QPointF() : bounds.center();
 }
 
+bool CanvasView::isRotationCentreMoved() const
+{
+    if (const PageObject *o = pivotObject())
+        return o->pivot.has_value();
+    return m_pivotSet;
+}
+
 void CanvasView::setRotationCentre(const QPointF &pagePoint, bool moved)
 {
-    m_pivot = pagePoint;
-    m_pivotSet = moved;
+    if (const PageObject *o = pivotObject(); o && m_undo) {
+        // The offset is kept in the object's own frame, so it is the point
+        // under the inverse of the object's turn, shear and flip.
+        PageObject next = *o;
+        if (moved)
+            next.pivot = o->transform().inverted().map(pagePoint) - o->box.normalized().center();
+        else
+            next.pivot.reset();
+        if (next.pivot != o->pivot) {
+            // `o` points into the page, which the update replaces.
+            m_undo->begin();
+            m_publication->updateObject(next);
+            m_undo->commit(moved ? QStringLiteral("Move Rotation Centre")
+                                 : QStringLiteral("Reset Rotation Centre"),
+                           QStringLiteral("pivot:") + next.id);
+        }
+    } else {
+        m_pivot = pagePoint;
+        m_pivotSet = moved;
+    }
     viewport()->update();
 }
 
@@ -1120,13 +1269,13 @@ bool CanvasView::toolMove(QMouseEvent *event, const QPointF &page)
         return true;
     }
 
-    case Drag::Pivot:
-        m_pivot = snapPoint(page);
-        m_pivotSet = true;
+    case Drag::Pivot: {
+        const QPointF at = snapPoint(page);
+        setRotationCentre(at);
         m_dragMoved = true;
-        setFeedback(readout(m_pivot, m_publication->unit(), m_publication->scale()));
-        viewport()->update();
+        setFeedback(readout(at, m_publication->unit(), m_publication->scale()));
         return true;
+    }
 
     case Drag::Rotate: {
         const double now = qRadiansToDegrees(
@@ -1146,7 +1295,14 @@ bool CanvasView::toolMove(QMouseEvent *event, const QPointF &page)
         m_publication->rotateObjects(ids, by, m_pivot, true);
         m_undo->commit(QStringLiteral("Rotate Object"),
                        QStringLiteral("rotate:") + ids.join(QLatin1Char(',')));
-        setFeedback(QStringLiteral("%1°").arg(qRound(by)));
+        // One object shows the angle it is now at, which is the Transform
+        // panel's Rotation; several show how far the drag has turned them.
+        double shown = by;
+        if (m_dragOriginals.size() == 1) {
+            if (const PageObject *o = m_publication->object(ids.first()))
+                shown = o->rotation;
+        }
+        setFeedback(QStringLiteral("%1°").arg(qRound(shown)));
         m_dragMoved = true;
         viewport()->update();
         return true;
@@ -1497,9 +1653,7 @@ void CanvasView::paintTools(QPainter &p)
 
     // The Rotate tool's centre of rotation: a 9px crosshair (§13.4).
     if (m_tool == QLatin1String("rotate") && !m_selection.isEmpty()) {
-        const QRectF bounds = selectionBounds();
-        const QPointF centre = m_pivotSet ? m_pivot : bounds.center();
-        const QPointF v = toViewport(centre);
+        const QPointF v = toViewport(rotationCentre());
         const double arm = Tokens::px(QStringLiteral("handle"), 7) + 2;
         p.setPen(QPen(token("selection", QColor("#2f6fd0")), 1));
         p.setBrush(Qt::NoBrush);
@@ -1507,6 +1661,14 @@ void CanvasView::paintTools(QPainter &p)
         p.drawLine(v - QPointF(arm, 0), v + QPointF(arm, 0));
         p.drawLine(v - QPointF(0, arm), v + QPointF(0, arm));
     }
+
+    // JAN-1103: the Pointer's turn handle and centre marker, and the same
+    // pair on the marching ants under a selection tool.
+    if (showsTurnHandle())
+        paintTurnMarks(p, rotationCentre(), selectionBounds().bottomRight());
+    const QPointF antsCorner = antsTurnCorner();
+    if (!antsCorner.isNull())
+        paintTurnMarks(p, antsRotationCentre(), antsCorner);
 
     // A group's bounding box, in `--selection-group` (§13.4).
     if (m_publication && !m_selection.isEmpty()) {

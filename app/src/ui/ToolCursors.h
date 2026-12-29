@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QCursor>
+#include <QPainterPath>
 #include <QPoint>
 #include <QString>
 
@@ -22,6 +23,13 @@ namespace ToolCursors {
  *  "zoom-in", "zoom-out" or "eyedropper". A name with no icon of its own gets
  *  the plain drawn crosshair, never a missing cursor. */
 QCursor cursor(const QString &name);
+
+/** The double curved arrow of a corner's rotate handle (JAN-1103): a quarter
+ *  circle of @a radius round @a corner, bulging down and to the right, with an
+ *  arrowhead pointing up at one end and one pointing left at the other. The
+ *  Pointer draws it on the bottom-right handle, and "rotate-handle" is the
+ *  cursor of the same picture. */
+QPainterPath turnArrows(const QPointF &corner, qreal radius);
 
 /** Where @a name's click lands, in logical pixels from the cursor's top left. */
 QPoint hotSpot(const QString &name);
