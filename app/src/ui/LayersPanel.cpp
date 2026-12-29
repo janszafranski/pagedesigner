@@ -377,7 +377,13 @@ void LayersPanel::build()
     auto *moveLayout = new QHBoxLayout(moveRow);
     moveLayout->setContentsMargins(0, 0, 0, 0);
     moveLayout->setSpacing(4);
-    moveLayout->addWidget(new QLabel(QStringLiteral("Move Objects to Layer"), moveRow));
+    // "Move to" on the panel and the control's full name in its tooltip and
+    // the census: "Move Objects to Layer" and a drop-down beside it were wider
+    // than the Studio's column, and the panel scrolled sideways (JAN-1104).
+    auto *moveLabel = new QLabel(QStringLiteral("Move to"), moveRow);
+    moveLabel->setToolTip(QStringLiteral("Move Objects to Layer — the selected objects go "
+                                         "onto the layer chosen here"));
+    moveLayout->addWidget(moveLabel);
     m_moveTo = new QComboBox(moveRow);
     // A long layer name widens the list it drops, not the panel.
     m_moveTo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
