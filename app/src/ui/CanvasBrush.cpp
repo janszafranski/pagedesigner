@@ -160,13 +160,21 @@ bool CanvasView::brushPress(QMouseEvent *event, const QPointF &page)
     const QString picture = pictureAt(page);
     const PageObject *object = picture.isEmpty() ? nullptr : m_publication->object(picture);
     if (!object) {
-        Q_EMIT hint(erase ? QStringLiteral("Pick a picture to erase: the Eraser rubs out a "
-                                           "picture's pixels. To remove an object, select it "
-                                           "and press Delete.")
-                          : QStringLiteral("Pick a picture to paint on: the Brush paints a picture's "
-                                           "pixels. The Pencil draws lines on the page."));
+        // Said beside the pointer as well as on the Hintline: a stroke that
+        // leaves nothing behind and a line at the foot of the window was
+        // "the paintbrush does nothing" (JAN-1102).
+        const QString why = erase
+            ? QStringLiteral("Pick a picture to erase: the Eraser rubs out a picture's pixels. "
+                             "To remove an object, select it and press Delete.")
+            : QStringLiteral("No picture here to paint on: the Brush paints a picture's "
+                             "pixels. To colour this part of the page, click it with the Fill "
+                             "tool. The Pencil draws lines on the page.");
+        Q_EMIT hint(why);
+        setFeedback(erase ? QStringLiteral("No picture here")
+                          : QStringLiteral("No picture here: use the Fill tool"));
         return true;
     }
+    setFeedback(QString());
     if (object->locked) {
         setFeedback(QStringLiteral("That picture is locked"));
         return true;
@@ -203,6 +211,7 @@ bool CanvasView::brushPress(QMouseEvent *event, const QPointF &page)
     m_brushBefore = pixels.image;
     m_brushPageToPixel = pixels.pageToPixel;
     m_brushVisible = pixels.visible;
+    m_brushLeftPicture = false;
     m_brushAxisOn = false;
 
     // Shift-click: a straight line on from where the last stroke here ended
@@ -254,6 +263,7 @@ bool CanvasView::brushMove(QMouseEvent *event, const QPointF &page)
         m_brushAxisOn = false;
     }
     m_brushStroke->lineTo(m_brushPageToPixel.map(to));
+    m_brushLeftPicture = m_brushLeftPicture || !m_brushVisible.contains(to);
     viewport()->update();
     return true;
 }
@@ -284,6 +294,13 @@ bool CanvasView::brushRelease(QMouseEvent *event, const QPointF &page)
     }
     replacePicture(*object, stroke->applyTo(before),
                    stroke->erases() ? QStringLiteral("Eraser Stroke") : QStringLiteral("Brush Stroke"));
+    // The stroke is clipped to what the frame shows, so the part that went
+    // past the edge left nothing — say so, rather than let it look like the
+    // Brush missed (JAN-1102).
+    if (m_brushLeftPicture && !stroke->erases())
+        Q_EMIT hint(QStringLiteral("The Brush paints only inside the picture, so the part of "
+                                   "the stroke past its edge left nothing. To colour the page "
+                                   "there, click it with the Fill tool."));
     return true;
 }
 

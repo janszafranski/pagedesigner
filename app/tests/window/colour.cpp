@@ -548,6 +548,280 @@ void FillRow::aClickOnAPictureFloodFillsWithinTheTolerance()
     QVERIFY(f.readAll() == onDisk);
 }
 
+// JAN-1102: the strip of page beside a picture. On Jan's cover his logo's
+// frame stops 25pt short of the page's left edge, and what shows there is
+// the hollow of the big "6" behind it. Frame Fill, Select and Fill, the Fill
+// tool and the Brush all left it white, and none of them said why. Each now
+// colours it, or says plainly why it cannot and what will.
+class StripBesideAPictureRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theFillToolFillsTheStripAndLeavesThePictureOnTop();
+    void aSelectionPastThePicturesEdgeFillsBothParts();
+    void aFrameFillThePictureHidesSaysSo();
+    void theBrushSaysWhatToDoOffThePicture();
+
+private:
+    /** Jan's layout, saved and opened again as his was: a big "O" with a
+     *  pale box, and an opaque red picture whose frame starts in the O's
+     *  hollow. Opening from a file is the point — a list read from disk has
+     *  no spare room, and the Fill tool's shape was put on top of everything
+     *  only when adding it moved the list (JAN-1102). Returns the picture's
+     *  id and sets @a strip to a point of the hollow left of the frame. */
+    QString janCover(MainWindow *w, QPointF *strip, QString *text);
+    /** The page as printed, at 2 pixels a point, sampled at @a page. */
+    static QColor shown(MainWindow *w, const QPointF &page);
+    static bool anyHint(const QSignalSpy &hints, const QString &part)
+    {
+        for (const QList<QVariant> &h : hints)
+            if (h.first().toString().contains(part))
+                return true;
+        return false;
+    }
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(StripBesideAPictureRow, "colour/StripBesideAPictureRow", 1425, 4);
+
+QString StripBesideAPictureRow::janCover(MainWindow *w, QPointF *strip, QString *text)
+{
+    {
+        Scene scene(w);
+        Publication *pub = w->publication();
+        *text = scene.artisticText(QRectF(60, 300, 400, 300), QStringLiteral("O"));
+        if (text->isEmpty())
+            return {};
+        PageObject o = *pub->object(*text);
+        o.fill = Ink::Fill::solidRgb(QColor(255, 242, 240));
+        pub->updateObject(o);
+        Text::Story story = *pub->story(o.storyId);
+        Text::CharFormat big;
+        big.size = 200;
+        big.colour = Ink::Colour::fromQColor(QColor(166, 56, 56));
+        story.applyCharFormat(Text::Range(story.begin(), story.end()), big);
+        pub->setStory(story);
+    }
+    Publication *pub = w->publication();
+    const PageObject *o = pub->object(*text);
+    const Text::FrameResult *frame = pub->layoutFor(o->storyId).frame(o->id);
+    if (!frame || frame->lines.isEmpty())
+        return {};
+    const QPainterPath letters = Text::glyphOutline(frame->lines.first());
+    const QPointF hole = letters.boundingRect().center();
+    if (letters.contains(hole) || letters.contains(hole - QPointF(12, 0)))
+        return {};
+
+    const QString path = m_dir.filePath(QStringLiteral("logo.png"));
+    QImage logo(300, 80, QImage::Format_ARGB32);
+    logo.fill(QColor(200, 0, 0));
+    if (!logo.save(path))
+        return {};
+    const QString id = pub->placePicture(QRectF(hole.x(), hole.y() - 20, 300, 80), path, false);
+
+    // Saved and opened again, as Jan's cover was.
+    const QString file = m_dir.filePath(QStringLiteral("cover.pagc"));
+    QString error;
+    if (!Doc::PagcFile::write(file, pub, &error))
+        return {};
+    pub->setModified(false);
+    if (!w->openFile(file))
+        return {};
+    w->canvas()->setViewOption(QStringLiteral("snapping"), false);
+    w->canvas()->zoomToFitPage();
+    QApplication::processEvents();
+    *strip = hole - QPointF(10, 0);
+    return id;
+}
+
+QColor StripBesideAPictureRow::shown(MainWindow *w, const QPointF &page)
+{
+    const Doc::PageSetup setup = w->publication()->setup();
+    const QImage image = Render::thumbnail(
+        w->publication(), w->publication()->currentPageIndex(),
+        QSize(qRound(setup.width * 2), qRound(setup.height * 2)));
+    const double s = image.width() / setup.width;
+    return image.pixelColor(int(page.x() * s), int(page.y() * s));
+}
+
+void StripBesideAPictureRow::theFillToolFillsTheStripAndLeavesThePictureOnTop()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QPointF strip;
+    QString text;
+    const QString id = janCover(&w, &strip, &text);
+    QVERIFY(!id.isEmpty());
+    Publication *pub = w.publication();
+    CanvasView *canvas = w.canvas();
+    const QPointF onPicture = pub->object(id)->box.center();
+    QCOMPARE(shown(&w, strip), QColor(255, 242, 240));
+    QCOMPARE(shown(&w, onPicture), QColor(200, 0, 0));
+
+    chooseTool(&w, QStringLiteral("fill"));
+    QApplication::processEvents();
+    const QColor green(0, 160, 0);
+    canvas->setFillForeground(Ink::Colour::fromQColor(green));
+    QCOMPARE(canvas->fillTargetAt(strip).part, CanvasView::FillTarget::Part::Enclosed);
+    w.undoStack()->clear();
+    const QPoint at = canvas->toViewport(strip).toPoint();
+    QTest::mousePress(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+    QTest::mouseRelease(canvas->viewport(), Qt::LeftButton, Qt::NoModifier, at);
+    QApplication::processEvents();
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Fill Region"));
+
+    // The strip is coloured, and the picture is still on top of the shape:
+    // the shape went in just above the letter, not above everything.
+    QCOMPARE(shown(&w, strip), green);
+    QCOMPARE(shown(&w, onPicture), QColor(200, 0, 0));
+    int textAt = -1, pictureAt = -1;
+    for (int i = 0; i < pub->objects().size(); ++i) {
+        if (pub->objects().at(i).id == text)
+            textAt = i;
+        if (pub->objects().at(i).id == id)
+            pictureAt = i;
+    }
+    QVERIFY(textAt >= 0 && pictureAt > textAt + 1);
+    QCOMPARE(pub->objects().at(textAt + 1).type, ObjectType::Curves);
+}
+
+void StripBesideAPictureRow::aSelectionPastThePicturesEdgeFillsBothParts()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QPointF strip;
+    QString text;
+    const QString id = janCover(&w, &strip, &text);
+    QVERIFY(!id.isEmpty());
+    Publication *pub = w.publication();
+    CanvasView *canvas = w.canvas();
+    const QRectF frame = pub->object(id)->box;
+    QSignalSpy hints(canvas, &CanvasView::hint);
+
+    // A box from the strip over the picture's edge: Jan's "select".
+    chooseTool(&w, QStringLiteral("rectangle-select"));
+    dragOnCanvas(canvas, strip - QPointF(5, 10), QPointF(frame.left() + 30, strip.y() + 10));
+    QVERIFY(canvas->hasPixelSelection());
+    QVERIFY(!hints.isEmpty());
+    QVERIFY(anyHint(hints, QStringLiteral("past the picture's edge")));
+
+    // And a colour: the picture's pixels inside the box and the strip beside
+    // it both take it, as one undo step.
+    const QColor green(0, 160, 0);
+    w.undoStack()->clear();
+    const QJsonObject before = pub->toJson();
+    const int count = pub->objects().size();
+    QVERIFY(canvas->fillPixelSelection(Ink::Colour::fromQColor(green)));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Fill Selection"));
+    QCOMPARE(pub->objects().size(), count + 1);
+    QCOMPARE(shown(&w, strip), green);
+    QCOMPARE(shown(&w, QPointF(frame.left() + 15, strip.y())), green);
+    QCOMPARE(shown(&w, QPointF(frame.left() + 60, strip.y())), QColor(200, 0, 0));
+    w.undoStack()->undo();
+    QVERIFY(pub->toJson() == before);
+
+    // A selection inside the picture only has nothing past its edge, and
+    // fills the pixels alone, as before.
+    canvas->clearPixelSelection();
+    dragOnCanvas(canvas, QPointF(frame.left() + 10, frame.top() + 10),
+                 QPointF(frame.left() + 40, frame.top() + 40));
+    QVERIFY(canvas->hasPixelSelection());
+    QVERIFY(canvas->fillPixelSelection(Ink::Colour::fromQColor(green)));
+    QCOMPARE(pub->objects().size(), count);
+    QCOMPARE(shown(&w, strip), QColor(255, 242, 240));
+}
+
+void StripBesideAPictureRow::aFrameFillThePictureHidesSaysSo()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QPointF strip;
+    QString text;
+    const QString id = janCover(&w, &strip, &text);
+    QVERIFY(!id.isEmpty());
+    Publication *pub = w.publication();
+    CanvasView *canvas = w.canvas();
+    QSignalSpy hints(canvas, &CanvasView::hint);
+    const auto said = [&hints] {
+        for (const QList<QVariant> &h : hints)
+            if (h.first().toString().contains(QStringLiteral("covers the whole of its frame")))
+                return true;
+        return false;
+    };
+
+    // Jan's frame already had the red fill he gave it: giving it again
+    // changes nothing, and that is exactly when it most needs saying why.
+    {
+        PageObject o = *pub->object(id);
+        o.fill = Ink::Fill::solidRgb(QColor(0, 160, 0));
+        pub->updateObject(o);
+    }
+    canvas->setSelection({id});
+    auto *panel = w.findChild<ColourPanelBase *>();
+    QVERIFY(panel);
+    panel->setTarget(ColourPanelBase::Target::Fill);
+    ColourPanelBase::applyToTarget(pub, w.undoStack(), canvas,
+                                   Ink::Colour::fromQColor(QColor(0, 160, 0)), true);
+    QVERIFY(said());
+    QCOMPARE(shown(&w, strip), QColor(255, 242, 240)); // the strip is not the frame's
+
+    // A letterboxed picture shows its frame's fill beside it, so there is
+    // nothing to explain — and the fill is drawn there.
+    hints.clear();
+    {
+        PageObject o = *pub->object(id);
+        o.picture.fit = Pic::Fit::ScaleToMinimum;
+        o.box.setHeight(160);
+        pub->updateObject(o);
+    }
+    QVERIFY(!canvas->explainHiddenFill({id}));
+    const QRectF box = pub->object(id)->box;
+    QCOMPARE(shown(&w, QPointF(box.center().x(), box.bottom() - 5)), QColor(0, 160, 0));
+    QCOMPARE(shown(&w, box.center()), QColor(200, 0, 0));
+}
+
+void StripBesideAPictureRow::theBrushSaysWhatToDoOffThePicture()
+{
+    MainWindow w;
+    w.resize(1200, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QPointF strip;
+    QString text;
+    const QString id = janCover(&w, &strip, &text);
+    QVERIFY(!id.isEmpty());
+    Publication *pub = w.publication();
+    CanvasView *canvas = w.canvas();
+    const QRectF frame = pub->object(id)->box;
+    QSignalSpy hints(canvas, &CanvasView::hint);
+    chooseTool(&w, QStringLiteral("brush"));
+    QApplication::processEvents();
+    canvas->setFillForeground(Ink::Colour::fromQColor(QColor(0, 160, 0)));
+
+    // On the strip: nothing to paint, and it says what will colour it.
+    w.undoStack()->clear();
+    dragOnCanvas(canvas, strip - QPointF(0, 8), strip + QPointF(0, 8));
+    QCOMPARE(w.undoStack()->count(), 0);
+    QVERIFY(!hints.isEmpty());
+    QVERIFY(anyHint(hints, QStringLiteral("Fill tool")));
+
+    // From the picture out over its edge: the picture is painted, and the
+    // part of the stroke past the edge is said to have done nothing.
+    hints.clear();
+    dragOnCanvas(canvas, QPointF(frame.left() + 40, strip.y()), strip);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Brush Stroke"));
+    QVERIFY(!hints.isEmpty());
+    QVERIFY(anyHint(hints, QStringLiteral("past its edge")));
+}
+
 // §9.28: the Shadow tool's handles
 class ShadowRow : public WindowTest
 {
