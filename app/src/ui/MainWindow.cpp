@@ -1227,6 +1227,56 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
     const QString frameId = frames.value(0);
     const Doc::PageObject *frame = frameId.isEmpty() ? nullptr : m_publication->object(frameId);
 
+    // JAN-1080: the one-click text looks, on §9.9 and §9.11. Each is a set of
+    // filter effects coloured from the text, so Edit Effects adjusts it and a
+    // .pagc keeps it; None takes the 2D effects off again. A button that drops
+    // the looks down rather than a drop-down: §9.11 is the densest bar there
+    // is, and a 110-pixel box pushed Convert To off its end (JAN-1070's test).
+    if (label == QLatin1String("Text Effects")
+        && (rowId == QLatin1String("artistic-text") || rowId == QLatin1String("path-text")
+            || rowId == QLatin1String("frame-text"))) {
+        QToolButton *b = asButton();
+        if (!b || !frame)
+            return false;
+        const Doc::TextEffect now = Doc::textEffectOf(frame->effects);
+        auto *menu = new QMenu(b);
+        menu->setToolTipsVisible(true);
+        auto *group = new QActionGroup(menu);
+        for (Doc::TextEffect look : Doc::allTextEffects()) {
+            QAction *a = menu->addAction(Doc::textEffectName(look));
+            a->setData(int(look));
+            a->setToolTip(Hints::forMenuItem(label, a->text()));
+            a->setCheckable(true);
+            a->setChecked(look == now);
+            group->addAction(a);
+        }
+        b->setMenu(menu);
+        b->setPopupMode(QToolButton::InstantPopup);
+        b->setToolTip(QStringLiteral("%1 — %2").arg(b->toolTip(), Doc::textEffectName(now)));
+        connect(menu, &QMenu::triggered, this, [this](QAction *a) {
+            const auto look = Doc::TextEffect(a->data().toInt());
+            const QStringList targets = textFrameTargets();
+            if (targets.isEmpty())
+                return;
+            const Ink::Colour ink = shownTextChar().colour;
+            m_undo->begin();
+            for (const QString &id : targets) {
+                const Doc::PageObject *object = m_publication->object(id);
+                if (!object)
+                    continue;
+                Doc::PageObject edited = *object;
+                Doc::applyTextEffect(edited.effects, look, ink);
+                m_publication->updateObject(edited);
+            }
+            m_undo->commit(QStringLiteral("Text Effect"));
+            m_undo->breakMerge();
+            // Queued: the bar is rebuilt, and this combo with it, so that the
+            // Has Filter Effects overlay's Edit Effects appears or goes.
+            QTimer::singleShot(0, this, [this] { refreshContextToolbar(); });
+        });
+        return true;
+    }
+
     const auto charToggle = [&](std::optional<bool> Text::CharFormat::*field, bool current,
                                 const QString &what) {
         QToolButton *b = asButton();

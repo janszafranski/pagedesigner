@@ -5631,6 +5631,22 @@
           "icons": [
             "attr-instant-3d"
           ]
+        },
+        {
+          "kind": "control",
+          "n": 15,
+          "label": "Text Effects",
+          "type": "split",
+          "count": 1,
+          "zone": "D",
+          "values": "None, Echo, Hollow, Splice, Neon, Glitch, Background Box",
+          "default": "None",
+          "notes": "sel, `text-effects`; drops down the looks, the current one ticked; one click puts a look on the text, built from §14.6's filter effects in the text's colour, so Edit Effects adjusts it and None takes it off (JAN-1080)",
+          "selectionOnly": true,
+          "subSelectionOnly": false,
+          "icons": [
+            "text-effects"
+          ]
         }
       ]
     },
@@ -5644,7 +5660,7 @@
       "controls": [
         {
           "kind": "control",
-          "n": 15,
+          "n": 16,
           "label": "Path Position",
           "type": "slide",
           "count": 1,
@@ -5658,7 +5674,7 @@
         },
         {
           "kind": "control",
-          "n": 16,
+          "n": 17,
           "label": "Path Side",
           "type": "radio",
           "count": 2,
@@ -5675,7 +5691,7 @@
         },
         {
           "kind": "control",
-          "n": 17,
+          "n": 18,
           "label": "Flip Path",
           "type": "btn",
           "count": 1,
@@ -5691,7 +5707,7 @@
         },
         {
           "kind": "control",
-          "n": 18,
+          "n": 19,
           "label": "Path Fit",
           "type": "drop",
           "count": 1,
@@ -5705,7 +5721,7 @@
         },
         {
           "kind": "control",
-          "n": 19,
+          "n": 20,
           "label": "Show Path",
           "type": "tgl",
           "count": 1,
@@ -5721,7 +5737,7 @@
         },
         {
           "kind": "control",
-          "n": 20,
+          "n": 21,
           "label": "Path - None",
           "type": "btn",
           "count": 1,
@@ -6038,6 +6054,22 @@
           "subSelectionOnly": false,
           "icons": [
             "panel-paragraph"
+          ]
+        },
+        {
+          "kind": "control",
+          "n": 19,
+          "label": "Text Effects",
+          "type": "split",
+          "count": 1,
+          "zone": "D",
+          "values": "None, Echo, Hollow, Splice, Neon, Glitch, Background Box",
+          "default": "None",
+          "notes": "sel, `text-effects`; §9.9's, on the frame as a whole (JAN-1080)",
+          "selectionOnly": true,
+          "subSelectionOnly": false,
+          "icons": [
+            "text-effects"
           ]
         }
       ]
@@ -13746,7 +13778,7 @@
       "window": "Filter Effects",
       "openedFrom": "Attributes toolbar, Format menu",
       "phase": "P6",
-      "shape": "the 2D and 3D effect stack: shadow, glow, bevel, emboss, blur, reflection, outline, feather, 3D lighting and surface"
+      "shape": "the 2D and 3D effect stack: shadow (with Copies, for an echo), glow, bevel, emboss, blur, reflection, outline, feather, background box (padding and corner radius), 3D lighting and surface"
     },
     {
       "section": "14.7",
@@ -14004,8 +14036,8 @@
   "counts": {
     "menuItems": 315,
     "contextToolbars": 39,
-    "contextControls": 460,
+    "contextControls": 462,
     "toolsRailSlots": 19,
-    "iconsNamed": 421
+    "iconsNamed": 422
   }
 }

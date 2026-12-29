@@ -820,6 +820,7 @@ caret in the text.
 | | `sep` | `sep` | | | | |
 | 13 | Character | `btn` | D | | | `panel-character`, shows the Character panel |
 | 14 | Instant 3D | `tgl` | D | | off | sel, `attr-instant-3d` |
+| 15 | Text Effects | `split` | D | None, Echo, Hollow, Splice, Neon, Glitch, Background Box | None | sel, `text-effects`; drops down the looks, the current one ticked; one click puts a look on the text, built from §14.6's filter effects in the text's colour, so Edit Effects adjusts it and None takes it off (JAN-1080) |
 
 ### 9.10 Path Text
 
@@ -828,12 +829,12 @@ text object with a path applied. Zones A and B are §9.9's; only C differs.
 
 | # | Control | Type | Zone | Values | Default | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| 15 | Path Position | `slide` | C | 0 … 100% | 0 | sel, distance along the path |
-| 16 | Path Side | `radio` ×2 | C | Above, Below | Above | sel, `mode-path-above`, `mode-path-below` |
-| 17 | Flip Path | `btn` | C | | | sel |
-| 18 | Path Fit | `drop` | C | None, Stretch to Path, Fit to Path | None | sel, X9's intelligent text fitting |
-| 19 | Show Path | `tgl` | C | | off | sel; the path itself is normally invisible |
-| 20 | Path - None | `btn` | C | | | sel, removes the path and keeps the text (x5. 118) |
+| 16 | Path Position | `slide` | C | 0 … 100% | 0 | sel, distance along the path |
+| 17 | Path Side | `radio` ×2 | C | Above, Below | Above | sel, `mode-path-above`, `mode-path-below` |
+| 18 | Flip Path | `btn` | C | | | sel |
+| 19 | Path Fit | `drop` | C | None, Stretch to Path, Fit to Path | None | sel, X9's intelligent text fitting |
+| 20 | Show Path | `tgl` | C | | off | sel; the path itself is normally invisible |
+| 21 | Path - None | `btn` | C | | | sel, removes the path and keeps the text (x5. 118) |
 
 ### 9.11 Frame Text
 
@@ -864,6 +865,7 @@ application (x5. 169, x9. 48).
 | 16 | Edit Story | `btn` | D | | | sel, opens the story editor (§14.5) |
 | 17 | Text Wrap | `btn` | D | | | sel, `attr-text-wrap` |
 | 18 | Paragraph | `btn` | D | | | `panel-paragraph`, shows the Paragraph panel |
+| 19 | Text Effects | `split` | D | None, Echo, Hollow, Splice, Neon, Glitch, Background Box | None | sel, `text-effects`; §9.9's, on the frame as a whole (JAN-1080) |
 
 ### 9.12 Text — caret or range in text
 
@@ -2481,7 +2483,7 @@ phase.
 | 14.3 | Layout Guides | File menu, §9.8, right-click the page | P2 | margin, row, column and bleed guides |
 | 14.4 | Table Formats | Tools menu, §9.13 | P7 | the preset AutoFormats and the user's own; edit before inserting |
 | 14.5 | Story Editor | §9.11, Edit ▸ Edit Story `[Ctrl+Shift+W]`, the Story panel | P3 | the whole story as flowing text, independent of the frames showing it: one synthetic column the height of the story in place of the publication’s frame chain, laid out by the same `Text::layout()` the page calls. A paragraph style box, bold / italic / underline, a zoom and a readout of how many words, paragraphs, frames and pages the story runs to. Edits are the publication’s own — there is nothing to write back, because every keystroke goes through the same `TextEditor` and the linked frames reflow live (JAN-683) |
-| 14.6 | Filter Effects | Attributes toolbar, Format menu | P6 | the 2D and 3D effect stack: shadow, glow, bevel, emboss, blur, reflection, outline, feather, 3D lighting and surface |
+| 14.6 | Filter Effects | Attributes toolbar, Format menu | P6 | the 2D and 3D effect stack: shadow (with Copies, for an echo), glow, bevel, emboss, blur, reflection, outline, feather, background box (padding and corner radius), 3D lighting and surface |
 | 14.7 | Picture Frame Properties | §9.16 | P5 | scaling, horizontal and vertical alignment within the frame |
 | 14.8 | Text Frame Properties | §9.11 | P3 | General, Columns and Autofit menu options |
 | 14.9 | Text Wrap | Attributes toolbar, Text menu | P3 | wrap mode, distance, and which side; the wrap outline is edited on the page |

@@ -102,6 +102,11 @@ void addText(Table& t)
       {p("b", "M3.4 12.5 6.4 3.5l3 9"), l("b", 4.4, 10, 8.4, 10),
        c("af", 12, 6, 2.4), l("a", 12, 8.4, 12, 13)});
 
+    I(t, "text-effects", "text", "Text Effects",
+      "One-click looks for the text: Echo, Hollow, Splice, Neon, Glitch, Background Box.",
+      {p("a", "M6.4 13.5 9.4 4.5l3 9"), l("a", 7.4, 11, 11.4, 11),
+       p("b", "M2.6 11.5 5.6 2.5l3 9"), l("b", 3.6, 9, 7.6, 9)});
+
     I(t, "text-lock-to-baseline", "text", "Lock to Baseline",
       "Pin the text to the baseline grid.",
       {l("b", 1.6, 5.5, 14.4, 5.5), l("b", 1.6, 11.5, 14.4, 11.5),

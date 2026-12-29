@@ -1940,6 +1940,7 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
         QStringLiteral("Legend"),               // §9.14 — where the key sits
         QStringLiteral("Multi-page View"),      // §6 — lifted off the View menu
         QStringLiteral("Object Style"),         // §5 — the styles panel and saving
+        QStringLiteral("Text Effects"),         // §9.9, §9.11 — the one-click looks
         QStringLiteral("Transparency"),         // §5 — the dialog and the panel
         QStringLiteral("Warp"),                 // §5 — §9.29's preset envelopes
         // §11.3's Highlight swatch, whose arrow carries the `No Highlight` a

@@ -167,6 +167,7 @@
   {"name": "text-decrease-indent", "category": "text", "label": "Decrease Indent", "hint": "Pull the paragraph back to the left."},
   {"name": "text-case", "category": "text", "label": "Case", "hint": "Change the text to sentence, upper, lower or title case."},
   {"name": "text-opentype", "category": "text", "label": "OpenType Features", "hint": "The extra glyphs and substitutions this font offers."},
+  {"name": "text-effects", "category": "text", "label": "Text Effects", "hint": "One-click looks for the text: Echo, Hollow, Splice, Neon, Glitch, Background Box."},
   {"name": "text-lock-to-baseline", "category": "text", "label": "Lock to Baseline", "hint": "Pin the text to the baseline grid."},
   {"name": "text-clear-formatting", "category": "text", "label": "Clear Formatting", "hint": "Strip local formatting back to Normal."},
   {"name": "text-reapply-style", "category": "text", "label": "Reapply Style", "hint": "Clear local overrides back to the named style, not to Normal."},
