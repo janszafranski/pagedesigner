@@ -1077,7 +1077,7 @@ and the only difference a single tone curve can carry.
 
 ### 9.18 Square Crop
 
-`Icons: crop`. Crops by dragging the eight handles (x9. 83). Chosen with marching ants on a picture, it crops the frame to the ants' bounds at once — the pixels stay where they are and the handles still move every edge — and drops the ants; the Irregular Crop does the same and takes the ants' shape as its outline. Arrange ▸ Crop to Selection does the Irregular Crop's version from any tool (JAN-1066, PhotoCraft's Crop with a selection). Chosen with no picture selected, the hint line says to click one; a control on this bar or §9.19's that cannot act on what is selected says why there instead of doing nothing (JAN-1076).
+`Icons: crop`. Crops by dragging the eight handles (x9. 83). Chosen with marching ants on a picture, it crops the frame to the ants' bounds at once — the pixels stay where they are and the handles still move every edge — and drops the ants; the Irregular Crop does the same and takes the ants' shape as its outline. Arrange ▸ Crop to Selection does the Irregular Crop's version from any tool (JAN-1066, PhotoCraft's Crop with a selection). Chosen with no picture selected, the hint line says to click one; a control on this bar or §9.19's that cannot act on what is selected says why there instead of doing nothing (JAN-1076). The tool is not the only way to crop: with the Pointer, **Shift held at the press** on one of a selected picture's eight handles makes that drag a Crop Frame drag, free in aspect, instead of a resize (JAN-1105). The mode is fixed at mouse-down: letting Shift go mid-drag still crops, and Shift pressed only after a resize has begun keeps proportions as before. While Shift is held with an unlocked, unrotated picture selected, the eight squares are drawn as crop marks in `--crop-outline` and the pointer over them is the Square Crop cursor. One drag is one undo entry, *Crop Picture*. And under a selection tool, ants on a picture hide that picture's handles: the area is a region of its pixels, not the object picked up.
 
 | # | Control | Type | Zone | Values | Default | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -2417,7 +2417,7 @@ Per-tool idle hints:
 
 | Tool | Hint |
 | --- | --- |
-| Pointer | Click to select. Drag a handle to resize; Shift keeps proportions. Bottom-right turns it; Ctrl-drag it to resize, or Ctrl-drag the centre block to move the pivot. |
+| Pointer | Click to select. Drag a handle to resize; Shift+drag a picture's handle to crop it. Bottom-right turns it; Ctrl-drag it to resize, or Ctrl-drag the centre block to move the pivot. |
 | Lasso | Drag a loop over a picture to select part of it, or round objects to select them. |
 | Polygonal Lasso | Click corner to corner over a picture to select a straight-sided part of it. |
 | Rectangle Select | Drag a box over a picture to select part of it, or across objects to select them. |

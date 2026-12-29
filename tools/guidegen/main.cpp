@@ -474,6 +474,23 @@ void theWindow(Guide &g)
         "ants on the picture only the pixels inside them go. To remove a whole object, "
         "select it and press Delete."));
     g.prose(QStringLiteral(
+        "To crop a picture, select it with the Pointer, hold <b>Shift</b> and drag one "
+        "of its eight handles. That edge of what shows moves in or out and the picture "
+        "itself stays where it is. A drag without Shift resizes, as before. While Shift "
+        "is held, the handles turn into crop marks and the pointer into the crop "
+        "pointer, so you can see which one a drag will do. Shift counts at the moment "
+        "you press the mouse button: letting it go during the drag still crops, and "
+        "pressing it only after a resize has started keeps that resize's proportions. "
+        "One Undo puts each crop back."));
+    g.prose(QStringLiteral(
+        "To work on part of a picture rather than the whole object, drag over it with "
+        "<b>Rectangle Select</b>: the marching ants mark an area of its pixels, and "
+        "the picture's handles go, because you have not picked up the picture. A "
+        "colour from the Colour or Swatches panel, or the Fill tool, fills just that "
+        "area. <b>Delete</b> clears it to transparent, and Crop to Selection crops to "
+        "it. Starting the drag on the picture, or on something on top of it, does not "
+        "move either."));
+    g.prose(QStringLiteral(
         "To crop a picture to the marching ants, choose <b>Square Crop</b>: the frame "
         "closes in on the ants' edges and the ants go. Nothing is deleted. The picture "
         "stays where it was, and the handles still move every edge, outwards as well "

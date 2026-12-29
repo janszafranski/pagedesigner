@@ -577,6 +577,7 @@ bool CanvasView::picturePress(QMouseEvent *event, const QPointF &page)
         const Handle handle = handleAt(event->position().toPoint());
         if (handle != NoHandle) {
             m_drag = Drag::CropHandle;
+            m_shiftCrop = false;
             m_handle = handle;
             m_cropStart = object->picture;
             m_cropStartBox = object->box.normalized();
@@ -611,7 +612,44 @@ bool CanvasView::picturePress(QMouseEvent *event, const QPointF &page)
         }
     }
 
+    // JAN-1105: Shift on a selected picture's handle crops it, under the
+    // Pointer, without a trip to the Crop tool. Before overlayPress() and the
+    // Pointer's own resize, which would otherwise take the same press.
+    if (shiftCropArmed(event->modifiers())) {
+        const Handle handle = handleAt(event->position().toPoint());
+        const PageObject *object = m_publication->object(id);
+        if (handle != NoHandle && object) {
+            m_drag = Drag::CropHandle;
+            m_shiftCrop = true;
+            m_handle = handle;
+            m_cropStart = object->picture;
+            m_cropStartBox = object->box.normalized();
+            m_cropStartClip = object->clip;
+            m_dragStartPage = page;
+            m_dragMoved = false;
+            setViewportCursor(QStringLiteral("square-crop"));
+            Q_EMIT hint(QStringLiteral("Cropping: this edge of the picture moves and the picture "
+                                       "stays put. Undo puts it back. Without Shift the handles "
+                                       "resize."));
+            viewport()->update();
+            return true;
+        }
+    }
+
     return false;
+}
+
+bool CanvasView::shiftCropArmed(Qt::KeyboardModifiers mods) const
+{
+    if (m_tool != QLatin1String("pointer") || !(mods & Qt::ShiftModifier) || !m_publication)
+        return false;
+    // A picture whose text is being edited is not one; a rotated or flipped
+    // frame's edges are not the page's, and the crop below moves the page's.
+    if (m_text && m_text->isActive())
+        return false;
+    const QString id = pictureTarget();
+    const PageObject *object = id.isEmpty() ? nullptr : m_publication->object(id);
+    return object && object->transform().isIdentity();
 }
 
 bool CanvasView::pictureMove(QMouseEvent *event, const QPointF &page)
@@ -645,7 +683,7 @@ bool CanvasView::pictureMove(QMouseEvent *event, const QPointF &page)
     }
 
     case Drag::CropHandle: {
-        if (m_cropMode == CropMode::Content) {
+        if (m_cropMode == CropMode::Content && !m_shiftCrop) {
             // Crop Content: the frame stays and the content is scaled about
             // the frame's centre, so dragging a corner outwards shows more of
             // the photograph.
@@ -705,7 +743,7 @@ bool CanvasView::pictureMove(QMouseEvent *event, const QPointF &page)
             Pic::contentRect(QRectF(QPointF(0, 0), m_cropStartBox.size()), natural, m_cropStart)
                 .translated(m_cropStartBox.topLeft());
         box = box.intersected(m_cropStartBox.united(picture)).normalized();
-        if (m_cropAspect > 0) {
+        if (m_cropAspect > 0 && !m_shiftCrop) {
             const double height = box.width() / m_cropAspect;
             if (height <= m_cropStartBox.height())
                 box.setHeight(height);
@@ -769,6 +807,7 @@ bool CanvasView::pictureRelease(QMouseEvent *event, const QPointF &page)
     if (m_drag != Drag::CropHandle && m_drag != Drag::CropNode && m_drag != Drag::PanPicture)
         return false;
     m_drag = Drag::None;
+    m_shiftCrop = false;
     m_handle = NoHandle;
     m_cropNode = -1;
     setFeedback(QString());

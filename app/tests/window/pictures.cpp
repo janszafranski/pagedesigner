@@ -1685,4 +1685,232 @@ void PictureGridRow::aPictureGridFillsFromDroppedFilesAndReflows()
     QCOMPARE(placed->box.topLeft(), QPointF(30, 30));
 }
 
+// JAN-1105: crop is part of selecting a picture. Shift held as one of the
+// Pointer's eight handles is pressed crops that side; a plain drag resizes.
+// And an area select over a picture is a region of it, not the picture.
+class ShiftCropRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void shiftOnEachHandleCropsAndAPlainDragResizes();
+    void anAreaSelectOverAPictureIsARegionNotTheObject();
+
+private:
+    static QRectF content(MainWindow &w, const QString &id)
+    {
+        const PageObject *o = w.publication()->object(id);
+        return o->contentRect(Doc::pictureNaturalSize(w.publication(), *o));
+    }
+    static bool same(const QRectF &a, const QRectF &b)
+    {
+        return qAbs(a.left() - b.left()) < 1.5 && qAbs(a.top() - b.top()) < 1.5
+            && qAbs(a.width() - b.width()) < 1.5 && qAbs(a.height() - b.height()) < 1.5;
+    }
+    static void send(CanvasView *canvas, QEvent::Type type, const QPointF &page,
+                     Qt::MouseButtons buttons, Qt::KeyboardModifiers mods)
+    {
+        const QPointF at = QPointF(canvas->toViewport(page).toPoint());
+        QMouseEvent e(type, at, canvas->viewport()->mapToGlobal(at),
+                      type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, buttons, mods);
+        QApplication::sendEvent(canvas->viewport(), &e);
+        QApplication::processEvents();
+    }
+    /** A drag whose press has @a atPress held and whose moves @a during. */
+    static void drag(CanvasView *canvas, const QPointF &from, const QPointF &to,
+                     Qt::KeyboardModifiers atPress, Qt::KeyboardModifiers during)
+    {
+        send(canvas, QEvent::MouseButtonPress, from, Qt::LeftButton, atPress);
+        for (int step = 1; step <= 4; ++step)
+            send(canvas, QEvent::MouseMove, from + (to - from) * step / 4.0, Qt::LeftButton,
+                 during);
+        send(canvas, QEvent::MouseButtonRelease, to, Qt::NoButton, during);
+    }
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(ShiftCropRow, "pictures/ShiftCropRow", 1335, 2);
+
+void ShiftCropRow::shiftOnEachHandleCropsAndAPlainDragResizes()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+    const QString path = testPicture(QStringLiteral("shift-crop.png"), 400, 400);
+    QVERIFY(!path.isEmpty());
+    // The banner: a picture wider than tall, filling its frame, so some of it
+    // is already hidden above and below.
+    const QString id = scene.picture(path, QRectF(100, 100, 400, 200));
+    QVERIFY(!id.isEmpty());
+    PageObject wide = *w.publication()->object(id);
+    wide.box = QRectF(100, 100, 400, 200);
+    w.publication()->updateObject(wide);
+    chooseTool(&w, QStringLiteral("pointer"));
+    canvas->setSelection({id});
+    const QRectF box(100, 100, 400, 200);
+    const QRectF shown = content(w, id);
+    const QJsonObject start = w.publication()->toJson();
+
+    // --- the markers and the cursor change with Shift, over a handle.
+    const QPointF top(300, 100);
+    const auto handleColour = [&] {
+        return canvas->viewport()->grab().toImage().pixelColor(canvas->toViewport(top).toPoint());
+    };
+    send(canvas, QEvent::MouseMove, top, Qt::NoButton, Qt::NoModifier);
+    QCOMPARE(canvas->viewport()->cursor().shape(), Qt::SizeVerCursor);
+    QCOMPARE(handleColour(), QColor(Qt::white));
+    QTest::keyPress(canvas, Qt::Key_Shift, Qt::ShiftModifier);
+    send(canvas, QEvent::MouseMove, top, Qt::NoButton, Qt::ShiftModifier);
+    QCOMPARE(canvas->viewport()->cursor().shape(), Qt::BitmapCursor);
+    const QColor mark = handleColour();
+    QVERIFY2(mark != QColor(Qt::white) && mark.red() > mark.blue(),
+             qPrintable(QStringLiteral("the top handle with Shift is %1, not a crop mark")
+                            .arg(mark.name())));
+    QTest::keyRelease(canvas, Qt::Key_Shift, Qt::NoModifier);
+    send(canvas, QEvent::MouseMove, top, Qt::NoButton, Qt::NoModifier);
+    QCOMPARE(handleColour(), QColor(Qt::white));
+
+    // --- a plain drag on a handle still resizes: the picture re-fits.
+    w.undoStack()->clear();
+    drag(canvas, QPointF(500, 200), QPointF(440, 200), Qt::NoModifier, Qt::NoModifier);
+    QCOMPARE(qRound(w.publication()->object(id)->box.right()), 440);
+    QVERIFY2(!same(content(w, id), shown), "a plain handle drag is a resize");
+    QCOMPARE(w.undoStack()->count(), 1);
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == start);
+
+    // --- Shift on each of the eight crops that side, 30 points in, and the
+    //     picture stays where it was on the page. One Undo takes it back.
+    struct Side { const char *name; QPointF at; QPointF in; QRectF want; };
+    const QVector<Side> sides = {
+        {"top left", box.topLeft(), {30, 30}, box.adjusted(30, 30, 0, 0)},
+        {"top", {300, 100}, {0, 30}, box.adjusted(0, 30, 0, 0)},
+        {"top right", box.topRight(), {-30, 30}, box.adjusted(0, 30, -30, 0)},
+        {"right", {500, 200}, {-30, 0}, box.adjusted(0, 0, -30, 0)},
+        {"bottom right", box.bottomRight(), {-30, -30}, box.adjusted(0, 0, -30, -30)},
+        {"bottom", {300, 300}, {0, -30}, box.adjusted(0, 0, 0, -30)},
+        {"bottom left", box.bottomLeft(), {30, -30}, box.adjusted(30, 0, 0, -30)},
+        {"left", {100, 200}, {30, 0}, box.adjusted(30, 0, 0, 0)},
+    };
+    for (const Side &side : sides) {
+        canvas->setSelection({id});
+        w.undoStack()->clear();
+        drag(canvas, side.at, side.at + side.in, Qt::ShiftModifier, Qt::ShiftModifier);
+        const QRectF got = w.publication()->object(id)->box.normalized();
+        QVERIFY2(same(got, side.want),
+                 qPrintable(QStringLiteral("%1: the frame is %2,%3 %4x%5")
+                                .arg(QLatin1String(side.name))
+                                .arg(got.x()).arg(got.y()).arg(got.width()).arg(got.height())));
+        QVERIFY2(same(content(w, id), shown),
+                 qPrintable(QStringLiteral("%1: a crop moved or scaled the picture")
+                                .arg(QLatin1String(side.name))));
+        QCOMPARE(w.undoStack()->count(), 1);
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Crop Picture"));
+        w.undoStack()->undo();
+        QVERIFY2(w.publication()->toJson() == start, side.name);
+    }
+
+    // --- the press decides: Shift let go mid-drag is still a crop, and Shift
+    //     pressed only once a resize has begun still keeps its proportions.
+    canvas->setSelection({id});
+    drag(canvas, QPointF(500, 200), QPointF(470, 200), Qt::ShiftModifier, Qt::NoModifier);
+    QVERIFY(same(w.publication()->object(id)->box, box.adjusted(0, 0, -30, 0)));
+    QVERIFY(same(content(w, id), shown));
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == start);
+    canvas->setSelection({id});
+    // The top left: the bottom right turns the selection (JAN-1103).
+    drag(canvas, box.topLeft(), box.topLeft() + QPointF(100, 0), Qt::NoModifier,
+         Qt::ShiftModifier);
+    const QRectF resized = w.publication()->object(id)->box;
+    QVERIFY2(qAbs(resized.width() / resized.height() - 2.0) < 0.05,
+             "Shift after the press keeps a resize's proportions, as it did");
+    QVERIFY(!same(content(w, id), shown));
+}
+
+void ShiftCropRow::anAreaSelectOverAPictureIsARegionNotTheObject()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    CanvasView *canvas = w.canvas();
+    canvas->setViewOption(QStringLiteral("snapping"), false);
+    const QString path = m_dir.filePath(QStringLiteral("blue.png"));
+    QImage image(300, 100, QImage::Format_ARGB32);
+    image.fill(QColor(0, 0, 200));
+    QVERIFY(image.save(path));
+    const QString id = scene.picture(path, QRectF(60, 60, 300, 100));
+    QVERIFY(!id.isEmpty());
+    // A shape on top of it, as the "6" is over Jan's banner.
+    PageObject over;
+    over.type = ObjectType::Rectangle;
+    over.box = QRectF(0, 0, 500, 400);
+    over.fill = Ink::Fill::none();
+    const QString overId = w.publication()->addObject(over);
+    const QRectF frame = w.publication()->object(id)->box;
+    const auto pixel = [&](int x, int y) {
+        return Doc::pictureBits(w.publication(), *w.publication()->object(id))
+            .image.pixelColor(x, y);
+    };
+    const QPointF rightHandle(360, 110);
+    // Two pixels in from the middle of the right edge: inside the drawn
+    // handle, and inside the picture.
+    const auto at = [&](const QPointF &page) {
+        return canvas->viewport()->grab().toImage().pixelColor(
+            canvas->toViewport(page).toPoint() - QPoint(2, 0));
+    };
+
+    // The drag starts on the picture and on the shape: neither moves, and
+    // what is left is ants, with no handles saying "this object".
+    chooseTool(&w, QStringLiteral("rectangle-select"));
+    dragOnCanvas(canvas, QPointF(80, 70), QPointF(160, 130));
+    QVERIFY(canvas->hasPixelSelection());
+    QCOMPARE(canvas->pixelSelectionPicture(), id);
+    QCOMPARE(w.publication()->object(id)->box, frame);
+    QCOMPARE(w.publication()->object(overId)->box, QRectF(0, 0, 500, 400));
+    const QColor bare = at(rightHandle);
+    QVERIFY2(bare != QColor(Qt::white),
+             "the picture's resize handles are drawn under an area select");
+
+    // A colour fills the region red, and only the region; one Undo.
+    w.undoStack()->clear();
+    QVERIFY(canvas->fillPixelSelection(Ink::Colour::fromQColor(QColor(255, 0, 0))));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(pixel(60, 40), QColor(255, 0, 0));
+    QCOMPARE(pixel(150, 40), QColor(0, 0, 200));
+    w.undoStack()->undo();
+    QCOMPARE(pixel(60, 40), QColor(0, 0, 200));
+
+    // So does the Fill tool's bucket inside it.
+    chooseTool(&w, QStringLiteral("fill"));
+    canvas->setFillForeground(Ink::Colour::fromQColor(QColor(255, 0, 0)));
+    w.undoStack()->clear();
+    QTest::mouseClick(canvas->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      canvas->toViewport(QPointF(120, 100)).toPoint());
+    QApplication::processEvents();
+    QCOMPARE(pixel(60, 40), QColor(255, 0, 0));
+    QCOMPARE(pixel(150, 40), QColor(0, 0, 200));
+    QCOMPARE(w.undoStack()->count(), 1);
+    w.undoStack()->undo();
+    QCOMPARE(pixel(60, 40), QColor(0, 0, 200));
+
+    // Delete clears it; one Undo puts it back.
+    chooseTool(&w, QStringLiteral("rectangle-select"));
+    QVERIFY(canvas->hasPixelSelection());
+    w.undoStack()->clear();
+    QTest::keyClick(canvas, Qt::Key_Delete);
+    QVERIFY(w.publication()->object(id));
+    QCOMPARE(pixel(60, 40).alpha(), 0);
+    QCOMPARE(pixel(150, 40), QColor(0, 0, 200));
+    QCOMPARE(w.undoStack()->count(), 1);
+    w.undoStack()->undo();
+    QCOMPARE(pixel(60, 40), QColor(0, 0, 200));
+
+    // Back to the Pointer, the picture is the selection and its handles show.
+    chooseTool(&w, QStringLiteral("pointer"));
+    QCOMPARE(canvas->selection(), QStringList{id});
+    QCOMPARE(at(rightHandle), QColor(Qt::white));
+}
+
 #include "pictures.moc"

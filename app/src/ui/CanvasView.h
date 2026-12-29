@@ -1303,6 +1303,27 @@ private:
     Pic::Settings m_cropStart;
     QRectF m_cropStartBox;
     Doc::Curve m_cropStartClip;
+    /** JAN-1105: crop is part of selecting a picture. With the Pointer, Shift
+     *  held at the press on one of a selected picture's eight handles makes
+     *  that drag a crop and not a resize: the edge of what shows moves and
+     *  the picture stays where it is on the page. Decided at the press and
+     *  kept to the release, so letting Shift go mid-drag does not turn a
+     *  crop into a resize (and Shift pressed only once a resize has started
+     *  still keeps its proportions, as it always has). Always a Crop Frame
+     *  drag, free in aspect, whatever the Square Crop tool's bar says. */
+    bool m_shiftCrop = false;
+    /** Whether a press with @a mods on a handle now would crop: the Pointer,
+     *  Shift, and one unlocked, unrotated picture or PDF selected. The
+     *  handles and the cursor say so while it is true. */
+    bool shiftCropArmed(Qt::KeyboardModifiers mods) const;
+    /** Whether the selection's handles are drawn as crop marks now; kept by
+     *  followCropMarkers() from the keys the canvas last saw. */
+    bool m_cropMarkers = false;
+    void followCropMarkers(Qt::KeyboardModifiers mods);
+    /** Whether the selection's handles are drawn as crop marks now. */
+    bool showsCropMarks() const;
+    /** The eight crop marks round @a box, in viewport coordinates. */
+    void paintCropMarkers(QPainter &p, const QRectF &box) const;
 
     // --- `P6`: the Fill, Transparency and Shadow tools (parity H) --------
     // The implementation of this section is in CanvasColour.cpp. It is the
