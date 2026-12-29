@@ -12,8 +12,14 @@
 #include "ObjectPanels.h"
 #include "PanelCensus.h"
 #include "TextDialogs.h"
+#include "TextEditor.h"
+#include "../text/FontCatalogue.h"
 
 #include <QAction>
+#include <QCheckBox>
+#include <QColorDialog>
+#include <QFormLayout>
+#include <QHBoxLayout>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
@@ -791,10 +797,217 @@ void MainWindow::showCanvasMenu(const QString &id, const QPoint &global)
                 [this, panel] { showPanel(panel); });
         if (o->type == Doc::ObjectType::TextFrame)
             add("text.text-frame-properties");
+        if (Doc::isTextual(o->type) && o->field == Doc::Field::None) {
+            m_canvasMenu->addSeparator();
+            own(QStringLiteral("textProperties"), QStringLiteral("Properties…"),
+                [this] { openTextProperties(); });
+        }
     }
     // `popup`, not `exec`: an `exec` is a nested event loop, and under the
     // offscreen platform the suite runs there is nobody to dismiss one.
     m_canvasMenu->popup(global);
+}
+
+void MainWindow::openTextProperties()
+{
+    if (!m_publication || !m_canvas)
+        return;
+    // A caret with no letters selected would format only what is typed next.
+    // Properties is about the text, so it finishes the edit and takes the
+    // whole object; letters selected in it are what it formats instead.
+    if (m_canvas->isEditingText()) {
+        TextEditor *text = m_canvas->textEditor();
+        if (!text || !text->hasSelection()) {
+            const QString frame = text ? text->frameId() : QString();
+            m_canvas->endTextEdit();
+            if (m_publication->object(frame))
+                m_canvas->setSelection({frame});
+        }
+    }
+    if (!canFormatText()) {
+        showHint(QStringLiteral("Type some text first: Properties sets how the letters look."));
+        return;
+    }
+
+    auto *dialog = new QDialog(this);
+    dialog->setObjectName(QStringLiteral("textPropertiesDialog"));
+    dialog->setWindowTitle(QStringLiteral("Text Properties"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    auto *form = new QFormLayout;
+    const Text::ResolvedChar shown = shownTextChar();
+    const Text::ResolvedPara para = shownTextPara();
+
+    auto *font = new QComboBox(dialog);
+    font->setObjectName(QStringLiteral("textProperties:font"));
+    font->setEditable(true);
+    font->addItems(Text::FontCatalogue::installed());
+    font->setCurrentText(shown.family);
+    connect(font, &QComboBox::activated, this, [this, font](int index) {
+        Text::CharFormat format;
+        format.family = font->itemText(index);
+        applyTextCharFormat(format, QStringLiteral("Font"));
+    });
+    form->addRow(QStringLiteral("Font:"), font);
+
+    auto *size = new QComboBox(dialog);
+    size->setObjectName(QStringLiteral("textProperties:size"));
+    size->setEditable(true);
+    for (double points : {8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 36.0,
+                          48.0, 60.0, 72.0, 96.0, 120.0, 144.0, 200.0, 288.0})
+        size->addItem(QString::number(points, 'g', 4), points);
+    size->setCurrentText(QString::number(shown.size, 'g', 4));
+    const auto applySize = [this, size] {
+        const double points = size->currentText().toDouble();
+        if (points <= 0)
+            return;
+        Text::CharFormat format;
+        format.size = points;
+        applyTextCharFormat(format, QStringLiteral("Font Size"));
+    };
+    connect(size, &QComboBox::activated, this, applySize);
+    connect(size->lineEdit(), &QLineEdit::editingFinished, this, applySize);
+    form->addRow(QStringLiteral("Size (pt):"), size);
+
+    // A swatch is a button painted in its colour; pressing it opens a colour
+    // picker, which applies the colour when it is chosen.
+    const auto paintSwatch = [](QToolButton *button, const QColor &colour) {
+        QPixmap sample(28, 16);
+        sample.fill(colour.isValid() ? colour : QColor(Qt::transparent));
+        button->setIcon(QIcon(sample));
+        button->setIconSize(sample.size());
+        button->setProperty("colour", colour);
+    };
+    const auto swatch = [this, dialog, paintSwatch](const QString &key, const QColor &was,
+                                                     const QString &title,
+                                                     const std::function<void(QColor)> &apply) {
+        auto *button = new QToolButton(dialog);
+        button->setObjectName(QStringLiteral("textProperties:") + key);
+        paintSwatch(button, was);
+        connect(button, &QToolButton::clicked, this, [dialog, button, key, title, apply,
+                                                      paintSwatch] {
+            auto *picker = new QColorDialog(dialog);
+            picker->setObjectName(QStringLiteral("textProperties:") + key + QStringLiteral("Picker"));
+            picker->setWindowTitle(title);
+            picker->setAttribute(Qt::WA_DeleteOnClose);
+            const QColor was = button->property("colour").value<QColor>();
+            picker->setCurrentColor(was.isValid() ? was : QColor(Qt::black));
+            connect(picker, &QColorDialog::colorSelected, button,
+                    [button, apply, paintSwatch](const QColor &chosen) {
+                        if (!chosen.isValid())
+                            return;
+                        paintSwatch(button, chosen);
+                        apply(chosen);
+                    });
+            picker->open();
+        });
+        return button;
+    };
+
+    const Ink::Context ink = m_publication->inkContext();
+    form->addRow(QStringLiteral("Fill:"),
+                 swatch(QStringLiteral("fill"), Ink::display(shown.colour, ink),
+                        QStringLiteral("Text Fill"), [this](const QColor &chosen) {
+                            Text::CharFormat format;
+                            format.colour = Ink::Colour::fromQColor(chosen);
+                            applyTextCharFormat(format, QStringLiteral("Text Colour"));
+                        }));
+
+    auto *outlineWidth = new QDoubleSpinBox(dialog);
+    outlineWidth->setObjectName(QStringLiteral("textProperties:outlineWidth"));
+    outlineWidth->setRange(0.0, 50.0);
+    outlineWidth->setSingleStep(0.5);
+    outlineWidth->setDecimals(2);
+    outlineWidth->setSuffix(QStringLiteral(" pt"));
+    outlineWidth->setSpecialValueText(QStringLiteral("None"));
+    outlineWidth->setValue(shown.hasOutline() ? shown.outlineWidth : 0.0);
+    QToolButton *outline = swatch(
+        QStringLiteral("outline"), shown.outline.isSet() ? Ink::display(shown.outline, ink)
+                                                         : QColor(),
+        QStringLiteral("Text Outline"), [this, outlineWidth](const QColor &chosen) {
+            // A colour with no width would be no outline at all, so choosing
+            // one gives it a point if it had none.
+            Text::CharFormat format;
+            format.outline = Ink::Colour::fromQColor(chosen);
+            if (outlineWidth->value() <= 0) {
+                format.outlineWidth = 1.0;
+                const QSignalBlocker quiet(outlineWidth);
+                outlineWidth->setValue(1.0);
+            }
+            applyTextCharFormat(format, QStringLiteral("Text Outline"));
+        });
+    connect(outlineWidth, &QDoubleSpinBox::valueChanged, this, [this, outline, paintSwatch](double w) {
+        Text::CharFormat format;
+        format.outlineWidth = w;
+        // And a width with no colour outlines in the ink colour.
+        if (w > 0 && !shownTextChar().outline.isSet()) {
+            format.outline = Ink::Colour::defaultInk();
+            paintSwatch(outline, Ink::display(*format.outline, m_publication->inkContext()));
+        }
+        applyTextCharFormat(format, QStringLiteral("Outline Width"));
+    });
+    auto *outlineRow = new QHBoxLayout;
+    outlineRow->addWidget(outline);
+    outlineRow->addWidget(outlineWidth, 1);
+    form->addRow(QStringLiteral("Outline:"), outlineRow);
+
+    const auto toggle = [this, dialog](const QString &key, const QString &label, bool on,
+                                       std::optional<bool> Text::CharFormat::*field) {
+        auto *box = new QCheckBox(label, dialog);
+        box->setObjectName(QStringLiteral("textProperties:") + key);
+        box->setChecked(on);
+        connect(box, &QCheckBox::toggled, this, [this, label, field](bool now) {
+            Text::CharFormat format;
+            format.*field = now;
+            applyTextCharFormat(format, label);
+        });
+        return box;
+    };
+    auto *styleRow = new QHBoxLayout;
+    styleRow->addWidget(toggle(QStringLiteral("bold"), QStringLiteral("Bold"), shown.bold,
+                               &Text::CharFormat::bold));
+    styleRow->addWidget(toggle(QStringLiteral("italic"), QStringLiteral("Italic"), shown.italic,
+                               &Text::CharFormat::italic));
+    styleRow->addStretch(1);
+    form->addRow(QStringLiteral("Style:"), styleRow);
+
+    auto *align = new QComboBox(dialog);
+    align->setObjectName(QStringLiteral("textProperties:align"));
+    align->addItem(QStringLiteral("Left"), int(Text::Align::Left));
+    align->addItem(QStringLiteral("Centre"), int(Text::Align::Centre));
+    align->addItem(QStringLiteral("Right"), int(Text::Align::Right));
+    align->addItem(QStringLiteral("Justify"), int(Text::Align::Justify));
+    align->setCurrentIndex(qMax(0, align->findData(int(para.align))));
+    connect(align, &QComboBox::activated, this, [this, align](int index) {
+        Text::ParaFormat format;
+        format.align = Text::Align(align->itemData(index).toInt());
+        applyTextParaFormat(format, QStringLiteral("Alignment"));
+    });
+    form->addRow(QStringLiteral("Alignment:"), align);
+
+    auto *spacing = new QDoubleSpinBox(dialog);
+    spacing->setObjectName(QStringLiteral("textProperties:lineSpacing"));
+    spacing->setRange(0.5, 5.0);
+    spacing->setSingleStep(0.1);
+    spacing->setDecimals(2);
+    spacing->setSuffix(QStringLiteral(" lines"));
+    spacing->setValue(para.lineSpacingMode == Text::LineSpacing::Multiple ? para.lineSpacing
+                                                                          : 1.0);
+    connect(spacing, &QDoubleSpinBox::valueChanged, this, [this](double lines) {
+        Text::ParaFormat format;
+        format.lineSpacingMode = Text::LineSpacing::Multiple;
+        format.lineSpacing = lines;
+        applyTextParaFormat(format, QStringLiteral("Line Spacing"));
+    });
+    form->addRow(QStringLiteral("Line spacing:"), spacing);
+
+    auto *layout = new QVBoxLayout(dialog);
+    layout->addLayout(form);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    // `open`, not `exec`: modal over the window, so the selection it formats
+    // cannot change under it, without a nested event loop.
+    dialog->open();
 }
 
 void MainWindow::editHyperlink()

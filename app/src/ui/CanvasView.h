@@ -978,6 +978,11 @@ private:
     void applyResize(const QPointF &pagePoint, bool keepProportions);
     void applyMove(const QPointF &pagePoint, bool constrainAxis);
     Doc::PageObject newObjectFor(const QRectF &pageRect) const;
+    /** The Artistic Text tool's drawn box (JAN-1106): the @a size @a format has
+     *  to be set in for its capitals to be @a drawn's height, and the frame
+     *  that puts their tops on its top edge and their baseline on its bottom. */
+    static QRectF artisticBoxToFill(const Text::ResolvedChar &format, const QRectF &drawn,
+                                    double *size);
 
     /** Snap @a rect, which is where the drag would put the selection. @a ignore
      *  names objects not to snap to — the ones being dragged. Fills in the
@@ -1038,6 +1043,9 @@ private:
      *  nothing typed it is taken back off the stack (JAN-1071). */
     QString m_newArtisticId;
     int m_newArtisticIndex = -1;
+    /** That text was started with a click rather than a drawn box, so it is
+     *  typed with no box round it (JAN-1106). */
+    bool m_newArtisticByClick = false;
 
     Drag m_drag = Drag::None;
     bool m_pointerDown = false;

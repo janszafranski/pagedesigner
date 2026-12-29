@@ -5,6 +5,7 @@
 
 #include <QClipboard>
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QListWidget>
@@ -3296,6 +3297,358 @@ void JanStoriesRow::hueSaturationTurnsAndColourisesAPicture()
         again.settle();
         QVERIFY2(isBlue(again.pixel(placed.center())),
                  qPrintable(describe(again.pixel(placed.center()))));
+    });
+}
+
+// JAN-1106: Jan, 29 Dec 2026, *"when I select text and draw a box... the text
+// should be the height of the box... not normal text in a box. If I want the
+// icon to just be a text field... I just click on the canvas and a flashing
+// text cursor line appears, and the box around the text appears when I click
+// away/finish text. Also the text should have a right button click
+// 'properties' that show its font, font size, Colour (inside and outline)"*.
+class JanTextToolRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void aDrawnBoxIsTheHeightOfTheLettersAndAResizeRescalesThem();
+    void aClickTypesAtABlinkingCaretAndTheBoxComesAfter();
+    void propertiesSetsFontSizeFillAndOutlineOneUndoEach();
+    void anOutlineIsDrawnRoundTheLettersAndSaved();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextToolRow, "stories/JanTextToolRow", 2520, 4);
+
+namespace {
+
+/** The ink of @a id's first line of letters, in page coordinates. */
+QRectF letterInk(Doc::Publication *pub, const QString &id)
+{
+    const PageObject *o = pub->object(id);
+    if (!o)
+        return {};
+    const Text::FrameResult *laid = pub->layoutFor(o->storyId).frame(id);
+    if (!laid || laid->lines.isEmpty())
+        return {};
+    return Text::glyphOutline(laid->lines.first()).boundingRect();
+}
+
+/** Pixels in @a image inside @a area within @a tolerance of @a colour. */
+int pixelsNear(const QImage &image, const QRect &area, const QColor &colour, int tolerance = 40)
+{
+    int count = 0;
+    const QRect inside = area.intersected(image.rect());
+    for (int y = inside.top(); y <= inside.bottom(); ++y)
+        for (int x = inside.left(); x <= inside.right(); ++x) {
+            const QColor c = image.pixelColor(x, y);
+            if (qAbs(c.red() - colour.red()) < tolerance
+                && qAbs(c.green() - colour.green()) < tolerance
+                && qAbs(c.blue() - colour.blue()) < tolerance)
+                ++count;
+        }
+    return count;
+}
+
+/** The text's first character's format, as the story holds it. */
+Text::ResolvedChar firstChar(Doc::Publication *pub, const QString &id)
+{
+    return pub->storyCharFormat(pub->object(id)->storyId);
+}
+
+/** Right-click @a id's letters and choose Properties…; the dialog it opens. */
+QDialog *openProperties(StoryWindow &s, const QString &id)
+{
+    const QRectF ink = letterInk(s.pub(), id);
+    QPointF onInk;
+    const PageObject *o = s.pub()->object(id);
+    for (double y = ink.top(); y < ink.bottom() && onInk.isNull(); y += 0.5)
+        for (double x = ink.left(); x < ink.right() && onInk.isNull(); x += 0.5)
+            if (s.pub()->hits(*o, QPointF(x, y)))
+                onInk = QPointF(x, y);
+    if (onInk.isNull())
+        return nullptr;
+    const QPoint at = s.at(onInk);
+    QTest::mousePress(s.canvas()->viewport(), Qt::RightButton, Qt::NoModifier, at);
+    QTest::mouseRelease(s.canvas()->viewport(), Qt::RightButton, Qt::NoModifier, at);
+    s.settle();
+    auto *menu = s.w.findChild<QMenu *>(QStringLiteral("canvas:contextMenu"));
+    if (!menu || !menu->isVisible())
+        return nullptr;
+    QAction *properties = nullptr;
+    for (QAction *a : menu->actions())
+        if (a->text() == QStringLiteral("Properties…"))
+            properties = a;
+    menu->close();
+    if (!properties || properties->toolTip().isEmpty())
+        return nullptr;
+    properties->trigger();
+    s.settle();
+    return s.w.findChild<QDialog *>(QStringLiteral("textPropertiesDialog"));
+}
+
+/** Press swatch @a key in @a dialog and choose @a colour in its picker. */
+bool pickColour(StoryWindow &s, QDialog *dialog, const QString &key, const QColor &colour)
+{
+    auto *button = dialog->findChild<QToolButton *>(QStringLiteral("textProperties:") + key);
+    if (!button)
+        return false;
+    button->click();
+    s.settle();
+    auto *picker = dialog->findChild<QColorDialog *>(QStringLiteral("textProperties:") + key
+                                                     + QStringLiteral("Picker"));
+    if (!picker || !picker->isVisible())
+        return false;
+    picker->setCurrentColor(colour);
+    picker->accept();
+    s.settle();
+    return true;
+}
+
+} // namespace
+
+void JanTextToolRow::aDrawnBoxIsTheHeightOfTheLettersAndAResizeRescalesThem()
+{
+    // Story: "I pick Artistic Text and drag a box 120pt tall, and type HELLO.
+    // The capitals run from the top of my box to the bottom of it. I drag the
+    // bottom handle down and the letters grow with the box."
+    StoryWindow s(QStringLiteral("jan1106-box"));
+    chooseTool(&s.w, QStringLiteral("artistic-text"));
+    s.drag(QPointF(100, 200), QPointF(400, 320));
+    QVERIFY(s.canvas()->isEditingText());
+    s.type(QStringLiteral("HELLO"));
+    s.shot(QStringLiteral("typed"));
+    s.canvas()->endTextEdit();
+    s.settle();
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY(o);
+    const QString id = o->id;
+    QCOMPARE(o->type, ObjectType::ArtisticText);
+
+    // To within the overshoot a round letter has past the capital's line
+    // and the baseline in any face: the O of HELLO is a couple of points
+    // proud at this size.
+    const QRectF ink = letterInk(s.pub(), id);
+    QVERIFY2(qAbs(ink.top() - 200) < 4.0 && qAbs(ink.bottom() - 320) < 4.0,
+             qPrintable(QStringLiteral("drew 200..320, the capitals are %1..%2")
+                            .arg(ink.top()).arg(ink.bottom())));
+    // Not ordinary type in a frame: well over the 0.7 × height it used to be.
+    const double size = firstChar(s.pub(), id).size;
+    QVERIFY2(size > 120.0, qPrintable(QStringLiteral("size %1pt").arg(size)));
+    // The width followed the text, which is longer than the box drawn.
+    QVERIFY(qAbs(s.pub()->object(id)->box.width() - (ink.right() - o->box.left())) < size * 0.2);
+
+    // Resized from the bottom handle: the letters scale with the box.
+    chooseTool(&s.w, QStringLiteral("pointer"));
+    s.canvas()->setSelection({id});
+    s.settle();
+    const QRectF box = s.pub()->object(id)->box;
+    s.drag(QPointF(box.center().x(), box.bottom()), QPointF(box.center().x(), box.bottom() + 90));
+    const QRectF grown = s.pub()->object(id)->box;
+    const double factor = grown.height() / box.height();
+    QVERIFY2(factor > 1.3, qPrintable(QStringLiteral("the box went %1 -> %2")
+                                          .arg(box.height()).arg(grown.height())));
+    QVERIFY(qAbs(firstChar(s.pub(), id).size - size * factor) < size * factor * 0.02);
+    const QRectF grownInk = letterInk(s.pub(), id);
+    QVERIFY(qAbs(grownInk.height() - ink.height() * factor) < 3.0);
+    s.shot(QStringLiteral("resized"));
+}
+
+void JanTextToolRow::aClickTypesAtABlinkingCaretAndTheBoxComesAfter()
+{
+    // Story: "I pick Artistic Text and click on the page. A cursor blinks
+    // there and no box. I type, then click away, and the box is round it. A
+    // click and a click away with nothing typed leaves nothing."
+    StoryWindow s(QStringLiteral("jan1106-click"));
+    chooseTool(&s.w, QStringLiteral("artistic-text"));
+    // The box is a line round the object's bounds in the selection's colour,
+    // so that is where it is looked for: along the top and bottom edges,
+    // which the caret -- one upright pixel -- cannot fill, whatever colour a
+    // machine's theme draws it in.
+    const auto boxEdges = [&](const QString &objectId) {
+        const QImage image = s.canvas()->viewport()->grab().toImage();
+        const QRect r = s.canvas()->toViewport(s.pub()->object(objectId)->bounds()).toRect();
+        // Blue enough to be the selection's line, antialiased into the page
+        // or not.
+        int count = 0;
+        for (int y : {r.top(), r.bottom()})
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int x = r.left(); x <= r.right(); ++x) {
+                    if (!image.rect().contains(x, y + dy))
+                        continue;
+                    const QColor c = image.pixelColor(x, y + dy);
+                    if (c.blue() - c.red() > 40 && c.blue() - c.green() > 20)
+                        ++count;
+                }
+        return std::pair<int, int>(count, r.width());
+    };
+    s.click(QPointF(120, 150));
+    QVERIFY(s.canvas()->isEditingText());
+    QVERIFY(s.canvas()->textEditor()->isCaretBlinking());
+    s.type(QStringLiteral("Plain text"));
+    const QString id = onlyObject(s.pub())->id;
+    s.shot(QStringLiteral("typing"));
+    const auto typing = boxEdges(id);
+    // A caret's ends may touch the two edges; a box would run along them.
+    QVERIFY2(typing.first * 4 < typing.second,
+             qPrintable(QStringLiteral("%1 pixels of box edge while typing, box %2 wide")
+                            .arg(typing.first).arg(typing.second)));
+
+    s.click(QPointF(500, 600));
+    QVERIFY(!s.canvas()->isEditingText());
+    QCOMPARE(s.pub()->objects().size(), 1);
+    QCOMPARE(s.canvas()->selection(), QStringList{id});
+    s.shot(QStringLiteral("finished"));
+    const auto finished = boxEdges(id);
+    QVERIFY2(finished.first > finished.second,
+             qPrintable(QStringLiteral("%1 pixels of box edge once finished, box %2 wide")
+                            .arg(finished.first).arg(finished.second)));
+
+    // Empty: nothing is left.
+    s.click(QPointF(120, 500));
+    QVERIFY(s.canvas()->isEditingText());
+    QCOMPARE(s.pub()->objects().size(), 2);
+    s.click(QPointF(500, 700));
+    QCOMPARE(s.pub()->objects().size(), 1);
+    QCOMPARE(s.pub()->objects().first().id, id);
+
+    // A drawn box shows while it is typed into: that one is a size.
+    s.drag(QPointF(100, 300), QPointF(300, 360));
+    QVERIFY(s.canvas()->isEditingText());
+    s.type(QStringLiteral("Big"));
+    const QString big = s.pub()->objects().last().id;
+    const auto drawn = boxEdges(big);
+    QVERIFY(drawn.first > drawn.second);
+}
+
+void JanTextToolRow::propertiesSetsFontSizeFillAndOutlineOneUndoEach()
+{
+    // Story: "I right-click my headline and choose Properties. I change the
+    // font, the size, the inside colour and the outline, and each one shows
+    // at once. Ctrl+Z takes back one change at a time."
+    StoryWindow s(QStringLiteral("jan1106-properties"));
+    chooseTool(&s.w, QStringLiteral("artistic-text"));
+    s.drag(QPointF(100, 200), QPointF(400, 260));
+    s.type(QStringLiteral("HEADLINE"));
+    s.canvas()->endTextEdit();
+    s.settle();
+    const QString id = onlyObject(s.pub())->id;
+    chooseTool(&s.w, QStringLiteral("pointer"));
+
+    QDialog *dialog = openProperties(s, id);
+    QVERIFY2(dialog && dialog->isVisible(), "right-click > Properties… opened no dialog");
+    Doc::UndoStack *undo = s.w.undoStack();
+    const Text::ResolvedChar was = firstChar(s.pub(), id);
+    int entries = undo->count();
+
+    // Font.
+    auto *font = dialog->findChild<QComboBox *>(QStringLiteral("textProperties:font"));
+    QVERIFY(font);
+    QCOMPARE(font->currentText(), was.family);
+    int other = -1;
+    for (int i = 0; i < font->count() && other < 0; ++i)
+        if (font->itemText(i) != was.family)
+            other = i;
+    QVERIFY(other >= 0);
+    font->setCurrentIndex(other);
+    Q_EMIT font->activated(other);
+    s.settle();
+    QCOMPARE(firstChar(s.pub(), id).family, font->itemText(other));
+    QCOMPARE(undo->count(), ++entries);
+
+    // Size, typed.
+    auto *size = dialog->findChild<QComboBox *>(QStringLiteral("textProperties:size"));
+    QVERIFY(size);
+    const QRectF before = s.pub()->object(id)->box;
+    size->lineEdit()->setText(QStringLiteral("96"));
+    Q_EMIT size->lineEdit()->editingFinished();
+    s.settle();
+    QCOMPARE(firstChar(s.pub(), id).size, 96.0);
+    QCOMPARE(undo->count(), ++entries);
+    QVERIFY2(s.pub()->object(id)->box.height() != before.height(),
+             "the box did not follow the new size");
+
+    // Fill.
+    QVERIFY(pickColour(s, dialog, QStringLiteral("fill"), QColor(QStringLiteral("#ffd400"))));
+    QCOMPARE(Ink::display(firstChar(s.pub(), id).colour, s.pub()->inkContext()).name(),
+             QStringLiteral("#ffd400"));
+    QCOMPARE(undo->count(), ++entries);
+
+    // Outline: the colour, which gives it a point of width, then the width.
+    QVERIFY(pickColour(s, dialog, QStringLiteral("outline"), QColor(QStringLiteral("#c00000"))));
+    Text::ResolvedChar now = firstChar(s.pub(), id);
+    QCOMPARE(Ink::display(now.outline, s.pub()->inkContext()).name(), QStringLiteral("#c00000"));
+    QCOMPARE(now.outlineWidth, 1.0);
+    QCOMPARE(undo->count(), ++entries);
+    auto *width = dialog->findChild<QDoubleSpinBox *>(QStringLiteral("textProperties:outlineWidth"));
+    QVERIFY(width);
+    QCOMPARE(width->value(), 1.0);
+    width->setValue(4.0);
+    s.settle();
+    QCOMPARE(firstChar(s.pub(), id).outlineWidth, 4.0);
+    QCOMPARE(undo->count(), ++entries);
+
+    // Bold, alignment and line spacing are there too.
+    QVERIFY(dialog->findChild<QCheckBox *>(QStringLiteral("textProperties:bold")));
+    QVERIFY(dialog->findChild<QCheckBox *>(QStringLiteral("textProperties:italic")));
+    QVERIFY(dialog->findChild<QComboBox *>(QStringLiteral("textProperties:align")));
+    QVERIFY(dialog->findChild<QDoubleSpinBox *>(QStringLiteral("textProperties:lineSpacing")));
+    s.shot(QStringLiteral("dialog"));
+    dialog->close();
+    s.settle();
+
+    // One Undo per change, newest first.
+    s.undo();
+    QCOMPARE(firstChar(s.pub(), id).outlineWidth, 1.0);
+    s.undo();
+    QVERIFY(!firstChar(s.pub(), id).hasOutline());
+    s.undo();
+    QCOMPARE(firstChar(s.pub(), id).colour, was.colour);
+    s.undo();
+    QCOMPARE(firstChar(s.pub(), id).size, was.size);
+    s.undo();
+    QCOMPARE(firstChar(s.pub(), id).family, was.family);
+}
+
+void JanTextToolRow::anOutlineIsDrawnRoundTheLettersAndSaved()
+{
+    // Story: "White letters with a red outline show red round every letter on
+    // the page, and are still outlined after I save and reopen."
+    StoryWindow s(QStringLiteral("jan1106-outline"));
+    chooseTool(&s.w, QStringLiteral("artistic-text"));
+    s.drag(QPointF(100, 200), QPointF(400, 280));
+    s.type(QStringLiteral("OUTLINE"));
+    s.canvas()->endTextEdit();
+    s.settle();
+    const QString id = onlyObject(s.pub())->id;
+    chooseTool(&s.w, QStringLiteral("pointer"));
+    s.canvas()->setSelection({});
+    s.settle();
+    const QColor red(QStringLiteral("#d01010"));
+    const QRect area = s.canvas()->toViewport(s.pub()->object(id)->box).toRect();
+    QCOMPARE(pixelsNear(s.canvas()->viewport()->grab().toImage(), area, red), 0);
+
+    QDialog *dialog = openProperties(s, id);
+    QVERIFY(dialog);
+    QVERIFY(pickColour(s, dialog, QStringLiteral("fill"), Qt::white));
+    QVERIFY(pickColour(s, dialog, QStringLiteral("outline"), red));
+    dialog->findChild<QDoubleSpinBox *>(QStringLiteral("textProperties:outlineWidth"))
+        ->setValue(3.0);
+    dialog->close();
+    s.canvas()->setSelection({});
+    s.settle();
+    const QImage shown = s.canvas()->viewport()->grab().toImage();
+    QVERIFY2(pixelsNear(shown, area, red) > 200,
+             qPrintable(QStringLiteral("%1 red pixels round the letters")
+                            .arg(pixelsNear(shown, area, red))));
+    s.shot(QStringLiteral("outlined"));
+
+    const QString file = m_dir.filePath(QStringLiteral("jan1106-outline.pagc"));
+    QVERIFY(s.saveAs(file));
+    REOPEN_AND(file, {
+        const PageObject &o = pub->objects().first();
+        const Text::ResolvedChar back = pub->storyCharFormat(o.storyId);
+        QCOMPARE(back.outlineWidth, 3.0);
+        QCOMPARE(Ink::display(back.outline, pub->inkContext()).name(), red.name());
     });
 }
 

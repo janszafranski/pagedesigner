@@ -400,6 +400,7 @@ int StyleSheet::replaceColour(const Ink::Colour &from, const Ink::Colour &to)
     for (Style &style : m_styles) {
         swap(style.character.colour);
         swap(style.character.highlight);
+        swap(style.character.outline);
     }
     // The base properties, which are where the publication's body colour
     // actually lives: a style that says nothing about colour inherits it from

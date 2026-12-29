@@ -925,6 +925,7 @@
     "panel:pages:pageProperties": "Rename this page, and set what it carries over from its master",
     "canvas:contextMenu:editText": "Put a caret in this text to type into it, as a double-click does",
     "canvas:contextMenu:transform": "Show the Transform panel, to set this object's exact position, size and angle",
+    "canvas:contextMenu:textProperties": "Set this text's font, size, fill and outline colour, style, alignment and line spacing",
     "Fill ▸ Fill Tool": "Drag a gradient fill across an object, setting its direction and length",
     "Fill ▸ Fill…": "Open the full fill settings — solid, gradient, bitmap and the colour itself",
     "Fill ▸ Swatches Panel": "Show the Swatches panel, where this publication's colours live",

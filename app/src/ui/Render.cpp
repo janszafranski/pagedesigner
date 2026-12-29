@@ -70,6 +70,26 @@ QRectF Options::map(const QRectF &pageRect) const
 // break, which is what keeps the screen, the thumbnail and the printed page
 // identical.
 
+namespace {
+
+/** The outline round the letters of @a text, drawn over the letters the
+ *  painter has just filled (JAN-1106): Text Properties' outline colour and
+ *  width. The width is in points, so it scales with the view as the type
+ *  does. */
+void strokeLetters(QPainter &p, const QPointF &origin, const QFont &font, const QString &text,
+                   const Text::ResolvedChar &format, const Options &options)
+{
+    if (!format.hasOutline() || text.isEmpty())
+        return;
+    QPainterPath letters;
+    letters.addText(origin, font, text);
+    QPen pen(Ink::display(format.outline, options.ink), format.outlineWidth * options.scale);
+    pen.setJoinStyle(Qt::RoundJoin);
+    p.strokePath(letters, pen);
+}
+
+} // namespace
+
 void paintLine(QPainter &p, const Text::Line &line, const Options &options)
 {
     const double scale = options.scale;
@@ -117,6 +137,7 @@ void paintLine(QPainter &p, const Text::Line &line, const Options &options)
         p.setPen(Ink::display(item.format.colour, options.ink));
         p.setFont(font);
         p.drawText(origin, item.text);
+        strokeLetters(p, origin, font, item.text, item.format, options);
 
         // The decorations, drawn rather than asked of the font: the
         // specification lists seven underline styles and QFont has one.
@@ -290,8 +311,10 @@ void paintPathText(QPainter &p, const Doc::Publication *publication, const PageO
         p.translate(at);
         p.rotate(glyph.angle);
         p.setPen(Ink::display(glyph.format.colour, options.ink));
-        p.setFont(glyph.format.font(options.scale));
+        const QFont font = glyph.format.font(options.scale);
+        p.setFont(font);
         p.drawText(QPointF(0, 0), glyph.text);
+        strokeLetters(p, QPointF(0, 0), font, glyph.text, glyph.format, options);
         p.restore();
     }
 }

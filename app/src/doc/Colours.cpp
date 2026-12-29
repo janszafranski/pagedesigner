@@ -133,11 +133,15 @@ QVector<Ink::Colour> Publication::colourSweep(bool includeUnusedStyles) const
             add(resolved.colour);
             if (resolved.highlight.isSet())
                 add(resolved.highlight);
+            if (resolved.outline.isSet())
+                add(resolved.outline);
             for (const Text::Run &run : paragraph.runs) {
                 if (run.format.colour)
                     add(*run.format.colour);
                 if (run.format.highlight)
                     add(*run.format.highlight);
+                if (run.format.outline)
+                    add(*run.format.outline);
             }
         }
     }
@@ -149,6 +153,8 @@ QVector<Ink::Colour> Publication::colourSweep(bool includeUnusedStyles) const
                 add(*style.character.colour);
             if (style.character.highlight)
                 add(*style.character.highlight);
+            if (style.character.outline)
+                add(*style.character.outline);
         }
     }
     return out;
@@ -214,6 +220,11 @@ int Publication::replaceColour(const Ink::Colour &from, const Ink::Colour &to)
                 }
                 if (run.format.highlight && *run.format.highlight == from) {
                     run.format.highlight = to;
+                    ++changed;
+                    touchedStory = true;
+                }
+                if (run.format.outline && *run.format.outline == from) {
+                    run.format.outline = to;
                     ++changed;
                     touchedStory = true;
                 }
