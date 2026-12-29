@@ -1277,7 +1277,9 @@ void StudioGroupRow::aStudioGroupIsTitledWithOneWord()
     QCOMPARE(seen, expected);
 
     // --- closing a panel leaves the word; floating carries it out and back.
-    StudioDock *first = w.studioDocks().first();
+    // Document by name: it is no longer the first group (JAN-1104).
+    StudioDock *first = w.studioDock(QStringLiteral("Group 1"));
+    QVERIFY(first);
     QAction *item = nullptr;
     QAction *studio = w.action(QStringLiteral("view.studio"));
     QVERIFY(studio && studio->menu());
