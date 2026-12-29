@@ -1,5 +1,6 @@
 #include "Assets.h"
 
+#include "BrandKit.h"
 #include "Packs.h"
 #include "Templates.h"
 #include "../doc/ObjectStyle.h"
@@ -455,7 +456,7 @@ QVector<Category> categories()
 {
     return {Category::Pictures,      Category::Graphics, Category::Backgrounds,
             Category::PictureFrames, Category::Styles,   Category::Pages,
-            Category::MyDesigns};
+            Category::MyDesigns, Category::BrandKit};
 }
 
 bool isUserSupplied(Category category)
@@ -463,6 +464,7 @@ bool isUserSupplied(Category category)
     switch (category) {
     case Category::Pictures:
     case Category::MyDesigns:
+    case Category::BrandKit:
         return true;
     case Category::Graphics:
     case Category::Backgrounds:
@@ -491,6 +493,8 @@ QString categoryName(Category category)
         return QStringLiteral("Pages");
     case Category::MyDesigns:
         return QStringLiteral("My Designs");
+    case Category::BrandKit:
+        return QStringLiteral("Brand Kit");
     }
     return {};
 }
@@ -512,6 +516,8 @@ QString categoryToken(Category category)
         return QStringLiteral("pages");
     case Category::MyDesigns:
         return QStringLiteral("mine");
+    case Category::BrandKit:
+        return QStringLiteral("brand");
     }
     return {};
 }
@@ -628,6 +634,39 @@ QVector<Item> items(Category category)
 
     case Category::MyDesigns:
         return myDesigns();
+
+    case Category::BrandKit:
+        // Each kit is a pack, so the Pack drop-down chooses between kits:
+        // its fonts first, then its logos. A font with no face chosen is left
+        // out rather than shown as a cell that does nothing.
+        for (const BrandKit &kit : brandKits()) {
+            for (BrandFont role : brandFonts()) {
+                if (kit.font(role).isEmpty())
+                    continue;
+                Item item;
+                item.category = category;
+                item.key = QStringLiteral("brand/%1/font-%2").arg(kit.id, brandFontToken(role));
+                item.name = QStringLiteral("%1 — %2").arg(brandFontName(role), kit.font(role));
+                item.pack = kit.name;
+                item.keywords = {QStringLiteral("font"), QStringLiteral("brand"),
+                                 brandFontToken(role), kit.font(role).toLower()};
+                item.payload = kit.id;
+                out.append(item);
+            }
+            for (int i = 0; i < kit.logos.size(); ++i) {
+                Item item;
+                item.category = category;
+                item.key = QStringLiteral("brand/%1/logo-%2").arg(kit.id).arg(i);
+                item.name = kit.logos.at(i).name.isEmpty() ? QStringLiteral("Logo")
+                                                           : kit.logos.at(i).name;
+                item.pack = kit.name;
+                item.keywords = {QStringLiteral("logo"), QStringLiteral("brand"),
+                                 QStringLiteral("mark")};
+                item.payload = kit.id;
+                out.append(item);
+            }
+        }
+        return out;
     }
     return out;
 }
@@ -775,6 +814,18 @@ Design design(const Item &item)
 
     case Category::MyDesigns:
         return myDesign(item.key);
+
+    case Category::BrandKit: {
+        const BrandKit kit = brandKit(item.payload);
+        const QString what = item.key.section(QLatin1Char('/'), 2);
+        if (what.startsWith(QLatin1String("logo-")))
+            return brandLogoDesign(kit, what.mid(5).toInt());
+        for (BrandFont role : brandFonts()) {
+            if (what == QLatin1String("font-") + brandFontToken(role))
+                return brandFontDesign(kit, role);
+        }
+        return {};
+    }
     }
     return {};
 }
@@ -842,6 +893,24 @@ QStringList insert(Doc::Publication *publication, const Item &item, const QPoint
 {
     if (!publication || item.isNull())
         return {};
+
+    // A brand font clicked with text selected sets that text in it; with
+    // nothing selected it makes a new heading, subheading or body text in it,
+    // which is what a font in a brand kit is for.
+    if (item.category == Category::BrandKit
+        && item.key.section(QLatin1Char('/'), 2).startsWith(QLatin1String("font-"))
+        && !targets.isEmpty()) {
+        const QString token = item.key.section(QLatin1Char('/'), 2).mid(5);
+        for (BrandFont role : brandFonts()) {
+            if (brandFontToken(role) != token)
+                continue;
+            const QStringList changed =
+                applyBrandFont(publication, brandKit(item.payload), role, targets);
+            if (!changed.isEmpty())
+                return changed;
+        }
+        // Nothing selected was text: a new one is made, below.
+    }
 
     if (item.category == Category::Styles) {
         // Applying, not placing. A style with nothing selected is not an

@@ -46,6 +46,8 @@ set(APP_SOURCES
     src/UiSpec.h
     src/asset/Assets.cpp
     src/asset/Assets.h
+    src/asset/BrandKit.cpp
+    src/asset/BrandKit.h
     src/asset/Design.cpp
     src/asset/Design.h
     src/asset/Gallery.cpp
@@ -251,6 +253,8 @@ set(APP_SOURCES
     src/ui/GuideWindow.h
     src/ui/AssetPanels.cpp
     src/ui/AssetPanels.h
+    src/ui/BrandKitDialog.cpp
+    src/ui/BrandKitDialog.h
     src/ui/ColourDialogs.cpp
     src/ui/ColourDialogs.h
     src/ui/ColourPanels.cpp

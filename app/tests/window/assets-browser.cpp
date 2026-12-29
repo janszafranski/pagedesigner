@@ -5,6 +5,8 @@
 #include "WindowTest.h"
 
 #include "app/DesktopTheme.h"
+#include "asset/BrandKit.h"
+#include "ui/BrandKitDialog.h"
 
 #include <QComboBox>
 #include <QDialog>
@@ -391,6 +393,242 @@ void AssetApplyRow::theAssetSearchRebuildsTheGridOncePerPauseAndNotOncePerCharac
     search->clear();
     QCOMPARE(panel->shownCount(), matches);
     QTRY_COMPARE(panel->shownCount(), listed);
+}
+
+// the brand kit (JAN-1086)
+class BrandKitRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void aKitSetUpOnceIsUsedInTwoPublications();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(BrandKitRow, "assets-browser/BrandKitRow", 1725, 1);
+
+void BrandKitRow::aKitSetUpOnceIsUsedInTwoPublications()
+{
+    // The kits are kept in the data directory, so it is pointed into this
+    // test's own scratch directory for the length of the case.
+    const QByteArray dataHome = qgetenv("XDG_DATA_HOME");
+    qputenv("XDG_DATA_HOME", m_dir.filePath(QStringLiteral("share")).toUtf8());
+    const auto restore = qScopeGuard([&dataHome] {
+        if (dataHome.isEmpty())
+            qunsetenv("XDG_DATA_HOME");
+        else
+            qputenv("XDG_DATA_HOME", dataHome);
+    });
+    QVERIFY(Asset::brandKitsPath().startsWith(m_dir.path()));
+    QVERIFY(Asset::saveBrandKits({}));
+
+    // A face this machine certainly has, other than the default the new text
+    // is set in, so the change can be seen.
+    QStringList families = QFontDatabase::families();
+    families.removeAll(Text::ResolvedChar().family);
+    QVERIFY(!families.isEmpty());
+    const QString headingFace = families.first();
+    const QString logoFile = testPicture(QStringLiteral("press-mark.png"), 300, 150);
+    const QColor red(200, 30, 40);
+
+    const auto showSwatches = [](MainWindow &w) {
+        QWidget *panel = w.findChild<QWidget *>(QStringLiteral("panel:swatches"));
+        QVERIFY(panel);
+        for (QTabWidget *tabs : w.findChildren<QTabWidget *>())
+            for (int i = 0; i < tabs->count(); ++i)
+                if (tabs->widget(i) == panel || tabs->widget(i)->isAncestorOf(panel))
+                    tabs->setCurrentIndex(i);
+        QApplication::processEvents();
+        QVERIFY(panel->isVisible());
+    };
+    const auto clickCell = [](QListWidget *grid, int row) {
+        QListWidgetItem *item = grid->item(row);
+        QVERIFY(item);
+        grid->scrollToItem(item);
+        QTest::mouseClick(grid->viewport(), Qt::LeftButton, {},
+                          grid->visualItemRect(item).center());
+        QApplication::processEvents();
+    };
+
+    // Use the kit in @a w: a brand colour on a shape, the heading font on a
+    // text object in one click, and the logo. Returns the logo's id.
+    const auto useKit = [&](MainWindow &w) -> QString {
+        Scene scene(&w);
+        [&] { QVERIFY(QTest::qWaitForWindowExposed(&w)); }();
+        const QString shape = scene.shape(QStringLiteral("rectangle"), QRectF(60, 60, 160, 90));
+        const QString text = scene.artisticText(QRectF(60, 200, 300, 60),
+                                                QStringLiteral("Spring List"));
+        if (text.isEmpty())
+            return {};
+
+        // Swatches: a publication with no palette of its own opens on the kit.
+        showSwatches(w);
+        auto *palette = w.findChild<QComboBox *>(QStringLiteral("panel:swatches:Palette"));
+        auto *swatches = w.findChild<QListWidget *>(QStringLiteral("panel:swatches:Swatches"));
+        if (!palette || !swatches)
+            return {};
+        [&] {
+            QCOMPARE(palette->currentData().toString(), QStringLiteral("brand:ladywell-press"));
+            QCOMPARE(palette->currentText(), QStringLiteral("Brand Kit: Ladywell Press"));
+            QCOMPARE(swatches->count(), 1);
+            QCOMPARE(swatches->item(0)->toolTip(), QStringLiteral("Press Red"));
+        }();
+        w.canvas()->setSelection({shape});
+        QApplication::processEvents();
+        clickCell(swatches, 0);
+        [&] {
+            QCOMPARE(w.publication()->object(shape)->fill.colour().rgbApproximation(), red);
+        }();
+
+        // Assets ▸ Brand Kit: one click on the heading font sets the selected
+        // text in it.
+        w.showAssets(Asset::Category::BrandKit);
+        AssetsPanel *panel = w.assetsPanel();
+        auto *grid = panel->findChild<QListWidget *>();
+        [&] {
+            QCOMPARE(panel->shownCount(), 2);   // the heading font, the logo
+            QCOMPARE(grid->item(0)->text(), QStringLiteral("Heading — %1").arg(headingFace));
+        }();
+        w.canvas()->setSelection({text});
+        panel->setSelection({text});
+        clickCell(grid, 0);
+        const QString storyId = w.publication()->storyIdForFrame(text);
+        [&] {
+            QCOMPARE(w.publication()->storyCharFormat(storyId).family, headingFace);
+            QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Brand Font"));
+            QCOMPARE(w.publication()->story(storyId)->plainText(), QStringLiteral("Spring List"));
+        }();
+
+        // The logo is inserted from the same tab, embedded.
+        w.canvas()->setSelection({});
+        panel->setSelection({});
+        grid->setCurrentRow(1);
+        const QStringList logo = panel->insertCurrent();
+        if (logo.size() != 1)
+            return {};
+        const Doc::PageObject *o = w.publication()->object(logo.first());
+        [&] {
+            QCOMPARE(o->type, Doc::ObjectType::Picture);
+            QVERIFY(o->source.startsWith(QLatin1String("asset:")));
+            QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Insert Asset"));
+        }();
+        return logo.first();
+    };
+
+    // --- set the kit up, in the dialog, from the Format menu ---------------
+    MainWindow first;
+    first.resize(1200, 900);
+    first.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&first));
+    QVERIFY(first.isImplemented(QStringLiteral("format.brand-kit")));
+    bool drove = false;
+    QTimer::singleShot(0, this, [&] {
+        auto *dialog = qobject_cast<BrandKitDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        // A failed check returns early; the dialog must not be left open.
+        const auto close = qScopeGuard([dialog] {
+            if (dialog->isVisible())
+                dialog->reject();
+        });
+        QCOMPARE(dialog->kits().size(), 0);
+        dialog->newKit(QStringLiteral("Ladywell Press"));
+        dialog->addColour(QStringLiteral("Press Red"), red);
+        // The font is chosen the way a person does: in its drop-down.
+        auto *heading = dialog->findChild<QComboBox *>(QStringLiteral("brandKitFont:heading"));
+        QVERIFY(heading);
+        heading->setCurrentIndex(heading->findText(headingFace));
+        QString error;
+        QVERIFY2(dialog->addLogo(logoFile, &error), qPrintable(error));
+        QCOMPARE(dialog->findChild<QListWidget *>(QStringLiteral("brandKitColours"))->count(), 1);
+        QCOMPARE(dialog->findChild<QListWidget *>(QStringLiteral("brandKitLogos"))->count(), 1);
+        QCOMPARE(dialog->kits().first().headingFont, headingFace);
+        // Nothing is on disk until OK.
+        QVERIFY(Asset::brandKits().isEmpty());
+        drove = true;
+        dialog->accept();
+    });
+    first.action(QStringLiteral("format.brand-kit"))->trigger();
+    QVERIFY(drove);
+    QCOMPARE(Asset::brandKits().size(), 1);
+    QCOMPARE(Asset::brandKits().first().id, QStringLiteral("ladywell-press"));
+    QVERIFY(first.hintText().contains(QStringLiteral("Brand kits saved")));
+
+    // --- and use it in two different publications ---------------------------
+    const QString firstLogo = useKit(first);
+    QVERIFY(!firstLogo.isEmpty());
+    const QString fileA = m_dir.filePath(QStringLiteral("letterhead.pagc"));
+    first.publication()->setFilePath(fileA);
+    QVERIFY(first.save());
+
+    const QString fileB = m_dir.filePath(QStringLiteral("flyer.pagc"));
+    {
+        MainWindow second;
+        second.resize(1200, 900);
+        const QString secondLogo = useKit(second);
+        QVERIFY(!secondLogo.isEmpty());
+        QVERIFY(second.publication() != first.publication());
+        second.publication()->setFilePath(fileB);
+        QVERIFY(second.save());
+    }
+
+    // --- export it, delete it, import it back ------------------------------
+    const QString exported = m_dir.filePath(QStringLiteral("ladywell.pagebrand"));
+    drove = false;
+    QTimer::singleShot(0, this, [&] {
+        auto *dialog = qobject_cast<BrandKitDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        // A failed check returns early; the dialog must not be left open.
+        const auto close = qScopeGuard([dialog] {
+            if (dialog->isVisible())
+                dialog->reject();
+        });
+        QCOMPARE(dialog->kits().size(), 1);
+        QString error;
+        QVERIFY2(dialog->exportCurrent(exported, &error), qPrintable(error));
+        dialog->deleteCurrent();
+        QVERIFY(dialog->kits().isEmpty());
+        QVERIFY2(dialog->importFile(exported, &error), qPrintable(error));
+        QCOMPARE(dialog->kits().size(), 1);
+        drove = true;
+        dialog->accept();
+    });
+    first.action(QStringLiteral("format.brand-kit"))->trigger();
+    QVERIFY(drove);
+    QCOMPARE(Asset::brandKits().size(), 1);
+    const Asset::BrandKit back = Asset::brandKits().first();
+    QCOMPARE(back.name, QStringLiteral("Ladywell Press"));
+    QCOMPARE(back.colours.size(), 1);
+    QCOMPARE(back.headingFont, headingFace);
+    QCOMPARE(back.logos.size(), 1);
+
+    // --- the publications keep what they took, with no kit at all ----------
+    QVERIFY(Asset::saveBrandKits({}));
+    for (const QString &file : {fileA, fileB}) {
+        MainWindow w;
+        w.resize(1200, 900);
+        w.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&w));
+        QVERIFY2(w.openFile(file), qPrintable(w.hintText()));
+        int pictures = 0;
+        int branded = 0;
+        for (const Doc::PageObject &o : w.publication()->currentPage().objects) {
+            if (o.type == Doc::ObjectType::Picture && o.source.startsWith(QLatin1String("asset:"))
+                && !w.publication()->asset(o.source.mid(6)).isEmpty())
+                ++pictures;
+            if (o.type == Doc::ObjectType::ArtisticText
+                && w.publication()->storyCharFormat(o.storyId).family == headingFace)
+                ++branded;
+        }
+        QCOMPARE(pictures, 1);
+        QCOMPARE(branded, 1);
+        // And Assets ▸ Brand Kit says how to make one.
+        w.showAssets(Asset::Category::BrandKit);
+        QCOMPARE(w.assetsPanel()->shownCount(), 0);
+        QVERIFY(w.assetsPanel()->findChild<QLabel *>(QStringLiteral("assetCaption"))
+                    ->text()
+                    .contains(QStringLiteral("Format ▸ Brand Kit")));
+    }
 }
 
 // the gallery

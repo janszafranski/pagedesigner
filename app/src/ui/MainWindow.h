@@ -88,6 +88,9 @@ public:
     Doc::Publication *publication() const { return m_publication; }
     Doc::UndoStack *undoStack() const { return m_undo; }
     CanvasView *canvas() const { return m_canvas; }
+    /** The brand kits changed on disk (JAN-1086): the Swatches drop-down and
+     *  Assets ▸ Brand Kit read them again. Every window's, after the dialog. */
+    void refreshBrandKits();
 
     /** The action registered for @a id — "file.save", "view.fit-page" — or
      *  nullptr. Tests drive the window through these. */

@@ -19,9 +19,10 @@
 // Smart Shapes, curves, fills and text — so it arrives on the page as real,
 // editable objects rather than as a picture of a design.
 //
-// The two exceptions are the user's own: the shared `just a...` picture
-// library, which the Pictures category lists because that is where Jan's
-// pictures are, and My Designs, which is whatever he has put in it.
+// The exceptions are the user's own: the shared `just a...` picture library,
+// which the Pictures category lists because that is where Jan's pictures are,
+// My Designs, which is whatever he has put in it, and Brand Kit, which is his
+// kits' logos and fonts.
 namespace Asset {
 
 /** The Category tree in UI spec §11.3, in its order. */
@@ -33,6 +34,8 @@ enum class Category {
     Styles,
     Pages,
     MyDesigns,
+    /** The Brand Kits' logos and fonts (JAN-1086, `BrandKit.h`). */
+    BrandKit,
 };
 
 /** Every category, in the tree's order. */
@@ -61,7 +64,7 @@ struct Item
      *  "pointer". Never shown. */
     QStringList keywords;
     /** For Styles, the preset object style's name; for Pictures, the file
-     *  path or texture key. Empty for the designs, which carry their geometry
+     *  path or texture key; for Brand Kit, the kit's id. Empty for the designs, which carry their geometry
      *  in `design()`. */
     QString payload;
 

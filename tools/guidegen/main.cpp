@@ -32,6 +32,7 @@
 #include "app/Session.h"
 #include "app/Update.h"
 #include "asset/Assets.h"
+#include "asset/BrandKit.h"
 #include "asset/Gallery.h"
 #include "asset/HowTo.h"
 #include "asset/PagePlusPack.h"
@@ -660,6 +661,22 @@ void assetsAndTemplates(Guide &g)
         "<i>Remove</i> forgets them. <b>Format ▸ Colour Schemes</b> still changes one "
         "publication on its own."));
 
+    g.section(QStringLiteral("Brand Kit"));
+    g.prose(QStringLiteral(
+        "<b>Format ▸ Brand Kit…</b> keeps your brand's colours, fonts and logos on this "
+        "computer, so they are there in every publication you open. Make a kit with "
+        "<i>New Kit</i>, then give it named colours with <i>Add Colour…</i>, a Heading, "
+        "Subheading and Body font, and logos with <i>Add Logo…</i>. You can have more "
+        "than one kit. <i>Export…</i> writes a kit to a <code>.pagebrand</code> file, "
+        "logos and all, and <i>Import…</i> reads one back on this or another computer. "
+        "Nothing is saved until you press OK. In any publication, the kit's colours are "
+        "an entry in the Swatches panel's <i>Palette</i> list, and a new publication "
+        "opens on your first kit. Its fonts and logos are in <b>Assets ▸ Brand Kit</b>. "
+        "One click on a font sets the selected text in it, or adds a heading, "
+        "subheading or body text in that font when nothing is selected. Insert a logo "
+        "as you would any asset. A logo is copied into the publication, so the file "
+        "does not need the kit to open."));
+
     g.section(QStringLiteral("PagePlus templates"));
     g.prose(QStringLiteral(
         "Jan's PagePlus X8 Premium Template Pack is offered in the Startup Assistant "
@@ -708,6 +725,7 @@ void filesAndPreferences(Guide &g)
         {QStringLiteral("Templates saved from a publication"),
          xdgForm(Asset::userTemplateDirectory())},
         {QStringLiteral("My Designs"), xdgForm(Asset::myDesignsPath())},
+        {QStringLiteral("Brand kits"), xdgForm(Asset::brandKitsPath())},
         {QStringLiteral("Bundled typefaces"), xdgForm(App::Fonts::sessionFontDirectory())},
     };
     QVector<QStringList> rows;

@@ -97,7 +97,7 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     Hints::seat(m_tree, QStringLiteral("Category"),
                 Hints::tipFor(QStringLiteral("Category")));
     m_tree->setHeaderHidden(true);
-    m_tree->setMaximumHeight(150);
+    m_tree->setMaximumHeight(172);
     for (Asset::Category category : Asset::categories()) {
         auto *item = new QTreeWidgetItem(m_tree, {Asset::categoryName(category)});
         item->setData(0, Qt::UserRole, Asset::categoryToken(category));
@@ -219,6 +219,20 @@ AssetsPanel::AssetsPanel(QWidget *parent)
             return;
         }
         const bool style = item.category == Asset::Category::Styles;
+        if (isBrandFont(item)) {
+            // A brand font goes onto the selected text, or makes new text in
+            // that face when nothing is selected — so it is never disabled.
+            m_caption->setText(m_selection.isEmpty()
+                                   ? QStringLiteral("%1 · %2 — click to add text in it")
+                                         .arg(item.name, item.pack)
+                                   : QStringLiteral("%1 · %2 — click to set the selected "
+                                                    "text in it")
+                                         .arg(item.name, item.pack));
+            m_insert->setEnabled(true);
+            m_insert->setText(m_selection.isEmpty() ? QStringLiteral("Insert")
+                                                    : QStringLiteral("Apply"));
+            return;
+        }
         m_caption->setText(style && m_selection.isEmpty()
                                ? QStringLiteral("%1 — select an object to apply it to")
                                      .arg(item.name)
@@ -226,6 +240,13 @@ AssetsPanel::AssetsPanel(QWidget *parent)
         m_insert->setEnabled(!style || !m_selection.isEmpty());
         m_insert->setText(style ? QStringLiteral("Apply") : QStringLiteral("Insert"));
     });
+    // One click on a brand font applies it (JAN-1086): the kit's fonts are
+    // meant to be one click away, as the swatches are.
+    PanelCensus::wire(m_grid, kAssets, QStringLiteral("Assets"), &QListWidget::itemClicked, this,
+                      [this] {
+                          if (isBrandFont(currentItem()))
+                              insertCurrent();
+                      });
     // The grid answers to two signals — picking a cell and opening one — so it
     // is wired twice; the name and the claim settle on the same values again.
     PanelCensus::wire(m_grid, kAssets, QStringLiteral("Assets"),
@@ -280,6 +301,12 @@ int AssetsPanel::searchDelayMs()
     return kSearchDelayMs;
 }
 
+bool AssetsPanel::isBrandFont(const Asset::Item &item)
+{
+    return item.category == Asset::Category::BrandKit
+        && item.key.section(QLatin1Char('/'), 2).startsWith(QLatin1String("font-"));
+}
+
 Asset::Item AssetsPanel::itemFor(const QString &key) const
 {
     if (!Asset::isPublicationDesign(key))
@@ -320,9 +347,10 @@ QStringList AssetsPanel::insertCurrent()
         m_undo->abandon();
         return {};
     }
-    m_undo->commit(item.category == Asset::Category::Styles
-                       ? QStringLiteral("Apply Style")
-                       : QStringLiteral("Insert Asset"));
+    const bool applied = isBrandFont(item) && ids != QStringList() && ids == m_selection;
+    m_undo->commit(item.category == Asset::Category::Styles ? QStringLiteral("Apply Style")
+                   : applied                                ? QStringLiteral("Brand Font")
+                                                            : QStringLiteral("Insert Asset"));
     m_undo->breakMerge();
     Q_EMIT inserted(ids);
     return ids;
@@ -465,10 +493,12 @@ void AssetsPanel::fillGrid()
     m_filling = false;
     drawCells();
     if (m_grid->count() == 0) {
-        m_caption->setText(search.isEmpty()
-                               ? QStringLiteral("Nothing in %1 yet.")
-                                     .arg(Asset::categoryName(m_category))
-                               : QStringLiteral("Nothing matches “%1”.").arg(search));
+        m_caption->setText(
+            !search.isEmpty() ? QStringLiteral("Nothing matches “%1”.").arg(search)
+            : m_category == Asset::Category::BrandKit
+                ? QStringLiteral("No brand kit yet. Format ▸ Brand Kit… sets one up with "
+                                 "your colours, fonts and logos.")
+                : QStringLiteral("Nothing in %1 yet.").arg(Asset::categoryName(m_category)));
         m_insert->setEnabled(false);
     }
 }

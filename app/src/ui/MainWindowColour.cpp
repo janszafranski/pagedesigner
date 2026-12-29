@@ -4,12 +4,15 @@
 #include "../Tokens.h"
 #include "../pic/Texture.h"
 #include "CanvasView.h"
+#include "AssetPanels.h"
+#include "BrandKitDialog.h"
 #include "ColourDialogs.h"
 #include "ColourPanels.h"
 #include "Paint.h"
 #include "Render.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QToolBar>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -118,6 +121,21 @@ void MainWindow::connectColourActions()
          [this] { ColourDialogs::colourSchemes(this, m_publication, m_undo); });
     wire(QStringLiteral("tools.colour-schemes"),
          [this] { ColourDialogs::colourSchemes(this, m_publication, m_undo); });
+    wire(QStringLiteral("format.brand-kit"), [this] {
+        QString kitId;
+        if (!ColourDialogs::brandKits(this, &kitId))
+            return;
+        // The kits are the machine's, so every open window shows the change,
+        // and this one turns its Swatches to the kit just edited.
+        for (QWidget *top : QApplication::topLevelWidgets()) {
+            if (auto *window = qobject_cast<MainWindow *>(top))
+                window->refreshBrandKits();
+        }
+        if (m_swatchesPanel && !kitId.isEmpty())
+            m_swatchesPanel->showBrandKit(kitId);
+        showHint(QStringLiteral("Brand kits saved: the colours are in Swatches, the "
+                                "fonts and logos in Assets ▸ Brand Kit."));
+    });
     wire(QStringLiteral("format.replace-colour"),
          [this] { ColourDialogs::replaceColour(this, m_publication, m_undo); });
     wire(QStringLiteral("tools.replace-colour"),
@@ -125,6 +143,14 @@ void MainWindow::connectColourActions()
 
     connect(m_canvas, &CanvasView::selectionChanged, this, &MainWindow::refreshColourActions);
     refreshColourActions();
+}
+
+void MainWindow::refreshBrandKits()
+{
+    if (m_swatchesPanel)
+        m_swatchesPanel->refresh();
+    if (m_assetsPanel)
+        m_assetsPanel->refresh();
 }
 
 void MainWindow::refreshColourActions()

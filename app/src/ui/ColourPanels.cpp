@@ -1,5 +1,7 @@
 #include "ColourPanels.h"
 
+#include "../asset/BrandKit.h"
+
 #include "../Hints.h"
 #include "../IconLoader.h"
 #include "../Tokens.h"
@@ -1206,6 +1208,8 @@ Ink::Palette SwatchesPanel::currentPalette() const
         return Ink::Palette::standardCmyk();
     if (id == QLatin1String("trade-inks"))
         return Ink::Palette::tradeInks();
+    if (id.startsWith(QLatin1String("brand:")))
+        return Asset::brandKit(id.mid(6)).palette();
     if (id == QLatin1String("scheme")) {
         // The scheme's five, as swatches that apply the *number* rather than
         // the colour — which is what makes them scheme colours (`X9` p. 99).
@@ -1284,21 +1288,53 @@ void SwatchesPanel::fillGrid()
     }
 }
 
+QVector<Asset::BrandKit> SwatchesPanel::fillBrandKits()
+{
+    // The brand kits are the machine's and not the publication's, so they are
+    // read again each time: a kit saved in one window is in the next one's
+    // drop-down (JAN-1086).
+    const QVector<Asset::BrandKit> kits = Asset::brandKits();
+    const QSignalBlocker quiet(m_palette);
+    const QString was = m_palette->currentData().toString();
+    for (int i = m_palette->count() - 1; i >= 0; --i) {
+        if (m_palette->itemData(i).toString().startsWith(QLatin1String("brand:")))
+            m_palette->removeItem(i);
+    }
+    for (const Asset::BrandKit &kit : kits)
+        m_palette->addItem(QStringLiteral("Brand Kit: %1").arg(kit.name),
+                           QStringLiteral("brand:") + kit.id);
+    const int at = m_palette->findData(was);
+    m_palette->setCurrentIndex(at >= 0 ? at : m_palette->findData(QStringLiteral("publication")));
+    return kits;
+}
+
+void SwatchesPanel::showBrandKit(const QString &kitId)
+{
+    fillBrandKits();
+    const int at = m_palette->findData(QStringLiteral("brand:") + kitId);
+    if (at >= 0)
+        m_palette->setCurrentIndex(at);
+}
+
 void SwatchesPanel::refresh()
 {
     if (!shouldRefresh())
         return;
     if (!m_swatches)
         return;
+    const QVector<Asset::BrandKit> kits = fillBrandKits();
     if (m_publication != m_paletteFor) {
         // A new document opens on its own palette when that has colours to
-        // choose between, and on Standard RGB when it has not.
+        // choose between, on the first brand kit when there is one, and on
+        // Standard RGB when there is neither.
         m_paletteFor = m_publication;
         const bool own = m_publication
                          && m_publication->palette().swatches().size() >= kOneRowOfSwatches;
         const QSignalBlocker quiet(m_palette);
         m_palette->setCurrentIndex(m_palette->findData(
-            own ? QStringLiteral("publication") : QStringLiteral("standard-rgb")));
+            own              ? QStringLiteral("publication")
+            : kits.isEmpty() ? QStringLiteral("standard-rgb")
+                             : QStringLiteral("brand:") + kits.first().id));
     }
     syncTargetSwitch();
     fillGrid();
