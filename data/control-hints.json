@@ -691,6 +691,7 @@
     "arrange.rotate-180": "Turn the selection upside down",
     "arrange.rotate-and-shear": "Set the angle and the slant by number rather than by dragging",
     "arrange.split": "Break the selection back into the pieces it was made from",
+    "arrange.tidy-up": "Snap a loose row, column or grid into line with even gaps between them",
     "arrange.unlock-all": "Release every locked object on the page",
     "edit.delete": "Take the selection off the page",
     "edit.deselect-all": "Let go of the selection, leaving nothing selected",

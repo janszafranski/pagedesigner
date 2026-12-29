@@ -1167,6 +1167,17 @@ public:
      *  only applies to `Gaps`. Returns how many moved. */
     int distributeObjects(const QStringList &ids, Qt::Orientation axis, AlignTo relativeTo,
                           double spacing = -1.0, DistributeBy by = DistributeBy::Gaps);
+    /** Arrange ▸ Tidy Up (JAN-1084): read @a units — each a list of objects
+     *  that move as one, a group or a single object — as a row, a column or a
+     *  grid, and snap them to it. Units whose centres lie within half the
+     *  median height of each other share a row; one row is a row, one per row
+     *  is a column, anything else is a grid in reading order. Columns are as
+     *  wide as their widest unit and rows as tall as their tallest, each unit
+     *  centred in its cell. The gap across is the average of the gaps now
+     *  between neighbours in a row and the gap down the average between rows,
+     *  neither below zero, and the whole keeps its centre. A unit with a
+     *  locked object is left out. Returns how many units moved. */
+    int tidyObjects(const QVector<QStringList> &units);
     /** Move @a ids by @a delta, leaving locked objects alone. Returns how many
      *  moved. The arithmetic of "move this lot" belongs here rather than in
      *  each surface that offers it. */

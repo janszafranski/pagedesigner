@@ -52,6 +52,8 @@ private Q_SLOTS:
     void orderMovesObjectsThroughTheZOrder();
     void alignmentLinesObjectsUpOnEveryEdge();
     void distributionEvensTheGapsAndSetsThem();
+    void tidyUpSnapsAMessyRowAndColumn();
+    void tidyUpSnapsAMessyGridAndKeepsGroupsWhole();
     void groupsAreMadeNestedAndDissolved();
     void aGroupMovesThroughTheZOrderAsOne();
     void lockedObjectsRefuseToMove();
@@ -744,6 +746,105 @@ void TestObjects::distributionEvensTheGapsAndSetsThem()
     // Two objects have no gap between them to even out, but they still take an
     // explicit one.
     QCOMPARE(p->distributeObjects({a}, Qt::Horizontal, Publication::AlignTo::Selection), 0);
+}
+
+void TestObjects::tidyUpSnapsAMessyRowAndColumn()
+{
+    // A row: four of two sizes, tops up to 13 pt apart, gaps of 15, 25 and 40.
+    QScopedPointer<Publication> p(Publication::createDefault());
+    const QString a = p->addObject(rect(QRectF(0, 0, 20, 20)));
+    const QString b = p->addObject(rect(QRectF(35, 8, 30, 20)));
+    const QString c = p->addObject(rect(QRectF(90, -5, 20, 20)));
+    const QString d = p->addObject(rect(QRectF(150, 3, 20, 20)));
+    QCOMPARE(p->tidyObjects({{c}, {a}, {d}, {b}}), 4);
+    // One line, the average gap of 26.667 everywhere, the run's ends where
+    // they were and its middle height where it was.
+    for (const QString &id : {a, b, c, d})
+        QVERIFY2(near(p->object(id)->box.top(), 1.5, 0.001),
+                 qPrintable(QString::number(p->object(id)->box.top())));
+    QVERIFY(near(p->object(a)->box.left(), 0, 0.001));
+    QVERIFY(near(p->object(b)->box.left(), 46.667, 0.001));
+    QVERIFY(near(p->object(c)->box.left(), 103.333, 0.001));
+    QVERIFY(near(p->object(d)->box.left(), 150, 0.001));
+    // Tidy is tidy: a second go moves nothing, so leaves no undo step.
+    QCOMPARE(p->tidyObjects({{a}, {b}, {c}, {d}}), 0);
+
+    // A column: lefts up to 10 pt apart, gaps of 10, 30 and 15.
+    QScopedPointer<Publication> q(Publication::createDefault());
+    const QString e = q->addObject(rect(QRectF(0, 0, 20, 20)));
+    const QString f = q->addObject(rect(QRectF(6, 30, 20, 30)));
+    const QString g = q->addObject(rect(QRectF(-4, 90, 20, 20)));
+    const QString h = q->addObject(rect(QRectF(3, 125, 20, 20)));
+    QCOMPARE(q->tidyObjects({{h}, {f}, {e}, {g}}), 4);
+    for (const QString &id : {e, f, g, h})
+        QVERIFY(near(q->object(id)->box.left(), 1, 0.001));
+    QVERIFY(near(q->object(e)->box.top(), 0, 0.001));
+    QVERIFY(near(q->object(f)->box.top(), 38.333, 0.001));
+    QVERIFY(near(q->object(g)->box.top(), 86.667, 0.001));
+    QVERIFY(near(q->object(h)->box.top(), 125, 0.001));
+
+    // One object has nothing to line up with.
+    QCOMPARE(q->tidyObjects({{e}}), 0);
+}
+
+void TestObjects::tidyUpSnapsAMessyGridAndKeepsGroupsWhole()
+{
+    // Three by three, 30 by 20, on a 50 by 40 pitch, each a few points off.
+    QScopedPointer<Publication> p(Publication::createDefault());
+    const int dx[3][3] = {{0, 3, -2}, {4, -3, 1}, {-1, 2, 5}};
+    const int dy[3][3] = {{0, 2, -3}, {3, -2, 1}, {-2, 4, 0}};
+    QString cell[3][3];
+    QVector<QStringList> units;
+    QRectF before;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            const QRectF box(100 + c * 50 + dx[r][c], 100 + r * 40 + dy[r][c], 30, 20);
+            cell[r][c] = p->addObject(rect(box));
+            units.prepend({cell[r][c]}); // the order handed in does not matter
+            before = before.united(box);
+        }
+    }
+    QVERIFY(p->tidyObjects(units) > 0);
+
+    const auto box = [&](int r, int c) { return p->object(cell[r][c])->box; };
+    const double across = box(0, 1).left() - box(0, 0).right();
+    const double down = box(1, 0).top() - box(0, 0).bottom();
+    QVERIFY(across > 15 && across < 25);
+    QVERIFY(down > 15 && down < 25);
+    QRectF after;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            // Each stays in its own cell, every row on one line and every
+            // column on one line, with one gap across and one gap down.
+            QVERIFY(near(box(r, c).left(), box(0, c).left(), 0.001));
+            QVERIFY(near(box(r, c).top(), box(r, 0).top(), 0.001));
+            if (c > 0)
+                QVERIFY(near(box(r, c).left() - box(r, c - 1).right(), across, 0.001));
+            if (r > 0)
+                QVERIFY(near(box(r, c).top() - box(r - 1, c).bottom(), down, 0.001));
+            after = after.united(box(r, c));
+        }
+    }
+    QVERIFY(near(after.center().x(), before.center().x(), 0.001));
+    QVERIFY(near(after.center().y(), before.center().y(), 0.001));
+
+    // A group is one thing in the row and keeps its own shape; a locked
+    // object is left where it is and out of the reckoning.
+    QScopedPointer<Publication> q(Publication::createDefault());
+    const QString picture = q->addObject(rect(QRectF(0, 0, 40, 30)));
+    const QString caption = q->addObject(rect(QRectF(5, 32, 30, 8)));
+    const QString single = q->addObject(rect(QRectF(60, 4, 40, 40)));
+    const QString last = q->addObject(rect(QRectF(130, -3, 40, 40)));
+    PageObject pinned = *q->object(q->addObject(rect(QRectF(300, 50, 10, 10))));
+    pinned.locked = true;
+    q->updateObject(pinned);
+    q->groupObjects({picture, caption});
+    QVERIFY(q->tidyObjects({{picture, caption}, {single}, {last}, {pinned.id}}) > 0);
+    QCOMPARE(q->object(caption)->box.topLeft() - q->object(picture)->box.topLeft(),
+             QPointF(5, 32));
+    QCOMPARE(q->object(pinned.id)->box, QRectF(300, 50, 10, 10));
+    QVERIFY(near(q->object(single)->box.left() - q->object(picture)->box.right(), 25, 0.001));
+    QVERIFY(near(q->object(last)->box.left() - q->object(single)->box.right(), 25, 0.001));
 }
 
 void TestObjects::groupsAreMadeNestedAndDissolved()

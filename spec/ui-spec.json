@@ -2368,6 +2368,12 @@
           "shortcut": null
         },
         {
+          "kind": "item",
+          "label": "Tidy Up",
+          "id": "tidy-up",
+          "shortcut": "Ctrl+Alt+T"
+        },
+        {
           "kind": "sep"
         },
         {
@@ -14265,7 +14271,7 @@
     }
   ],
   "counts": {
-    "menuItems": 317,
+    "menuItems": 318,
     "contextToolbars": 40,
     "contextControls": 475,
     "toolsRailSlots": 19,
