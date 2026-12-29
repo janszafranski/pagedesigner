@@ -469,11 +469,11 @@ void TestReadout::aResizeHandleSaysHowBigTheBoxIs()
     vp->grab();
     QCOMPARE(canvas->sizingReadout().painted, 0);
 
-    // The bottom right handle, dragged out by 60 × 40 points: with Ctrl,
-    // that corner's resize since a plain drag on it turns (JAN-1103).
+    // The bottom right handle, dragged out by 60 × 40 points — a plain drag,
+    // since the turn is on the stalk above the box (JAN-1112).
     const QPoint from = canvas->toViewport(o.box.bottomRight()).toPoint();
     const QPoint to = canvas->toViewport(o.box.bottomRight() + QPointF(60, 40)).toPoint();
-    QTest::mousePress(vp, Qt::LeftButton, Qt::ControlModifier, from);
+    QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, from);
     for (int step = 1; step <= 4; ++step) {
         QTest::mouseMove(vp, from + (to - from) * step / 4);
         QApplication::processEvents();

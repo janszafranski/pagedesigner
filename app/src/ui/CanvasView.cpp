@@ -1021,23 +1021,20 @@ QString CanvasView::hoverCursorName(const QPoint &vp, const QPointF &page,
     if ((textTool || m_tool == QLatin1String("pointer")) && m_text && m_text->isActive()
         && !m_text->frameAt(page).isEmpty())
         return QStringLiteral("ibeam");
-    // JAN-1103: the turn arrows wear the turn cursor, and with Ctrl the
-    // centre marker a crosshair — for the Pointer's selection and for the ants
-    // alike. Without Ctrl the middle is what it was: a move.
+    // JAN-1103, JAN-1112: the knob on the stalk wears the turn cursor, and
+    // with Ctrl the centre marker a crosshair — for the Pointer's selection
+    // and for the ants alike. Without Ctrl the middle is what it was: a move.
     const bool ctrl = modifiers & Qt::ControlModifier;
     if (m_tool == QLatin1String("pointer") && showsTurnHandle()) {
         if (ctrl && onPivotMarker(vp, rotationCentre()))
             return QStringLiteral("cross");
-        // Except that Shift on a picture's handle crops it (JAN-1105), the
-        // bottom-right one included; the arc outside the handle still turns.
-        if (!ctrl && onTurnArrows(vp, selectionBounds().bottomRight())
-            && !(shiftCropArmed(modifiers) && handleAt(vp) != NoHandle))
+        if (!ctrl && onTurnKnob(vp, selectionKnob()))
             return QStringLiteral("rotate-handle");
     }
-    if (const QPointF corner = antsTurnCorner(); !corner.isNull()) {
+    if (const QRectF ants = antsTurnBox(); !ants.isNull()) {
         if (ctrl && onPivotMarker(vp, antsRotationCentre()))
             return QStringLiteral("cross");
-        if (!ctrl && onTurnArrows(vp, corner))
+        if (!ctrl && onTurnKnob(vp, knobFor(antsRotationCentre(), QPolygonF(ants), 0)))
             return QStringLiteral("rotate-handle");
     }
     if (m_tool == QLatin1String("pointer")) {
@@ -1780,9 +1777,9 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
     if (overlayPress(event, page))
         return;
 
-    // JAN-1103: the bottom-right handle turns the selection about its centre
-    // marker, and the marker can be dragged. Ctrl on the handle resizes, as
-    // the corner did before.
+    // JAN-1103, JAN-1112: the knob on the stalk turns the selection about its
+    // centre marker, and Ctrl drags the marker. It comes before the handles
+    // and the move, which it is clear of.
     if (turnPress(event, page))
         return;
 
@@ -2775,7 +2772,7 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
                 m_undo->breakMerge();
             return;
         }
-        if (m_antsPivotSet && !antsTurnCorner().isNull()
+        if (m_antsPivotSet && !antsTurnBox().isNull()
             && onPivotMarker(vp, antsRotationCentre())) {
             m_drag = Drag::None;
             m_antsPivotSet = false;
@@ -3916,6 +3913,11 @@ void CanvasView::paintSelection(QPainter &p)
         anyPinned = anyPinned || o->positionLocked;
         p.drawRect(toViewport(o->bounds()));
     }
+
+    // JAN-1112: the stalk to the turn knob, under the handles, so the
+    // top-middle one it passes through is drawn whole on top of it.
+    if (showsTurnHandle())
+        paintTurnMarks(p, rotationCentre(), selectionKnob());
 
     QRectF rects[HandleCount];
     handleRects(bounds, rects);

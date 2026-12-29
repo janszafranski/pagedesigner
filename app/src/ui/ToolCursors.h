@@ -24,11 +24,11 @@ namespace ToolCursors {
  *  the plain drawn crosshair, never a missing cursor. */
 QCursor cursor(const QString &name);
 
-/** The double curved arrow of a corner's rotate handle (JAN-1103): a quarter
- *  circle of @a radius round @a corner, bulging down and to the right, with an
- *  arrowhead pointing up at one end and one pointing left at the other. The
- *  Pointer draws it on the bottom-right handle, and "rotate-handle" is the
- *  cursor of the same picture. */
+/** The double curved arrow of the "rotate-handle" cursor (JAN-1103): a
+ *  quarter circle of @a radius round @a corner, bulging down and to the right,
+ *  with an arrowhead pointing up at one end and one pointing left at the
+ *  other. It is the cursor over the turn knob on the selection's stalk
+ *  (JAN-1112). */
 QPainterPath turnArrows(const QPointF &corner, qreal radius);
 
 /** Where @a name's click lands, in logical pixels from the cursor's top left. */

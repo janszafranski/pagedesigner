@@ -261,12 +261,13 @@ const Recipe kTopics[] = {
     {"arrange-objects", "Objects", "Move, align and group objects",
      "arrange.align-and-distribute",
      "move align distribute group ungroup rotate transform arrange select lasso marquee "
-     "rectangle polygonal position",
+     "rectangle polygonal position turn angle knob snap",
      {"Select with the Pointer, or drag a loop round several objects with the Lasso, "
       "click corner to corner round them with the Polygonal Lasso, or drag a box "
       "across them with Rectangle Select.",
-      "The Transform panel sets position, size and angle exactly; the Rotate tool "
-      "turns an object by hand.",
+      "The Transform panel sets position, size and angle exactly. To turn an object "
+      "by hand, drag the round knob on the line above it: it catches on 0°, 90°, "
+      "180° and 270°, and Shift turns it in 15° steps.",
       "The Align panel, or Arrange ▸ Align, lines several objects up.",
       "Arrange ▸ Group keeps them together as one.",
       nullptr},

@@ -1078,13 +1078,12 @@ void CanvasCursorRow::thePointerShowsMoveAndResizeOverTheSelection()
     QCOMPARE(canvas->cursorName(), QStringLiteral("move"));
     QCOMPARE(canvas->viewport()->cursor().shape(), Qt::SizeAllCursor);
 
-    // All eight handles, at the corners and the middles of the sides. The
-    // bottom-right one turns the selection (JAN-1103) and wears the turn
-    // cursor; with Ctrl it is the resize it was.
+    // All eight handles, at the corners and the middles of the sides, the
+    // bottom-right one a resize like the rest (JAN-1112).
     const QRectF on = canvas->toViewport(canvas->selectionBounds());
     const QList<QPair<QPointF, QString>> handles = {
         {on.topLeft(), QStringLiteral("resize-fdiag")},
-        {on.bottomRight(), QStringLiteral("rotate-handle")},
+        {on.bottomRight(), QStringLiteral("resize-fdiag")},
         {on.topRight(), QStringLiteral("resize-bdiag")},
         {on.bottomLeft(), QStringLiteral("resize-bdiag")},
         {QPointF(on.center().x(), on.top()), QStringLiteral("resize-ver")},
@@ -1099,12 +1098,14 @@ void CanvasCursorRow::thePointerShowsMoveAndResizeOverTheSelection()
                  qPrintable(QStringLiteral("the handle at %1,%2 shows %3, not %4")
                                 .arg(at.x()).arg(at.y()).arg(canvas->cursorName(), cursor)));
     }
+    // And the knob on the stalk above the box wears the turn cursor.
     {
-        const QPointF at = on.bottomRight();
+        const QPointF at = canvas->toViewport(canvas->turnKnob());
+        QVERIFY(at.y() < on.top());
         QMouseEvent move(QEvent::MouseMove, at, canvas->viewport()->mapToGlobal(at), Qt::NoButton,
-                         Qt::NoButton, Qt::ControlModifier);
+                         Qt::NoButton, Qt::NoModifier);
         QApplication::sendEvent(canvas->viewport(), &move);
-        QCOMPARE(canvas->cursorName(), QStringLiteral("resize-fdiag"));
+        QCOMPARE(canvas->cursorName(), QStringLiteral("rotate-handle"));
     }
 }
 

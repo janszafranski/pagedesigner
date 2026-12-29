@@ -484,6 +484,23 @@ void theWindow(Guide &g)
         "pressing it only after a resize has started keeps that resize's proportions. "
         "One Undo puts each crop back."));
     g.prose(QStringLiteral(
+        "To turn something, select it with the Pointer. A thin line runs straight up "
+        "from the small block in its middle, past its top edge, to a round "
+        "<b>knob</b>; the pointer turns into curved arrows over it. Drag the knob and "
+        "the selection turns about the block, and the angle shows by the pointer. "
+        "The line and knob turn with the object, so the knob is always above its "
+        "top as the object sees it. Near <b>0°, 90°, 180° and 270°</b> it catches: "
+        "within a degree of one of them it goes to exactly that angle, so a picture "
+        "dragged roughly level comes out level. Hold <b>Shift</b> to turn in 15° "
+        "steps instead. One Undo puts a turn back. The knob is a fixed distance "
+        "outside the object however small it is; when the top of the object is at "
+        "the top of the window, the knob goes below the object instead. "
+        "<b>Ctrl</b>-drag the block to turn about somewhere else, and double-click "
+        "it to put it back in the middle. A locked object has no knob, and the "
+        "status line says why. All eight handles resize. The same knob turns the "
+        "pixels inside marching ants. An angle typed in the Transform panel is "
+        "kept exactly as typed."));
+    g.prose(QStringLiteral(
         "To work on part of a picture rather than the whole object, drag over it with "
         "<b>Rectangle Select</b>: the marching ants mark an area of its pixels, and "
         "the picture's handles go, because you have not picked up the picture. A "

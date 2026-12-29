@@ -3386,15 +3386,14 @@ void ArtisticTextRow::artisticTextScalesItsTypeWithItsBox()
     w.canvas()->setSelection({id});
     QApplication::processEvents();
 
-    // Drag the bottom-right handle to double the box — Ctrl-drag, since a
-    // plain one turns it (JAN-1103). Artistic text is artwork: the type goes
-    // with it (parity B).
+    // Drag the bottom-right handle to double the box. Artistic text is
+    // artwork: the type goes with it (parity B).
     const QRectF box = w.publication()->object(id)->box;
     const QPoint from = w.canvas()->toViewport(box.bottomRight()).toPoint();
     const QPoint to = w.canvas()->toViewport(box.topLeft() + QPointF(box.width() * 2,
                                                                      box.height() * 2))
                           .toPoint();
-    QTest::mousePress(w.canvas()->viewport(), Qt::LeftButton, Qt::ControlModifier, from);
+    QTest::mousePress(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, from);
     for (int step = 1; step <= 4; ++step)
         QTest::mouseMove(w.canvas()->viewport(), from + (to - from) * step / 4);
     QTest::mouseRelease(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier, to);

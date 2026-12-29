@@ -167,10 +167,9 @@ void SelectionGestureRow::draggingAHandleResizesTheSelection()
     w.canvas()->setSelection({id});
     QApplication::processEvents();
 
-    // Drag the bottom-right handle out by 60 × 40 points — with Ctrl, which
-    // is that corner's resize since a plain drag on it turns (JAN-1103).
-    dragOnCanvas(w.canvas(), o.box.bottomRight(), o.box.bottomRight() + QPointF(60, 40),
-                 Qt::ControlModifier);
+    // Drag the bottom-right handle out by 60 × 40 points: a plain drag, as on
+    // every other handle (JAN-1112).
+    dragOnCanvas(w.canvas(), o.box.bottomRight(), o.box.bottomRight() + QPointF(60, 40));
 
     const PageObject *sized = w.publication()->object(id);
     QVERIFY(sized);
@@ -1210,13 +1209,17 @@ void PixelSelectionRow::theAntsTurnFreehandAboutTheirMovableCentre()
     QVERIFY(!id.isEmpty());
     const QColor blue(0, 0, 200), green(0, 200, 0);
     // Close enough that the ants are big on screen: a selection drawn smaller
-    // than four handles across has no centre marker, only the turn arrows.
+    // than four handles across has no centre marker, only the stalk's knob.
     canvas->zoomToRect(QRectF(30, 40, 200, 100));
     chooseTool(&w, QStringLiteral("rectangle-select"));
     dragOnCanvas(canvas, QPointF(80, 70), QPointF(120, 100));
     const QRectF ants = canvas->pixelSelection().boundingRect();
-    QVERIFY(!canvas->antsTurnCorner().isNull());
-    QCOMPARE(canvas->antsTurnCorner(), ants.bottomRight());
+    QCOMPARE(canvas->antsTurnBox(), ants);
+    // The knob is on a stalk straight up from the ants' middle, past their
+    // top edge (JAN-1112).
+    const QPointF knob = canvas->turnKnob();
+    QVERIFY(qAbs(knob.x() - canvas->antsRotationCentre().x()) < 0.01);
+    QVERIFY(knob.y() < ants.top());
     w.undoStack()->clear();
 
     const auto turn = [&](const QPointF &pivot, const QPointF &from, double degrees) {
@@ -1226,7 +1229,7 @@ void PixelSelectionRow::theAntsTurnFreehandAboutTheirMovableCentre()
         loop(canvas, points);
     };
     {
-        const QPoint at = canvas->toViewport(ants.bottomRight()).toPoint();
+        const QPoint at = canvas->toViewport(knob).toPoint();
         QMouseEvent move(QEvent::MouseMove, QPointF(at), canvas->viewport()->mapToGlobal(QPointF(at)),
                          Qt::NoButton, Qt::NoButton, Qt::NoModifier);
         QApplication::sendEvent(canvas->viewport(), &move);
@@ -1236,7 +1239,7 @@ void PixelSelectionRow::theAntsTurnFreehandAboutTheirMovableCentre()
     // Half a turn about the ants' middle swaps the two blocks, as one step.
     const QPointF middle = canvas->antsRotationCentre();
     QVERIFY(QLineF(middle, ants.center()).length() < 1.5);
-    turn(middle, ants.bottomRight(), 180);
+    turn(middle, knob, 180);
     QCOMPARE(w.undoStack()->count(), 1);
     QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Rotate Pixels"));
     QCOMPARE(pixel(w, id, 25, 20), green);
@@ -1262,7 +1265,7 @@ void PixelSelectionRow::theAntsTurnFreehandAboutTheirMovableCentre()
     QCOMPARE(canvas->pixelSelection().boundingRect(), beforeMarker);
     QVERIFY(QLineF(canvas->antsRotationCentre(), pivot).length() < 1.5);
     const QPointF centre = canvas->antsRotationCentre();
-    turn(centre, canvas->antsTurnCorner(), 180);
+    turn(centre, canvas->turnKnob(), 180);
     QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Rotate Pixels"));
     // Blue was at picture x 20..40, 0..20 right of the pivot: now 0..20
     // left, and where both blocks were is transparent. The ants follow, as
