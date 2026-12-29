@@ -102,6 +102,7 @@ void UndoCensusRow::theUndoCensusCoversEveryObjectOperation()
         {"arrange.group", TwoShapes},
         {"arrange.ungroup", AGroup},
         {"arrange.lock-object", OneShape},
+        {"arrange.lock-position", OneShape},
         {"arrange.unlock-all", Locked},
         {"arrange.rotate-left", OneShape},
         {"arrange.rotate-right", OneShape},

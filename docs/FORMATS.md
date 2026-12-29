@@ -118,6 +118,11 @@ additions; `story`, `balanceColumns`, `wrap`, `path` and `anchor` are `P3`'s;
 written only when they are set. A key at its default is **left out**, which keeps a file readable and
 makes a diff of two saves show only what changed.
 
+`positionLocked` is Arrange ▸ Lock Position (JAN-1085): `true` fixes where the
+object sits, its size and its angle, and leaves everything else editable. It is
+separate from `locked`, which fixes everything. A file without the key reads as
+not position-locked, so every file written before it opens as it was.
+
 `path` is text on a path: `{ "kind": "top-circle" }`, with `fit` and `points`
 when they are set. Its `kind` is `straight`, `top-circle`, `bottom-circle`,
 `freehand`, `curved` or `arc`. `arc` is §9.9's Curve slider, and only `arc`

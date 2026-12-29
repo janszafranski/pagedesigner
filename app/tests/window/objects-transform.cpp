@@ -686,4 +686,182 @@ void ClipboardRow::theClipboardCutsCopiesAndPastesObjects()
     QCOMPARE(linked->plainText(), w.publication()->story(chain)->plainText());
 }
 
+
+// JAN-1085: Arrange ▸ Lock Position — fixed where it sits, still editable
+class LockPositionRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void lockPositionRefusesTheMouseTheKeysAndTheTransformPanel();
+    void lockPositionLeavesTheObjectSelectableAndEditable();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(LockPositionRow, "objects-transform/LockPositionRow", 945, 2);
+
+void LockPositionRow::lockPositionRefusesTheMouseTheKeysAndTheTransformPanel()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QRectF box(150, 150, 200, 100);
+    const QString id = scene.shape(QStringLiteral("rectangle"), box);
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+
+    QAction *pin = w.action(QStringLiteral("arrange.lock-position"));
+    QVERIFY(pin && pin->isCheckable() && pin->isEnabled());
+    QVERIFY(!pin->isChecked());
+    w.undoStack()->clear();
+    pin->trigger();
+    QVERIFY(w.publication()->object(id)->positionLocked);
+    QVERIFY(!w.publication()->object(id)->locked);
+    QVERIFY(pin->isChecked());
+    QVERIFY(!w.action(QStringLiteral("arrange.lock-object"))->isChecked());
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Lock Position"));
+
+    const auto fixed = [&] {
+        const PageObject *o = w.publication()->object(id);
+        return o->box == box && qFuzzyIsNull(o->rotation) && qFuzzyIsNull(o->shearX);
+    };
+
+    // The badge says which lock it is: pin-coloured handles, not the grey of
+    // Lock Object.
+    const QColor pinColour = Tokens::colour(QStringLiteral("position-locked-handle"));
+    const QColor fullColour = Tokens::colour(QStringLiteral("locked-handle"));
+    QVERIFY(pinColour.isValid() && fullColour.isValid() && pinColour != fullColour);
+    const auto handleColour = [&] {
+        w.canvas()->viewport()->update();
+        QApplication::processEvents();
+        const QImage shot = w.canvas()->viewport()->grab().toImage();
+        const QPoint at = w.canvas()->toViewport(box.bottomLeft()).toPoint();
+        return shot.pixelColor(at * shot.devicePixelRatio()).rgb();
+    };
+    QCOMPARE(handleColour(), pinColour.rgb());
+
+    // The mouse: a drag on the body, a drag on a handle.
+    dragOnCanvas(w.canvas(), box.center(), box.center() + QPointF(120, 60));
+    QVERIFY(fixed());
+    dragOnCanvas(w.canvas(), box.bottomRight(), box.bottomRight() + QPointF(60, 40));
+    QVERIFY(fixed());
+
+    // The arrow keys.
+    w.canvas()->setSelection({id});
+    w.canvas()->setFocus();
+    QTest::keyClick(w.canvas(), Qt::Key_Right);
+    QTest::keyClick(w.canvas(), Qt::Key_Down, Qt::ShiftModifier);
+    QVERIFY(fixed());
+
+    // The Transform panel: position, size and angle.
+    auto *panel = w.findChild<QWidget *>(QStringLiteral("panel:transform"));
+    QVERIFY(panel);
+    auto *x = panel->findChild<QDoubleSpinBox *>(
+        QStringLiteral("panel:transform:Position and Size:X"));
+    auto *width = panel->findChild<QDoubleSpinBox *>(
+        QStringLiteral("panel:transform:Position and Size:Width"));
+    auto *rotation =
+        panel->findChild<QDoubleSpinBox *>(QStringLiteral("panel:transform:Rotation"));
+    auto *apply = panel->findChild<QPushButton *>(QStringLiteral("panel:transform:Apply"));
+    QVERIFY(x && width && rotation && apply);
+    const Units::Unit unit = w.publication()->unit();
+    x->setValue(Units::fromPoints(300, unit));
+    width->setValue(Units::fromPoints(400, unit));
+    rotation->setValue(30);
+    apply->click();
+    QVERIFY(fixed());
+
+    // The Arrange menu's turns and flips.
+    w.action(QStringLiteral("arrange.rotate-right"))->trigger();
+    w.action(QStringLiteral("arrange.flip-horizontal"))->trigger();
+    QVERIFY(fixed());
+    QVERIFY(!w.publication()->object(id)->flipH);
+
+    // Lock Object over it shows the grey badge, which is the other lock.
+    w.action(QStringLiteral("arrange.lock-object"))->trigger();
+    QCOMPARE(handleColour(), fullColour.rgb());
+    w.action(QStringLiteral("arrange.lock-object"))->trigger();
+
+    // Off again, it moves.
+    pin->trigger();
+    QVERIFY(!w.publication()->object(id)->positionLocked);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Unlock Position"));
+    w.canvas()->setFocus();
+    QTest::keyClick(w.canvas(), Qt::Key_Right);
+    QCOMPARE(w.publication()->object(id)->box.left(), box.left() + 1);
+}
+
+void LockPositionRow::lockPositionLeavesTheObjectSelectableAndEditable()
+{
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *p = w.publication();
+    const QRectF box(150, 150, 300, 120);
+    const QString id = scene.artisticText(box, QStringLiteral("Menu"));
+    QVERIFY(!id.isEmpty());
+    p->setObjectsPositionLocked({id}, true);
+    const QRectF pinnedBox = p->object(id)->box;
+
+    // Selected by a click, as anything is — which Lock Object allows too,
+    // and a lasso does not take a fully locked object, but does take this.
+    const QRectF shapeBox(150, 400, 120, 80);
+    const QString shape = scene.shape(QStringLiteral("rectangle"), shapeBox);
+    p->setObjectsPositionLocked({shape}, true);
+    w.canvas()->clearSelection();
+    QTest::mouseClick(w.canvas()->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      w.canvas()->toViewport(shapeBox.center()).toPoint());
+    QApplication::processEvents();
+    QCOMPARE(w.canvas()->selection(), QStringList({shape}));
+    w.canvas()->clearSelection();
+    dragOnCanvas(w.canvas(), shapeBox.topLeft() - QPointF(20, 20),
+                 shapeBox.bottomRight() + QPointF(20, 20));
+    QCOMPARE(w.canvas()->selection(), QStringList({shape}));
+    QCOMPARE(p->object(shape)->box, shapeBox);
+
+    // Retyped.
+    w.canvas()->beginTextEdit(id);
+    QVERIFY(w.canvas()->isEditingText());
+    QTest::keyClicks(w.canvas(), QStringLiteral("Lunch "));
+    w.canvas()->endTextEdit();
+    QVERIFY2(p->story(p->object(id)->storyId)->plainText().contains(QStringLiteral("Lunch")),
+             qPrintable(p->story(p->object(id)->storyId)->plainText()));
+
+    // Recoloured, through the Swatches panel.
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    auto *swatchFill = w.findChild<QToolButton *>(QStringLiteral("panel:swatches:Target:Fill"));
+    auto *palette = w.findChild<QComboBox *>(QStringLiteral("panel:swatches:Palette"));
+    auto *swatches = w.findChild<QListWidget *>(QStringLiteral("panel:swatches:Swatches"));
+    QVERIFY(swatchFill && palette && swatches);
+    QWidget *swatchPanel = w.findChild<QWidget *>(QStringLiteral("panel:swatches"));
+    QVERIFY(swatchPanel);
+    for (QTabWidget *tabs : w.findChildren<QTabWidget *>()) {
+        for (int i = 0; i < tabs->count(); ++i) {
+            if (tabs->widget(i) == swatchPanel || tabs->widget(i)->isAncestorOf(swatchPanel))
+                tabs->setCurrentIndex(i);
+        }
+    }
+    QApplication::processEvents();
+    swatchFill->click();
+    palette->setCurrentIndex(palette->findData(QStringLiteral("standard-cmyk")));
+    QApplication::processEvents();
+    QVERIFY(swatches->count() > 5);
+    swatches->setCurrentRow(1); // Cyan
+    Q_EMIT swatches->itemClicked(swatches->item(1));
+    QApplication::processEvents();
+    QCOMPARE(p->object(id)->fill.colour().cyan(), 1.0);
+
+    // Given an effect, through the Attributes toolbar.
+    auto *instant =
+        w.findChild<QToolButton *>(QStringLiteral("attributesToolbar:Instant 3D"));
+    QVERIFY(instant && instant->isEnabled());
+    instant->click();
+    QApplication::processEvents();
+    QVERIFY(p->object(id)->effects.threeD.instant);
+
+    // And through all of it, it has not moved, and it is still pinned.
+    QVERIFY(p->object(id)->positionLocked);
+    QCOMPARE(p->object(id)->box.topLeft(), pinnedBox.topLeft());
+}
+
 #include "objects-transform.moc"

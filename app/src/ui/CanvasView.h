@@ -906,6 +906,9 @@ private:
     void paintGrid(QPainter &p, const Placement &placement);
     void paintGuides(QPainter &p, const Placement &placement);
     void paintSelection(QPainter &p);
+    /** The badge by the top-right handle: a padlock for Lock Object, or a pin
+     *  for Lock Position. */
+    void paintLockBadge(QPainter &p, const QRectF &corner, bool full) const;
     void paintSnapFeedback(QPainter &p);
     /** The box a live gesture is sizing, in page points, or a null rectangle
      *  when nothing is being dragged. */

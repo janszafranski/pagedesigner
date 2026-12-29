@@ -57,6 +57,8 @@ private Q_SLOTS:
     void groupsAreMadeNestedAndDissolved();
     void aGroupMovesThroughTheZOrderAsOne();
     void lockedObjectsRefuseToMove();
+    void lockPositionFixesTheGeometryOnly();
+    void lockPositionIsSavedAndOldFilesReadUnlocked();
     void rotatingSeveralTurnsThemAsOne();
     void flippingMirrorsTheArrangement();
     void duplicateAndReplicate();
@@ -933,6 +935,102 @@ void TestObjects::lockedObjectsRefuseToMove()
     QCOMPARE(p->unlockAll(), 1);
     QVERIFY(!p->object(b)->locked);
     QCOMPARE(p->unlockAll(), 0);
+}
+
+// JAN-1085: Lock Position fixes where an object sits, its size and its angle,
+// and nothing else. Every way the model has of moving it is refused; every way
+// of changing how it looks still works.
+void TestObjects::lockPositionFixesTheGeometryOnly()
+{
+    QScopedPointer<Publication> p(Publication::createDefault());
+    const QString a = p->addObject(rect(QRectF(0, 0, 20, 20)));
+    const QString b = p->addObject(rect(QRectF(100, 100, 40, 20)));
+    const QString c = p->addObject(rect(QRectF(300, 130, 20, 20)));
+
+    p->setObjectsPositionLocked({b}, true);
+    QVERIFY(p->object(b)->positionLocked);
+    QVERIFY(!p->object(b)->locked);
+    QVERIFY(p->object(b)->fixedInPlace());
+    const PageObject before = *p->object(b);
+    const auto unmoved = [&] {
+        const PageObject *now = p->object(b);
+        return now->box == before.box && qFuzzyCompare(now->rotation + 1, before.rotation + 1)
+            && qFuzzyIsNull(now->shearX) && qFuzzyIsNull(now->shearY) && !now->flipH
+            && !now->flipV;
+    };
+
+    // Blocked: move, align, distribute, tidy, rotate, shear, flip, and a
+    // sticky guide dragging it along.
+    QCOMPARE(p->moveObjects({b}, QPointF(10, 10)), 0);
+    QVERIFY(unmoved());
+    p->alignObjects({a, b, c}, Publication::AlignEdge::Left, Publication::AlignTo::Selection);
+    QVERIFY(unmoved());
+    QCOMPARE(p->object(c)->box.left(), 0.0); // the free ones still align
+    p->distributeObjects({a, b, c}, Qt::Vertical, Publication::AlignTo::Selection, -1.0,
+                         Publication::DistributeBy::Centres);
+    QVERIFY(unmoved());
+    p->tidyObjects({{a}, {b}, {c}});
+    QVERIFY(unmoved());
+    QCOMPARE(p->rotateObjects({b}, 90), 0);
+    QCOMPARE(p->shearObjects({b}, 20, 0), 0);
+    QCOMPARE(p->flipObjects({b}, Qt::Horizontal), 0);
+    QCOMPARE(p->flipObjects({b}, Qt::Vertical), 0);
+    QVERIFY(unmoved());
+    const QString guide = p->addGuide(Qt::Vertical, 100);
+    p->setGuideSticky(guide, true);
+    PageObject stuck = *p->object(b);
+    stuck.stuckTo = {guide};
+    p->updateObject(stuck);
+    p->moveGuide(guide, 150);
+    QVERIFY(unmoved());
+
+    // Allowed: fill, line, transparency, effects, object styles.
+    QCOMPARE(p->setObjectFill({b}, Ink::Fill::solidRgb(Qt::green)), 1);
+    QVERIFY(p->object(b)->fill == Ink::Fill::solidRgb(Qt::green));
+    QCOMPARE(p->setObjectStroke({b}, Ink::Stroke::solidRgb(Qt::black, 2)), 1);
+    QCOMPARE(p->object(b)->line.width, 2.0);
+    Effects effects;
+    effects.threeD.instant = true;
+    QCOMPARE(p->setObjectEffects({b}, effects), 1);
+    QVERIFY(p->object(b)->effects.threeD.instant);
+    QVERIFY(unmoved());
+
+    // The full lock refuses those; Lock Position is not that.
+    p->setObjectsLocked({c}, true);
+    QCOMPARE(p->setObjectFill({c}, Ink::Fill::solidRgb(Qt::green)), 0);
+
+    // Unlock All takes both locks off, and Lock Position comes off by itself.
+    QCOMPARE(p->unlockAll(), 2);
+    QVERIFY(!p->object(b)->positionLocked);
+    QVERIFY(!p->object(c)->locked);
+    QCOMPARE(p->moveObjects({b}, QPointF(10, 10)), 1);
+    p->setObjectsPositionLocked({b}, true);
+    p->setObjectsPositionLocked({b}, false);
+    QCOMPARE(p->moveObjects({b}, QPointF(10, 10)), 1);
+}
+
+void TestObjects::lockPositionIsSavedAndOldFilesReadUnlocked()
+{
+    PageObject o = rect(QRectF(10, 20, 30, 40));
+    o.id = QStringLiteral("pinned");
+    o.positionLocked = true;
+    const QJsonObject json = o.toJson();
+    QCOMPARE(json.value(QStringLiteral("positionLocked")).toBool(), true);
+    QVERIFY(!json.contains(QStringLiteral("locked")));
+    const PageObject back = PageObject::fromJson(json);
+    QVERIFY(back.positionLocked);
+    QVERIFY(!back.locked);
+
+    // Left out at its default, so a file that never used it is byte for byte
+    // what it was, and a file written before it reads as not pinned.
+    o.positionLocked = false;
+    QVERIFY(!o.toJson().contains(QStringLiteral("positionLocked")));
+    QJsonObject old = json;
+    old.remove(QStringLiteral("positionLocked"));
+    old.insert(QStringLiteral("locked"), true);
+    const PageObject oldBack = PageObject::fromJson(old);
+    QVERIFY(oldBack.locked);
+    QVERIFY(!oldBack.positionLocked);
 }
 
 void TestObjects::rotatingSeveralTurnsThemAsOne()

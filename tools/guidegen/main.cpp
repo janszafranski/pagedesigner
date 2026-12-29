@@ -386,8 +386,11 @@ void theWindow(Guide &g)
     g.prose(QStringLiteral(
         "<b>Right-click</b> anything on the page for a menu of what you can do to it: "
         "Cut, Copy, Paste, Delete and Duplicate; Bring to Front and Send to Back; "
-        "Group, Ungroup and Lock Object; Fill… and Line and Border…; and Transform, "
-        "which shows the Transform panel. Text adds <b>Edit Text</b> at the top, and "
+        "Group, Ungroup, Lock Object and Lock Position; Fill… and Line and Border…; "
+        "and Transform, which shows the Transform panel. Lock Object fixes "
+        "everything about an object. Lock Position fixes only where it sits, its "
+        "size and its angle, so you can still retype it, recolour it and give it "
+        "effects; its handles turn amber and a pin shows by the corner. Text adds <b>Edit Text</b> at the top, and "
         "a text frame adds Text Frame Properties…. Right-clicking something you have "
         "not selected selects it first. Right-clicking inside a selection keeps all "
         "of it, so the menu acts on everything selected. Right-click the empty page "

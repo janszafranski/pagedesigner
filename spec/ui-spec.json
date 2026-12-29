@@ -2411,6 +2411,12 @@
         },
         {
           "kind": "item",
+          "label": "Lock Position",
+          "id": "lock-position",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Unlock All",
           "id": "unlock-all",
           "shortcut": "Ctrl+Alt+L"
@@ -14271,7 +14277,7 @@
     }
   ],
   "counts": {
-    "menuItems": 318,
+    "menuItems": 319,
     "contextToolbars": 40,
     "contextControls": 475,
     "toolsRailSlots": 19,

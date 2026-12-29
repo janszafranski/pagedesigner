@@ -285,7 +285,7 @@ int Publication::moveObjects(const QStringList &ids, const QPointF &delta)
     int moved = 0;
     for (const QString &id : ids) {
         const PageObject *current = object(id);
-        if (!current || current->locked)
+        if (!current || current->fixedInPlace())
             continue;
         PageObject next = *current;
         next.box.translate(delta);
@@ -348,7 +348,7 @@ int Publication::alignObjects(const QStringList &ids, AlignEdge edge, AlignTo re
     int moved = 0;
     for (const QString &id : ids) {
         const PageObject *current = object(id);
-        if (!current || current->locked || id == pinned)
+        if (!current || current->fixedInPlace() || id == pinned)
             continue;
         const QRectF b = current->bounds();
         QPointF delta;
@@ -390,7 +390,7 @@ int Publication::distributeObjects(const QStringList &ids, Qt::Orientation axis,
     QStringList movable;
     for (const QString &id : ids) {
         const PageObject *o = object(id);
-        if (o && !o->locked)
+        if (o && !o->fixedInPlace())
             movable.append(id);
     }
     if (movable.size() < 2)
@@ -494,7 +494,7 @@ int Publication::tidyObjects(const QVector<QStringList> &units)
     for (const QStringList &ids : units) {
         const bool locked = std::any_of(ids.begin(), ids.end(), [this](const QString &id) {
             const PageObject *o = object(id);
-            return o && o->locked;
+            return o && o->fixedInPlace();
         });
         const QRectF box = boundsOf(ids);
         if (!locked && !box.isNull())
@@ -790,14 +790,29 @@ void Publication::setObjectsLocked(const QStringList &ids, bool locked)
         touch();
 }
 
+void Publication::setObjectsPositionLocked(const QStringList &ids, bool locked)
+{
+    QVector<PageObject> &objects = mutableObjects();
+    bool any = false;
+    for (PageObject &o : objects) {
+        if (!ids.contains(o.id) || o.positionLocked == locked)
+            continue;
+        o.positionLocked = locked;
+        any = true;
+    }
+    if (any)
+        touch();
+}
+
 int Publication::unlockAll()
 {
     QVector<PageObject> &objects = mutableObjects();
     int count = 0;
     for (PageObject &o : objects) {
-        if (!o.locked)
+        if (!o.locked && !o.positionLocked)
             continue;
         o.locked = false;
+        o.positionLocked = false;
         ++count;
     }
     if (count > 0)
@@ -822,7 +837,7 @@ int Publication::rotateObjects(const QStringList &ids, double degrees, const QPo
     int turned = 0;
     for (const QString &id : ids) {
         const PageObject *current = object(id);
-        if (!current || current->locked)
+        if (!current || current->fixedInPlace())
             continue;
         PageObject next = *current;
         // Two parts: the object turns on the spot, and its centre travels
@@ -843,7 +858,7 @@ int Publication::shearObjects(const QStringList &ids, double degreesX, double de
     int sheared = 0;
     for (const QString &id : ids) {
         const PageObject *current = object(id);
-        if (!current || current->locked)
+        if (!current || current->fixedInPlace())
             continue;
         PageObject next = *current;
         next.shearX = qBound(-89.0, degreesX, 89.0);
@@ -867,7 +882,7 @@ int Publication::flipObjects(const QStringList &ids, Qt::Orientation axis)
     int flipped = 0;
     for (const QString &id : ids) {
         const PageObject *current = object(id);
-        if (!current || current->locked)
+        if (!current || current->fixedInPlace())
             continue;
         PageObject next = *current;
         if (horizontal)
