@@ -1664,7 +1664,9 @@ void CanvasView::paintTools(QPainter &p)
 
     // JAN-1103: the Pointer's turn handle and centre marker, and the same
     // pair on the marching ants under a selection tool.
-    if (showsTurnHandle())
+    // Not while Shift has the handles crop (JAN-1105): the crop marks are
+    // the whole of what a drag on them will do.
+    if (showsTurnHandle() && !showsCropMarks())
         paintTurnMarks(p, rotationCentre(), selectionBounds().bottomRight());
     const QPointF antsCorner = antsTurnCorner();
     if (!antsCorner.isNull())

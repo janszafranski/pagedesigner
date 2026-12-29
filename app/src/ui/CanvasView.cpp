@@ -986,6 +986,7 @@ void CanvasView::applyCursor()
 
 void CanvasView::applyCursor(Qt::KeyboardModifiers mods)
 {
+    followCropMarkers(mods);
     // Where the pointer is, when it is over the canvas, so a tool switch or a
     // modifier shows the hover cursor at once rather than on the next move.
     const QPoint vp = viewport()->mapFromGlobal(QCursor::pos());
@@ -993,6 +994,18 @@ void CanvasView::applyCursor(Qt::KeyboardModifiers mods)
         setViewportCursor(hoverCursorName(vp, toPage(QPointF(vp)), mods));
     else
         setViewportCursor(toolCursorName(mods));
+}
+
+void CanvasView::followCropMarkers(Qt::KeyboardModifiers mods)
+{
+    // JAN-1105: with Shift down the selected picture's handles crop, so they
+    // are drawn as crop marks for as long as it is held — and through a crop
+    // drag, which the press decided, whatever Shift does after it.
+    const bool on = m_drag == Drag::None ? shiftCropArmed(mods) : m_shiftCrop;
+    if (on == m_cropMarkers)
+        return;
+    m_cropMarkers = on;
+    viewport()->update();
 }
 
 QString CanvasView::hoverCursorName(const QPoint &vp, const QPointF &page,
@@ -1014,7 +1027,10 @@ QString CanvasView::hoverCursorName(const QPoint &vp, const QPointF &page,
     if (m_tool == QLatin1String("pointer") && showsTurnHandle()) {
         if (ctrl && onPivotMarker(vp, rotationCentre()))
             return QStringLiteral("cross");
-        if (!ctrl && onTurnArrows(vp, selectionBounds().bottomRight()))
+        // Except that Shift on a picture's handle crops it (JAN-1105), the
+        // bottom-right one included; the arc outside the handle still turns.
+        if (!ctrl && onTurnArrows(vp, selectionBounds().bottomRight())
+            && !(shiftCropArmed(modifiers) && handleAt(vp) != NoHandle))
             return QStringLiteral("rotate-handle");
     }
     if (const QPointF corner = antsTurnCorner(); !corner.isNull()) {
@@ -1026,7 +1042,7 @@ QString CanvasView::hoverCursorName(const QPoint &vp, const QPointF &page,
     if (m_tool == QLatin1String("pointer")) {
         const Handle h = handleAt(vp);
         if (h != NoHandle)
-            return cursorForHandle(h);
+            return shiftCropArmed(modifiers) ? QStringLiteral("square-crop") : cursorForHandle(h);
         const QString hit = objectAt(page);
         if (hit.isEmpty())
             return toolCursorName(modifiers);
@@ -1899,6 +1915,7 @@ void CanvasView::mouseMoveEvent(QMouseEvent *event)
     }
 
     if (m_drag == Drag::None) {
+        followCropMarkers(event->modifiers());
         setViewportCursor(hoverCursorName(vp, page, event->modifiers()));
         return;
     }
@@ -3828,6 +3845,17 @@ void CanvasView::paintSelection(QPainter &p)
 {
     if (m_selection.isEmpty())
         return;
+    // A selection tool's ants on a picture are a region of it, not the
+    // picture picked up (JAN-1105): the picture is selected underneath, so
+    // Fill, Delete and Crop to Selection know whose pixels to change, but its
+    // handles would say "this object" and cannot be dragged by these tools
+    // anyway. The ants are what shows. Back to the Pointer, the handles are.
+    const bool selecting = m_tool == QLatin1String("lasso")
+        || m_tool == QLatin1String("polygonal-lasso")
+        || m_tool == QLatin1String("rectangle-select")
+        || m_tool == QLatin1String("ellipse-select") || m_tool == QLatin1String("magic-wand");
+    if (selecting && hasPixelSelection() && m_selection == QStringList{m_pixelPicture})
+        return;
     const QRectF bounds = selectionBounds();
     if (bounds.isNull())
         return;
@@ -3855,13 +3883,61 @@ void CanvasView::paintSelection(QPainter &p)
     const QColor fill = anyLocked ? token("locked-handle", QColor("#9aa4af"))
         : anyPinned               ? token("position-locked-handle", QColor("#e0a63b"))
                                   : token("handle-fill", QColor("#ffffff"));
-    p.setPen(QPen(token("handle-stroke", QColor("#2f6fd0")), 1));
-    p.setBrush(fill);
-    for (int i = 0; i < HandleCount; ++i)
-        p.drawRect(rects[i]);
+    if (showsCropMarks()) {
+        paintCropMarkers(p, toViewport(bounds));
+    } else {
+        p.setPen(QPen(token("handle-stroke", QColor("#2f6fd0")), 1));
+        p.setBrush(fill);
+        for (int i = 0; i < HandleCount; ++i)
+            p.drawRect(rects[i]);
+    }
 
     if (anyLocked || anyPinned)
         paintLockBadge(p, rects[TopRight], anyLocked);
+}
+
+bool CanvasView::showsCropMarks() const
+{
+    return (m_cropMarkers && shiftCropArmed(Qt::ShiftModifier))
+        || (m_shiftCrop && m_drag == Drag::CropHandle);
+}
+
+void CanvasView::paintCropMarkers(QPainter &p, const QRectF &box) const
+{
+    // A crop mark in place of each of the eight squares (JAN-1105): an L at
+    // each corner and a bar along each edge, in the crop outline's colour on
+    // a white halo so it reads on any picture. The squares mean resize; these
+    // mean the edge moves and the picture stays, which is what every crop
+    // tool's frame looks like.
+    const double arm = 3 * Tokens::px(QStringLiteral("handle"), 7) / 2.0;
+    const QColor ink = token("crop-outline", QColor("#b4751a"));
+    const QPointF c = box.center();
+    QPainterPath marks;
+    const auto corner = [&](QPointF at, double dx, double dy) {
+        marks.moveTo(at + QPointF(dx * arm, 0));
+        marks.lineTo(at);
+        marks.lineTo(at + QPointF(0, dy * arm));
+    };
+    corner(box.topLeft(), 1, 1);
+    corner(box.topRight(), -1, 1);
+    corner(box.bottomRight(), -1, -1);
+    corner(box.bottomLeft(), 1, -1);
+    const auto bar = [&](QPointF a, QPointF b) {
+        marks.moveTo(a);
+        marks.lineTo(b);
+    };
+    bar(QPointF(c.x() - arm / 2, box.top()), QPointF(c.x() + arm / 2, box.top()));
+    bar(QPointF(c.x() - arm / 2, box.bottom()), QPointF(c.x() + arm / 2, box.bottom()));
+    bar(QPointF(box.left(), c.y() - arm / 2), QPointF(box.left(), c.y() + arm / 2));
+    bar(QPointF(box.right(), c.y() - arm / 2), QPointF(box.right(), c.y() + arm / 2));
+    p.save();
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(token("handle-fill", QColor("#ffffff")), 6, Qt::SolidLine, Qt::SquareCap,
+                  Qt::MiterJoin));
+    p.drawPath(marks);
+    p.setPen(QPen(ink, 3, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+    p.drawPath(marks);
+    p.restore();
 }
 
 void CanvasView::paintLockBadge(QPainter &p, const QRectF &corner, bool full) const
