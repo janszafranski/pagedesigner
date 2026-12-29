@@ -915,7 +915,7 @@ void PictureDialogRow::theFourPictureDialogsAreOneUndoEntryEach()
              add->click();
              auto *value = d->findChild<QDoubleSpinBox *>(QStringLiteral("filterValue0"));
              QVERIFY2(value, "the parameter form is built from the filter table");
-             value->setValue(0.4);
+             value->setValue(40); // percent, JAN-1079
          }},
     };
 

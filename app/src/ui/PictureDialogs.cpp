@@ -660,7 +660,7 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
                                          && qFuzzyIsNull(filter.value(1))) {
                                          if (auto *sat = parameters->findChild<QDoubleSpinBox *>(
                                                  QStringLiteral("filterValue1")))
-                                             sat->setValue(0.25);
+                                             sat->setValue(25);
                                      }
                                      showHues();
                                      refreshStack();
@@ -668,17 +668,22 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
                 parameterForm->addRow(box);
                 continue;
             }
+            // A "%" parameter is stored as a fraction, 0.5 for 50%, and shown
+            // as the percentage a person reads and types (JAN-1079) -- as
+            // the context toolbar's Brightness and Contrast already do.
+            const bool percent = parameter.unit == QLatin1String("%");
+            const double scale = percent ? 100.0 : 1.0;
             auto *spin = new QDoubleSpinBox(parameters);
             spin->setObjectName(QStringLiteral("filterValue%1").arg(i));
-            spin->setDecimals(2);
-            spin->setRange(parameter.minimum, parameter.maximum);
-            spin->setSingleStep((parameter.maximum - parameter.minimum) / 20.0);
-            spin->setValue(filter.value(i));
+            spin->setDecimals(percent ? 0 : 2);
+            spin->setRange(parameter.minimum * scale, parameter.maximum * scale);
+            spin->setSingleStep((parameter.maximum - parameter.minimum) * scale / 20.0);
+            spin->setValue(filter.value(i) * scale);
             if (!parameter.unit.isEmpty())
                 spin->setSuffix(QStringLiteral(" ") + parameter.unit);
             QObject::connect(spin, &QDoubleSpinBox::valueChanged, parameters,
-                             [&filter, i, &refreshStack](double v) {
-                                 filter.setValue(i, v);
+                             [&filter, i, scale, &refreshStack](double v) {
+                                 filter.setValue(i, v / scale);
                                  refreshStack();
                              });
             parameterForm->addRow(parameter.name, spin);
