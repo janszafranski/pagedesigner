@@ -1240,8 +1240,9 @@ void StudioGroupRow::aStudioGroupIsTitledWithOneWord()
              QStringLiteral("Empty"));
 
     // --- every real group: §11.1's word, on the bar and in Qt's dock menu.
-    const QStringList expected{QStringLiteral("Document"), QStringLiteral("Format"),
-                               QStringLiteral("Appearance"), QStringLiteral("Library")};
+    // In §11.1's order, which has Appearance at the top since JAN-1104.
+    const QStringList expected{QStringLiteral("Appearance"), QStringLiteral("Document"),
+                               QStringLiteral("Format"), QStringLiteral("Library")};
     QStringList seen;
     for (StudioDock *group : w.studioDocks()) {
         const QString where = group->groupName();
@@ -1276,7 +1277,9 @@ void StudioGroupRow::aStudioGroupIsTitledWithOneWord()
     QCOMPARE(seen, expected);
 
     // --- closing a panel leaves the word; floating carries it out and back.
-    StudioDock *first = w.studioDocks().first();
+    // Document by name: it is no longer the first group (JAN-1104).
+    StudioDock *first = w.studioDock(QStringLiteral("Group 1"));
+    QVERIFY(first);
     QAction *item = nullptr;
     QAction *studio = w.action(QStringLiteral("view.studio"));
     QVERIFY(studio && studio->menu());

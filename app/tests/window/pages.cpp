@@ -4,8 +4,14 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include <QDropEvent>
+#include <QFontMetrics>
+#include <QHeaderView>
 #include <QMenu>
+#include <QMimeData>
 #include <QRadioButton>
+#include <QScrollArea>
+#include <QTreeWidgetItemIterator>
 
 namespace {
 
@@ -240,9 +246,12 @@ class LayersPanelRow : public WindowTest
 private Q_SLOTS:
     void theLayersPanelShowsLocksAndReordersLayers();
     void theLayersPanelListsEachObjectUnderItsLayer();
+    void theRightColumnOpensOnColourThenLayers();
+    void theLayersPanelShowsItsNamesInTheStudioColumn();
+    void aLayerIsRenamedDraggedDuplicatedAndDeleted();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(LayersPanelRow, "pages/LayersPanelRow", 620, 2);
+PAGEDESIGNER_WINDOW_ROW_GROUP(LayersPanelRow, "pages/LayersPanelRow", 620, 5);
 
 void LayersPanelRow::theLayersPanelListsEachObjectUnderItsLayer()
 {
@@ -283,6 +292,9 @@ void LayersPanelRow::theLayersPanelListsEachObjectUnderItsLayer()
     // A click on a row selects that object on the page, and only that one.
     for (int row = 0; row < 4; ++row) {
         QTreeWidgetItem *item = tree->topLevelItem(0)->child(row);
+        // The panel is open from the start now (JAN-1104), so the tree is as
+        // tall as its group gives it and a row may need scrolling to.
+        tree->scrollToItem(item);
         const QRect at = tree->visualItemRect(item);
         QVERIFY(!at.isEmpty());
         QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier, at.center());
@@ -385,6 +397,152 @@ void LayersPanelRow::theLayersPanelShowsLocksAndReordersLayers()
     // The status bar names the layer new objects go onto.
     QCOMPARE(w.statusText(QStringLiteral("Current layer")),
              w.publication()->layer(w.publication()->currentLayer())->name);
+}
+
+void LayersPanelRow::theRightColumnOpensOnColourThenLayers()
+{
+    // JAN-1104, Jan: "the default box at the top of the right tab open the
+    // layers as default … Default view on opening should also have the colour
+    // box being the actual first box in the right tab".
+    MainWindow w;
+    w.resize(1862, 1068);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    StudioDock *appearance = w.studioDock(QStringLiteral("Group 3"));
+    StudioDock *document = w.studioDock(QStringLiteral("Group 1"));
+    StudioDock *format = w.studioDock(QStringLiteral("Group 2"));
+    QVERIFY(appearance && document && format);
+    for (StudioDock *g : {appearance, document, format})
+        QCOMPARE(w.dockWidgetArea(g->dockWidget()), Qt::RightDockWidgetArea);
+    QTRY_VERIFY(appearance->dockWidget()->y() < document->dockWidget()->y());
+    QVERIFY(document->dockWidget()->y() < format->dockWidget()->y());
+
+    QCOMPARE(appearance->tabs()->tabText(appearance->tabs()->currentIndex()),
+             QStringLiteral("Colour"));
+    QCOMPARE(document->tabs()->tabText(document->tabs()->currentIndex()),
+             QStringLiteral("Layers"));
+    auto *tree = w.findChild<QTreeWidget *>(QStringLiteral("panel:layers:Layers"));
+    QVERIFY(tree);
+    QTRY_VERIFY(tree->isVisible());
+}
+
+void LayersPanelRow::theLayersPanelShowsItsNamesInTheStudioColumn()
+{
+    // JAN-1104: in the Studio's own column the Show, Lock and Print headers
+    // took the width, a layer read "Lay…" and every object under it "…".
+    MainWindow w;
+    w.resize(1402, 1068);   // the narrowest window his shots have
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *p = w.publication();
+    addRect(p, QRectF(20, 20, 60, 30));
+    w.findChild<QToolButton *>(QStringLiteral("panel:layers:New Layer"))->click();
+    QApplication::processEvents();
+    addRect(p, QRectF(30, 30, 60, 30));
+    w.findChild<QToolButton *>(QStringLiteral("panel:layers:New Layer"))->click();
+    QApplication::processEvents();
+    QCOMPARE(p->layers().size(), 3);
+
+    auto *tree = w.findChild<QTreeWidget *>(QStringLiteral("panel:layers:Layers"));
+    QVERIFY(tree);
+    QTRY_VERIFY(tree->isVisible());
+    QTRY_COMPARE(tree->topLevelItemCount(), 3);
+    QApplication::processEvents();
+
+    // Nothing of the panel is cut off at the column's edge.
+    auto *scroll = qobject_cast<QScrollArea *>(tree->parentWidget()->parentWidget()->parentWidget());
+    QVERIFY(scroll);
+    QVERIFY2(scroll->widget()->width() <= scroll->viewport()->width(),
+             qPrintable(QStringLiteral("panel %1px in a %2px column")
+                            .arg(scroll->widget()->width())
+                            .arg(scroll->viewport()->width())));
+    QVERIFY(tree->header()->sectionViewportPosition(3) + tree->header()->sectionSize(3)
+            <= tree->viewport()->width());
+
+    // Every layer's name and every object's label is drawn whole.
+    for (QTreeWidgetItemIterator it(tree); *it; ++it) {
+        const QRect r = tree->visualItemRect(*it);
+        const int text = QFontMetrics((*it)->font(0)).horizontalAdvance((*it)->text(0));
+        QVERIFY2(text < r.width(), qPrintable(QStringLiteral("\"%1\" is %2px in %3px")
+                                                  .arg((*it)->text(0))
+                                                  .arg(text)
+                                                  .arg(r.width())));
+    }
+    // And the current layer reads as current.
+    QTreeWidgetItem *top = tree->topLevelItem(0);
+    QCOMPARE(top->data(0, Qt::UserRole).toString(), p->currentLayer());
+    QVERIFY(top->font(0).bold());
+    QVERIFY(!tree->topLevelItem(1)->font(0).bold());
+}
+
+void LayersPanelRow::aLayerIsRenamedDraggedDuplicatedAndDeleted()
+{
+    MainWindow w;
+    w.resize(1440, 1068);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *p = w.publication();
+    auto *tree = w.findChild<QTreeWidget *>(QStringLiteral("panel:layers:Layers"));
+    QVERIFY(tree);
+    const auto button = [&](const char *name) {
+        auto *b = w.findChild<QToolButton *>(QStringLiteral("panel:layers:%1").arg(QLatin1String(name)));
+        Q_ASSERT(b);
+        b->click();
+        QApplication::processEvents();
+    };
+    button("New Layer");
+    button("New Layer");
+    QCOMPARE(p->layers().size(), 3);
+    const QString bottom = p->layers().at(0).id;
+    const QString top = p->layers().at(2).id;
+
+    // Rename in place: the name column is editable, and what is typed is the
+    // layer's name.
+    QTreeWidgetItem *row = tree->topLevelItem(0);
+    QVERIFY(row->flags() & Qt::ItemIsEditable);
+    row->setText(0, QStringLiteral("Headlines"));
+    QApplication::processEvents();
+    QCOMPARE(p->layer(top)->name, QStringLiteral("Headlines"));
+    QTRY_COMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("Headlines"));
+
+    // Selecting a row makes it the current layer.
+    tree->setCurrentItem(tree->topLevelItem(2));
+    QApplication::processEvents();
+    QCOMPARE(p->currentLayer(), bottom);
+
+    // Drag the bottom layer's row to the top of the list: it is the front
+    // layer now. Sent as a drag arrives — enter, move, drop: Qt does not
+    // deliver a drop to a widget no drag has entered.
+    tree->setCurrentItem(tree->topLevelItem(2));
+    QApplication::processEvents();
+    auto *mime = new QMimeData;
+    mime->setData(QStringLiteral("application/x-qabstractitemmodeldatalist"), QByteArray("row"));
+    const QPoint at = tree->visualItemRect(tree->topLevelItem(0)).topLeft() + QPoint(8, 2);
+    QDragEnterEvent enter(at, Qt::MoveAction, mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(tree->viewport(), &enter);
+    QDragMoveEvent move(at, Qt::MoveAction, mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(tree->viewport(), &move);
+    QDropEvent drop(at, Qt::MoveAction, mime, Qt::LeftButton, Qt::NoModifier);
+    QCoreApplication::sendEvent(tree->viewport(), &drop);
+    QVERIFY(drop.isAccepted());
+    QTRY_COMPARE(p->layers().last().id, bottom);
+    QTRY_COMPARE(tree->topLevelItem(0)->data(0, Qt::UserRole).toString(), bottom);
+    QCOMPARE(tree->topLevelItemCount(), 3);
+    delete mime;
+    // One undo puts it back.
+    w.action(QStringLiteral("edit.undo"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(p->layers().first().id, bottom);
+
+    // Duplicate and Delete act on the current layer.
+    tree->setCurrentItem(tree->topLevelItem(0));
+    QApplication::processEvents();
+    button("Duplicate Layer");
+    QCOMPARE(p->layers().size(), 4);
+    QTRY_COMPARE(tree->topLevelItemCount(), 4);
+    button("Delete Layer");
+    QCOMPARE(p->layers().size(), 3);
+    QTRY_COMPARE(tree->topLevelItemCount(), 3);
 }
 
 // §9.8: guides, and what snaps to them

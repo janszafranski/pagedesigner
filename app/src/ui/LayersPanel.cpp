@@ -8,6 +8,9 @@
 #include "PanelCensus.h"
 
 #include <QComboBox>
+#include <QDragMoveEvent>
+#include <QDropEvent>
+#include <QMimeData>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -69,6 +72,81 @@ QString objectLabel(const Doc::Publication &p, const Doc::PageObject &o)
 
 } // namespace
 
+/** The Layers tree, with a layer's row dragged to a new place in the stack
+ *  (JAN-1104: Jan's "let alone other functionality"; Move Up and Move Down
+ *  were the only way to reorder).
+ *
+ *  Qt's own InternalMove would move the *row* and leave the publication as it
+ *  was, and the next rebuild would put it back. So the drop moves nothing in
+ *  the tree: it works out the row the layer was let go at, hands that to
+ *  `onLayerDropped`, and the tree is rebuilt from the publication like after
+ *  any other change. Only layer rows drag — objects change layer with Move
+ *  Objects to Layer — and the drop lands between layers, never inside one. */
+class LayerTree : public QTreeWidget
+{
+public:
+    using QTreeWidget::QTreeWidget;
+
+    std::function<void(const QString &id, int row)> onLayerDropped;
+
+protected:
+    void dragEnterEvent(QDragEnterEvent *e) override
+    {
+        if (draggedLayer() && e->mimeData()->hasFormat(kRowMime))
+            e->acceptProposedAction();
+        else
+            e->ignore();
+    }
+    void dragMoveEvent(QDragMoveEvent *e) override
+    {
+        if (!draggedLayer() || !e->mimeData()->hasFormat(kRowMime)) {
+            e->ignore();
+            return;
+        }
+        QTreeWidget::dragMoveEvent(e);   // the drop indicator
+        e->acceptProposedAction();
+    }
+    void dropEvent(QDropEvent *e) override
+    {
+        QTreeWidgetItem *dragged = draggedLayer();
+        if (!dragged || !e->mimeData()->hasFormat(kRowMime)) {
+            e->ignore();
+            return;
+        }
+        const QString id = dragged->data(NameColumn, Qt::UserRole).toString();
+        const int from = indexOfTopLevelItem(dragged);
+        // The gap the layer was let go in, as the row it will be in once it
+        // has been taken out of its old place.
+        int row = topLevelItemCount();
+        if (QTreeWidgetItem *at = itemAt(e->position().toPoint())) {
+            while (at->parent())
+                at = at->parent();
+            row = indexOfTopLevelItem(at);
+            const QRect r = visualItemRect(at);
+            if (e->position().y() > r.center().y())
+                ++row;
+        }
+        if (row > from)
+            --row;
+        // Nothing of Qt's own move: the tree is the publication's picture.
+        e->setDropAction(Qt::IgnoreAction);
+        e->accept();
+        if (row != from && onLayerDropped)
+            onLayerDropped(id, row);
+    }
+
+private:
+    /** What QAbstractItemView's own drag carries, and the only drag this
+     *  tree takes. */
+    static constexpr const char *kRowMime = "application/x-qabstractitemmodeldatalist";
+
+    QTreeWidgetItem *draggedLayer() const
+    {
+        QTreeWidgetItem *item = currentItem();
+        return item && !item->parent() && kindOf(item) == LayerRow ? item : nullptr;
+    }
+};
+
 LayersPanel::LayersPanel(QWidget *parent)
     : QWidget(parent)
 {
@@ -86,24 +164,78 @@ void LayersPanel::build()
     // Named by the census at the foot of this function, with the two
     // connections that drive it — there is one name for a control and
     // `PanelCensus::wire` is where it is set (JAN-632).
-    m_tree = new QTreeWidget(this);
+    m_tree = new LayerTree(this);
     Hints::seat(m_tree, QStringLiteral("Layers"), Hints::tipFor(QStringLiteral("Layers")));
     m_tree->setColumnCount(ColumnCount);
-    m_tree->setHeaderLabels({QStringLiteral("Layer"), QStringLiteral("Show"),
-                             QStringLiteral("Lock"), QStringLiteral("Print")});
+    // The three toggle columns are headed by an icon, not a word. "Show",
+    // "Lock" and "Print" made each column wider than its tick — the header's
+    // minimum section is its text — and in the Studio's column the names had
+    // what was left: "Lay…" for a layer and "…" for every object under it
+    // (JAN-1104, Jan: "aren't showing layer titles").
+    m_tree->setHeaderLabels({QStringLiteral("Layer"), QString(), QString(), QString()});
+    QTreeWidgetItem *header = m_tree->headerItem();
+    const struct {
+        Column column;
+        const char *icon;
+        const char *name;
+        const char *tip;
+    } toggles[] = {
+        {VisibleColumn, "pic-red-eye", "Show", "Show — whether the layer is drawn"},
+        {LockedColumn, "arr-lock", "Lock", "Lock — whether the layer's objects can be changed"},
+        {PrintableColumn, "std-print", "Print", "Print — whether the layer prints and exports"},
+    };
+    for (const auto &t : toggles) {
+        const QIcon icon = Icons::icon(QLatin1String(t.icon));
+        if (icon.isNull())
+            header->setText(t.column, QLatin1String(t.name).left(1));
+        else
+            header->setIcon(t.column, icon);
+        header->setToolTip(t.column, QLatin1String(t.tip));
+    }
+    const int toggle = Tokens::px(QStringLiteral("btn"), 26);
+    m_tree->header()->setMinimumSectionSize(toggle);
+    m_tree->header()->setStretchLastSection(false);
     m_tree->header()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
     for (int column = VisibleColumn; column < ColumnCount; ++column) {
         m_tree->header()->setSectionResizeMode(column, QHeaderView::Fixed);
-        m_tree->header()->resizeSection(column, 34);
+        m_tree->header()->resizeSection(column, toggle);
     }
     m_tree->setRootIsDecorated(true);
+    m_tree->setIndentation(Tokens::px(QStringLiteral("space-5"), 12));
     m_tree->setMinimumHeight(80);
+    // A layer's row drags to a new place in the stack; LayerTree says how.
+    m_tree->setDragEnabled(true);
+    m_tree->setAcceptDrops(true);
+    m_tree->setDropIndicatorShown(true);
+    m_tree->setDragDropMode(QAbstractItemView::InternalMove);
+    m_tree->onLayerDropped = [this](const QString &id, int row) {
+        // Later, not now: the drop is still inside the tree's own event, and
+        // the rebuild the move provokes deletes the row it is handling.
+        QMetaObject::invokeMethod(this, [this, id, row] { moveLayerToRow(id, row); },
+                                  Qt::QueuedConnection);
+    };
     layout->addWidget(m_tree, 1);
 
-    auto *row = new QWidget(this);
-    auto *rowLayout = new QHBoxLayout(row);
-    rowLayout->setContentsMargins(0, 0, 0, 0);
-    rowLayout->setSpacing(2);
+    // Two rows of buttons, not one. Seven buttons and Edit All Layers in one
+    // row were wider than the Studio's column, so the panel scrolled sideways
+    // and the last of them, and the tree's Print column, were cut off at its
+    // edge (JAN-1104).
+    auto *buttons = new QWidget(this);
+    auto *buttonsLayout = new QVBoxLayout(buttons);
+    buttonsLayout->setContentsMargins(0, 0, 0, 0);
+    buttonsLayout->setSpacing(2);
+    QWidget *row = nullptr;
+    QHBoxLayout *rowLayout = nullptr;
+    const auto newRow = [&] {
+        if (rowLayout)
+            rowLayout->addStretch(1);
+        row = new QWidget(buttons);
+        rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->setSpacing(2);
+        buttonsLayout->addWidget(row);
+    };
+    newRow();
 
     // @a label is §11.3's own label for the control, which is what names the
     // button and what the census counts it under. There is no second id: the
@@ -153,6 +285,7 @@ void LayersPanel::build()
         act(QStringLiteral("Merge Layer Down"),
             [this, id] { m_publication->mergeLayerDown(id); });
     });
+    newRow();
     button(QStringLiteral("Move Up"), QStringLiteral("act-move-up"), [this, act] {
         const QString id = currentLayerId();
         if (!m_publication)
@@ -238,14 +371,23 @@ void LayersPanel::build()
                       });
     rowLayout->addWidget(m_editAll);
     rowLayout->addStretch(1);
-    layout->addWidget(row);
+    layout->addWidget(buttons);
 
     auto *moveRow = new QWidget(this);
     auto *moveLayout = new QHBoxLayout(moveRow);
     moveLayout->setContentsMargins(0, 0, 0, 0);
     moveLayout->setSpacing(4);
-    moveLayout->addWidget(new QLabel(QStringLiteral("Move Objects to Layer"), moveRow));
+    // "Move to" on the panel and the control's full name in its tooltip and
+    // the census: "Move Objects to Layer" and a drop-down beside it were wider
+    // than the Studio's column, and the panel scrolled sideways (JAN-1104).
+    auto *moveLabel = new QLabel(QStringLiteral("Move to"), moveRow);
+    moveLabel->setToolTip(QStringLiteral("Move Objects to Layer — the selected objects go "
+                                         "onto the layer chosen here"));
+    moveLayout->addWidget(moveLabel);
     m_moveTo = new QComboBox(moveRow);
+    // A long layer name widens the list it drops, not the panel.
+    m_moveTo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_moveTo->setMinimumContentsLength(6);
     moveLayout->addWidget(m_moveTo, 1);
     layout->addWidget(moveRow);
 
@@ -387,6 +529,18 @@ void LayersPanel::followSelection()
     }
 }
 
+void LayersPanel::moveLayerToRow(const QString &id, int row)
+{
+    if (!m_publication || !m_undo)
+        return;
+    // The tree is front to back and the publication back to front.
+    const int to = m_publication->layers().size() - 1 - row;
+    m_undo->begin();
+    m_publication->moveLayer(id, to);
+    m_undo->commit(QStringLiteral("Move Layer"));
+    m_undo->breakMerge();
+}
+
 QString LayersPanel::currentLayerId() const
 {
     if (QTreeWidgetItem *item = m_tree->currentItem()) {
@@ -422,13 +576,20 @@ void LayersPanel::refresh()
         auto *item = new QTreeWidgetItem(m_tree);
         item->setText(NameColumn, l.name);
         item->setData(NameColumn, Qt::UserRole, l.id);
-        item->setFlags(item->flags() | Qt::ItemIsEditable);
+        item->setFlags((item->flags() | Qt::ItemIsEditable | Qt::ItemIsDragEnabled)
+                       & ~Qt::ItemIsDropEnabled);
         item->setCheckState(VisibleColumn, l.visible ? Qt::Checked : Qt::Unchecked);
         item->setCheckState(LockedColumn, l.locked ? Qt::Checked : Qt::Unchecked);
         item->setCheckState(PrintableColumn, l.printable ? Qt::Checked : Qt::Unchecked);
         item->setData(NameColumn, KindRole, LayerRow);
-        if (l.id == current)
+        if (l.id == current) {
             m_tree->setCurrentItem(item);
+            // In bold, so the layer new objects go onto still reads as the
+            // current one while an object row under another is selected.
+            QFont bold = item->font(NameColumn);
+            bold.setBold(true);
+            item->setFont(NameColumn, bold);
+        }
 
         // The layer's objects, front to back like the layers, a group as one
         // row with its members under it.
@@ -449,10 +610,13 @@ void LayersPanel::refresh()
                                                                        : QStringLiteral("Group"));
                     row->setData(NameColumn, Qt::UserRole, group);
                     row->setData(NameColumn, KindRole, GroupRow);
+                    row->setFlags(row->flags()
+                                  & ~(Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled));
                 }
                 parent = row;
             }
             auto *child = new QTreeWidgetItem(parent);
+            child->setFlags(child->flags() & ~(Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled));
             child->setText(NameColumn, objectLabel(*m_publication, o));
             child->setData(NameColumn, Qt::UserRole, o.id);
             child->setData(NameColumn, KindRole, ObjectRow);
@@ -460,6 +624,13 @@ void LayersPanel::refresh()
                 child->setDisabled(true);
         }
         item->setExpanded(!m_collapsed.contains(l.id));
+    }
+    // An object or group row has no toggles, so its label takes the whole
+    // width rather than stopping short of three empty columns (JAN-1104).
+    // After the loop: a row has to be in the tree before it can span.
+    for (QTreeWidgetItemIterator it(m_tree); *it; ++it) {
+        if (kindOf(*it) != LayerRow)
+            (*it)->setFirstColumnSpanned(true);
     }
     // A master is edited as a page but has no layers of its own, so the panel
     // says so rather than showing an empty tree with live buttons.
