@@ -2542,7 +2542,7 @@ phase.
 | 14.13 | Event Manager | §9.15, Tools menu | P7 | events as iCalendar, typed Business / Personal / World, import and export `.ics` |
 | 14.14 | Spell Check | Text menu, `F7` | P3 | per-language, Hunspell |
 | 14.15 | Cutout | §9.17, Edit menu | P5 | keep and discard brushes, uniform-background removal, feather, matte, background colour; once §14.50 Magic Grab has found an object, a fourth way, *Keep the object Magic Grab found*, keeps that object's outline, which the brushes then add to and take away from |
-| 14.16 | Photo Filters | §9.17, Edit menu | P5 | filter stack, Favourites / Adjustments / Effects categories, brush masking (a filter added with marching ants on the picture starts with them as its mask, JAN-1068), savable combinations |
+| 14.16 | Photo Filters | §9.17, Edit menu | P5 | filter stack, Favourites / Adjustments / Effects categories, brush masking (a filter added with marching ants on the picture starts with them as its mask, JAN-1068), savable combinations; Auto Focus (Effects) asks for the subject first in §14.50's window, opened on a guess with **Keep This Sharp** for its button, and its mask is the background; Face Retouch (Adjustments) (JAN-1094) |
 | 14.17 | QR Code Content | §9.20, Insert menu | P5 | the seven code types, each with its own fields |
 | 14.18 | Baseline Grid | Paragraph panel, Text menu | P3 | spacing, start offset, colour |
 | 14.19 | Text Style Palette | Text Styles panel, Format menu | P3 | every style, based-on chains, list formats, Style for Increase Level |

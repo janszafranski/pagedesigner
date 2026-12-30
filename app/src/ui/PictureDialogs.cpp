@@ -1133,22 +1133,27 @@ private:
 ModelFiles mobileSam()
 {
     return {Pic::Segment::model(), &Pic::Segment::isInstalled, &Pic::Segment::modelDirectory,
-            &Pic::Segment::download, QStringLiteral("Magic Grab works")};
+            &Pic::Segment::download, QStringLiteral("Magic Grab and Auto Focus work")};
 }
 
-} // namespace
-
-Grab magicGrab(QWidget *parent, const QImage &picture)
+/** Magic Grab's dialog, or with @a subject Auto Focus's question put the same
+ *  way (JAN-1094): which is the subject, to be kept sharp? The model is the
+ *  same and so is the clicking; Auto Focus starts on a guess of its own and
+ *  hands back only the outline. */
+Grab grabDialog(QWidget *parent, const QImage &picture, bool subject)
 {
     if (picture.isNull())
         return {};
-    const QString title = QStringLiteral("Magic Grab");
+    const QString title = subject ? QStringLiteral("Auto Focus") : QStringLiteral("Magic Grab");
 
     // The model reads the picture once, before the dialog opens: about a
     // second, and every click after it is a tenth of that.
     Pic::Segment::Engine engine;
     const QImage seen = runModel(
-        parent, title, QStringLiteral("Magic Grab finds the object you click on"), mobileSam(),
+        parent, title,
+        subject ? QStringLiteral("Auto Focus finds the subject to keep sharp")
+                : QStringLiteral("Magic Grab finds the object you click on"),
+        mobileSam(),
         false,
         [&](QString *error) {
             return engine.load(Pic::Segment::encoderPath(), Pic::Segment::decoderPath(), error);
@@ -1181,9 +1186,12 @@ Grab magicGrab(QWidget *parent, const QImage &picture)
     layout->addLayout(side);
 
     auto *intro = new QLabel(
-        QStringLiteral("Click on the thing you want, or drag a box round it.<br><br>"
-                       "<b>Shift</b>-click to add a part it missed, <b>Alt</b>-click (or "
-                       "right-click) on a part it should leave."),
+        (subject ? QStringLiteral("The subject stays sharp and everything behind it is "
+                                  "blurred. Auto Focus has made a guess; if it is wrong, click "
+                                  "on the subject or drag a box round it.<br><br>")
+                 : QStringLiteral("Click on the thing you want, or drag a box round it.<br><br>"))
+            + QStringLiteral("<b>Shift</b>-click to add a part it missed, <b>Alt</b>-click (or "
+                             "right-click) on a part it should leave."),
         &dialog);
     intro->setWordWrap(true);
     intro->setMaximumWidth(250);
@@ -1218,6 +1226,7 @@ Grab magicGrab(QWidget *parent, const QImage &picture)
                             &dialog);
     fill->setWordWrap(true);
     fill->setMaximumWidth(250);
+    fill->setVisible(!subject);
     side->addWidget(fill);
 
     const Pic::Inpaint::Model &m = Pic::Segment::model();
@@ -1235,6 +1244,12 @@ Grab magicGrab(QWidget *parent, const QImage &picture)
     auto *asCutout = buttons->addButton(QStringLiteral("Use as Cutout"),
                                         QDialogButtonBox::ActionRole);
     asCutout->setObjectName(QStringLiteral("magicGrabCutout"));
+    auto *keepSharp = buttons->addButton(QStringLiteral("Keep This Sharp"),
+                                         QDialogButtonBox::ActionRole);
+    keepSharp->setObjectName(QStringLiteral("autoFocusKeepSharp"));
+    lift->setVisible(!subject);
+    asCutout->setVisible(!subject);
+    keepSharp->setVisible(subject);
     buttons->addButton(QDialogButtonBox::Cancel);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     side->addWidget(buttons);
@@ -1251,6 +1266,7 @@ Grab magicGrab(QWidget *parent, const QImage &picture)
         bigger->setEnabled(chosen >= 0 && chosen + 1 < choices.size());
         lift->setEnabled(!mask.isNull());
         asCutout->setEnabled(!mask.isNull());
+        keepSharp->setEnabled(!mask.isNull());
         again->setEnabled(!preview->prompt.isEmpty());
         if (preview->prompt.isEmpty())
             status->setText(QStringLiteral("Ready."));
@@ -1296,8 +1312,28 @@ Grab magicGrab(QWidget *parent, const QImage &picture)
         show();
     });
     show();
+    if (subject) {
+        // The guess: a box just inside the picture's edge. Measured on
+        // JAN-1094's portraits, a click on the middle finds whatever is
+        // there — on a child photographed left of centre, the wall behind —
+        // where a box round nearly everything finds the one thing in front.
+        preview->prompt.box = QRectF(QPointF(0, 0), QSizeF(picture.size()))
+                                  .marginsRemoved(QMarginsF(picture.width() * 0.05,
+                                                            picture.height() * 0.05,
+                                                            picture.width() * 0.05,
+                                                            picture.height() * 0.05));
+        preview->onPrompt();
+        preview->update();
+    }
 
     Grab result;
+    QObject::connect(keepSharp, &QPushButton::clicked, &dialog, [&] {
+        if (mask.isNull())
+            return;
+        result.kind = Grab::Subject;
+        result.mask = Pic::Segment::toPicture(mask, picture.size());
+        dialog.accept();
+    });
     Pic::Inpaint::Engine lama;
     QObject::connect(asCutout, &QPushButton::clicked, &dialog, [&] {
         if (mask.isNull())
@@ -1331,6 +1367,18 @@ Grab magicGrab(QWidget *parent, const QImage &picture)
     if (dialog.exec() != QDialog::Accepted)
         return {};
     return result;
+}
+
+} // namespace
+
+Grab magicGrab(QWidget *parent, const QImage &picture)
+{
+    return grabDialog(parent, picture, false);
+}
+
+QImage chooseSubject(QWidget *parent, const QImage &picture)
+{
+    return grabDialog(parent, picture, true).mask;
 }
 
 // ----------------------------------------------------- §14.48 Magic Expand
@@ -1805,6 +1853,23 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
 
     const auto selected = [applied]() { return applied->currentRow(); };
 
+    // Auto Focus's mask is the background: the subject MobileSAM finds, the
+    // other way round, so the brush adds blur and rubs it out as it does for
+    // any filter. Asked of a larger copy than the preview, because the mask
+    // is kept and drawn again at the size the page is printed at.
+    QImage large;
+    const auto pickSubject = [&](Pic::Filter &filter) {
+        if (large.isNull())
+            large = Doc::pictureBits(publication, *object, QSize(2048, 2048)).image;
+        QImage background = chooseSubject(&dialog, large);
+        if (background.isNull())
+            return false;
+        background.invertPixels();
+        filter.mask = Pic::Mask();
+        filter.mask.setCoverage(background);
+        return true;
+    };
+
     const auto refreshPreview = [&] { preview->setPreview(stack.apply(picture)); };
 
     const auto refreshStack = [&] {
@@ -1820,7 +1885,9 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
             QString label = d ? d->label : QStringLiteral("Filter");
             if (!filter.enabled)
                 label += QStringLiteral(" (off)");
-            if (!filter.mask.coverage.isEmpty() && filter.mask.strokes.isEmpty())
+            if (filter.kind == Pic::FilterKind::AutoFocus && !filter.mask.coverage.isEmpty())
+                label += QStringLiteral(" (behind the subject)");
+            else if (!filter.mask.coverage.isEmpty() && filter.mask.strokes.isEmpty())
                 label += QStringLiteral(" (in the selection)");
             else if (!filter.mask.isWholePicture())
                 label += QStringLiteral(" (brushed)");
@@ -1916,6 +1983,19 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
             parameterForm->addRow(parameter.name, spin);
         }
         showHues();
+        if (filter.kind == Pic::FilterKind::AutoFocus) {
+            auto *again = new QPushButton(QStringLiteral("Pick the Subject Again…"), parameters);
+            again->setObjectName(QStringLiteral("autoFocusPickSubject"));
+            QObject::connect(again, &QPushButton::clicked, parameters, [&, index] {
+                // The mask is replaced where it is, so the brush still points
+                // at it; the form is not rebuilt under the button pressed.
+                if (pickSubject(stack.filters[index])) {
+                    refreshStack();
+                    brushOn->setChecked(true);
+                }
+            });
+            parameterForm->addRow(again);
+        }
 
         brushOn->setChecked(!filter.mask.isWholePicture());
         preview->setTarget(brushOn->isChecked() ? &filter.mask : nullptr);
@@ -1955,7 +2035,13 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
             const Pic::Stack favourite = Pic::Favourites::load(id);
             stack.filters += favourite.filters;
         } else if (const Pic::FilterDefinition *d = Pic::filterDefinition(id)) {
-            stack.filters.append(Pic::Filter::make(d->kind));
+            Pic::Filter filter = Pic::Filter::make(d->kind);
+            // Under the ants the ants say where it blurs; otherwise the
+            // subject is asked for, and Cancel there is Cancel here.
+            if (d->kind == Pic::FilterKind::AutoFocus && inAnts.coverage.isEmpty()
+                && !pickSubject(filter))
+                return;
+            stack.filters.append(filter);
         }
         // Under the ants, what was added applies only inside them, unless a
         // favourite brought brushwork of its own.

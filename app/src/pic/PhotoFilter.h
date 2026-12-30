@@ -8,6 +8,8 @@
 #include <QStringList>
 #include <QVector>
 
+#include <optional>
+
 // Photo Filters — PagePlus's PhotoLab, renamed by docs/CLEAN-ROOM.md and
 // renamed the same way in just a... GRAPHICartist so that one person moving
 // between the two apps learns one word.
@@ -61,12 +63,25 @@ enum class FilterKind {
      *  which is how it is used and why it is a filter with a mask rather than
      *  an operation on a point. */
     RedEye,
+    /** Face Retouch (JAN-1094): smooths skin and keeps its edges. A guided
+     *  filter — an edge-preserving smoother — weighted by how much each pixel
+     *  looks like skin, so eyes, brows, lips, hair and the background stay as
+     *  sharp as they were. Strength is how much of the smoothing shows. */
+    FaceRetouch,
     // --- Effects ---
     Sepia,
     Duotone,
     Posterise,
     Threshold,
     Vignette,
+    /** Auto Focus (JAN-1094): everything behind the subject blurred, as a
+     *  wide-open lens would. The subject is the filter's *mask*, inverted —
+     *  the mask says where the blur goes, so it starts as the background
+     *  MobileSAM finds (Pic::Segment) and the brush corrects it as any other
+     *  filter's. The blur reads only the background, so the subject's colour
+     *  does not halo out into it. Strength sets the blur, as a fraction of
+     *  the picture, so a thumbnail and a printed page look alike. */
+    AutoFocus,
     Pixelate,
     Emboss,
     Diffuse,
@@ -90,6 +105,14 @@ struct FilterParameter
     /** An on/off switch rather than a number: 0 is off and 1 is on, and the
      *  dialog shows it as a tick box. */
     bool isSwitch = false;
+    /** The value at which this parameter does nothing, when that is not its
+     *  initial value. A filter whose initial value already *does* something —
+     *  Auto Focus and Face Retouch start at 50 % so that adding one shows it
+     *  (JAN-1094) — has to say where nothing is, or isIdentity() would call
+     *  the freshly added filter an identity and the stack would skip it. */
+    std::optional<double> neutral;
+
+    double neutralValue() const { return neutral.value_or(initial); }
 };
 
 /** What a filter is, apart from its values: its token, its label, its
@@ -128,8 +151,9 @@ struct Filter
     /** Parameter @a index, or its initial value when the list is short. */
     double value(int index) const;
     void setValue(int index, double value);
-    /** True when every parameter is at its initial value — a filter that is in
-     *  the stack but doing nothing. */
+    /** True when every parameter is at its neutral value (its initial one,
+     *  unless it says otherwise) — a filter that is in the stack but doing
+     *  nothing. */
     bool isIdentity() const;
 
     QJsonObject toJson() const;

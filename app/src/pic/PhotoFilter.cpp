@@ -21,6 +21,14 @@ FilterParameter param(const QString &name, double minimum, double maximum, doubl
     return FilterParameter{name, minimum, maximum, initial, unit};
 }
 
+/** A strength that starts at @a initial and does nothing at 0. */
+FilterParameter strength(double initial)
+{
+    FilterParameter p = param(QStringLiteral("Strength"), 0, 1, initial, QStringLiteral("%"));
+    p.neutral = 0.0;
+    return p;
+}
+
 /** The filter table. Everything about a filter that is not its values is
  *  here: its token in the file, its label in the dialog, which category it is
  *  listed under, and its parameters with their ranges. */
@@ -69,6 +77,8 @@ QVector<FilterDefinition> buildDefinitions()
     add(FilterKind::Invert, "invert", "Invert", FilterCategory::Adjustment, {});
     add(FilterKind::RedEye, "red-eye", "Red-eye", FilterCategory::Adjustment,
         {param(QStringLiteral("Strength"), 0, 1, 0.8, pc)});
+    add(FilterKind::FaceRetouch, "face-retouch", "Face Retouch", FilterCategory::Adjustment,
+        {strength(0.5)});
 
     add(FilterKind::Sepia, "sepia", "Sepia", FilterCategory::Effect,
         {param(QStringLiteral("Amount"), 0, 1, 1, pc)});
@@ -82,6 +92,8 @@ QVector<FilterDefinition> buildDefinitions()
     add(FilterKind::Vignette, "vignette", "Vignette", FilterCategory::Effect,
         {param(QStringLiteral("Amount"), 0, 1, 0.5, pc),
          param(QStringLiteral("Radius"), 0.1, 1.5, 0.8)});
+    add(FilterKind::AutoFocus, "auto-focus", "Auto Focus", FilterCategory::Effect,
+        {strength(0.5)});
     add(FilterKind::Pixelate, "pixelate", "Pixelate", FilterCategory::Effect,
         {param(QStringLiteral("Size"), 2, 64, 8, QStringLiteral("px"))});
     add(FilterKind::Emboss, "emboss", "Emboss", FilterCategory::Effect,
@@ -333,6 +345,183 @@ void hueSaturation(double c[3], double hue, double s, double l, bool colourise)
     hslToRgb(hh, qBound(0.0, ss, 1.0), ll, c);
 }
 
+/** One channel of a picture as floats, which the two filters below need: a
+ *  sum of a few hundred 8-bit values divided back down loses the gentle
+ *  gradients skin and an out-of-focus background are made of. */
+using Plane = QVector<float>;
+
+/** @a plane, @a w by @a h, replaced by the mean of the (2r+1)² square round
+ *  each pixel, run @a passes times — box means, linear in the radius, edges
+ *  clamped as boxBlur()'s are. Three passes is near enough a Gaussian. */
+void boxMean(Plane &plane, int w, int h, int r, int passes = 1)
+{
+    if (r < 1 || w < 1 || h < 1)
+        return;
+    QVector<float> line(qMax(w, h));
+    const float window = float(2 * r + 1);
+    const auto run = [&](bool horizontal) {
+        const int outer = horizontal ? h : w;
+        const int inner = horizontal ? w : h;
+        for (int o = 0; o < outer; ++o) {
+            const auto at = [&](int i) -> float & {
+                return horizontal ? plane[o * w + i] : plane[i * w + o];
+            };
+            for (int i = 0; i < inner; ++i)
+                line[i] = at(i);
+            double sum = 0;
+            for (int k = -r; k <= r; ++k)
+                sum += line[std::clamp(k, 0, inner - 1)];
+            for (int i = 0; i < inner; ++i) {
+                at(i) = float(sum / window);
+                sum += line[std::clamp(i + r + 1, 0, inner - 1)]
+                    - line[std::clamp(i - r, 0, inner - 1)];
+            }
+        }
+    };
+    for (int p = 0; p < passes; ++p) {
+        run(true);
+        run(false);
+    }
+}
+
+/** How much @a p looks like skin, 0…1: its chroma inside the Cb/Cr box skin
+ *  of every complexion falls in (Chai and Ngan, 1999: Cb 77–127, Cr 133–173),
+ *  faded over a few steps at the box's edge rather than cut, so the smoothing
+ *  does not stop in a visible line across a cheek. Very dark and very bright
+ *  pixels are left alone too — pupils, nostrils and highlights. */
+float skinness(QRgb p)
+{
+    const double r = qRed(p), g = qGreen(p), b = qBlue(p);
+    const double y = 0.299 * r + 0.587 * g + 0.114 * b;
+    const double cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+    const double cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+    const auto inside = [](double v, double lo, double hi, double fade) {
+        return qBound(0.0, qMin(v - lo, hi - v) / fade + 0.5, 1.0);
+    };
+    return float(inside(cb, 77, 127, 8) * inside(cr, 133, 173, 8) * inside(y, 35, 250, 20));
+}
+
+/** Face Retouch over @a image: a self-guided filter (He, Sun and Tang, 2010)
+ *  on each channel, which averages where the picture is flat and leaves it
+ *  alone where it has an edge — the property a skin smoother needs, because
+ *  a pore is a small variance and an eyelid a large one. Weighted by
+ *  skinness() and @a strength. */
+void faceRetouch(QImage &image, double strength)
+{
+    const int w = image.width(), h = image.height();
+    if (w < 3 || h < 3 || strength <= 0)
+        return;
+    const int n = w * h;
+    // Half a percent of the longer side: a pore's width on a head-and-
+    // shoulders portrait, at any size the picture is drawn.
+    const int r = qMax(2, qRound(qMax(w, h) * 0.005));
+    // The variance below which a patch counts as flat, as a tone step on
+    // 0…255: about 10, so the grain of skin goes and an eyelash stays.
+    const float eps = 10.0f * 10.0f;
+    Plane skin(n);
+    for (int y = 0; y < h; ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        for (int x = 0; x < w; ++x)
+            skin[y * w + x] = skinness(line[x]);
+    }
+    // The skin map softened, so one freckle the box does not cover is not a
+    // sharp dot in a smoothed cheek.
+    boxMean(skin, w, h, r, 2);
+
+    Plane out[3];
+    for (int c = 0; c < 3; ++c) {
+        Plane I(n), II(n);
+        for (int y = 0; y < h; ++y) {
+            const QRgb *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+            for (int x = 0; x < w; ++x) {
+                const QRgb p = line[x];
+                const float v = float(c == 0 ? qRed(p) : c == 1 ? qGreen(p) : qBlue(p));
+                I[y * w + x] = v;
+                II[y * w + x] = v * v;
+            }
+        }
+        Plane mean = I, meanSq = II;
+        boxMean(mean, w, h, r);
+        boxMean(meanSq, w, h, r);
+        Plane a(n), b(n);
+        for (int i = 0; i < n; ++i) {
+            const float var = qMax(0.0f, meanSq[i] - mean[i] * mean[i]);
+            a[i] = var / (var + eps);
+            b[i] = mean[i] - a[i] * mean[i];
+        }
+        boxMean(a, w, h, r);
+        boxMean(b, w, h, r);
+        out[c].resize(n);
+        for (int i = 0; i < n; ++i)
+            out[c][i] = a[i] * I[i] + b[i];
+    }
+    for (int y = 0; y < h; ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const int i = y * w + x;
+            const double t = strength * skin[i];
+            const QRgb p = line[x];
+            line[x] = qRgba(clamp8(qRed(p) + (out[0][i] - qRed(p)) * t),
+                            clamp8(qGreen(p) + (out[1][i] - qGreen(p)) * t),
+                            clamp8(qBlue(p) + (out[2][i] - qBlue(p)) * t), qAlpha(p));
+        }
+    }
+}
+
+/** Auto Focus's blur radius for @a size at @a strength: up to 3 % of the
+ *  longer side, which at full strength is a background with no detail left
+ *  in it and at the 50 % it starts at reads as a portrait lens. */
+int focusRadius(const QSize &size, double strength)
+{
+    return qRound(qBound(0.0, strength, 1.0) * 0.03 * qMax(size.width(), size.height()));
+}
+
+/** @a image blurred by @a radius reading only where @a where (Grayscale8)
+ *  says, each pixel the weighted mean of the background round it — a
+ *  normalised convolution. A plain blur masked back would carry the
+ *  subject's colour a radius out into the background as a glow round it;
+ *  this is what keeps a red coat's edge from bleeding into a green hedge. */
+QImage focusBlur(const QImage &image, int radius, const QImage &where)
+{
+    QImage out = image;
+    const int w = image.width(), h = image.height();
+    if (radius < 1 || w < 2 || h < 2)
+        return out;
+    const int n = w * h;
+    Plane weight(n), planes[4];
+    for (Plane &plane : planes)
+        plane.resize(n);
+    for (int y = 0; y < h; ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        const uchar *m = where.constScanLine(y);
+        for (int x = 0; x < w; ++x) {
+            const int i = y * w + x;
+            // Never quite nought, so a pixel deep inside the subject still
+            // has a defined mean — of the subject — where the mask is fading
+            // in to it.
+            const float t = qMax(1.0f / 255.0f, m[x] / 255.0f);
+            weight[i] = t;
+            planes[0][i] = qRed(line[x]) * t;
+            planes[1][i] = qGreen(line[x]) * t;
+            planes[2][i] = qBlue(line[x]) * t;
+            planes[3][i] = qAlpha(line[x]) * t;
+        }
+    }
+    boxMean(weight, w, h, radius, 3);
+    for (Plane &plane : planes)
+        boxMean(plane, w, h, radius, 3);
+    for (int y = 0; y < h; ++y) {
+        QRgb *line = reinterpret_cast<QRgb *>(out.scanLine(y));
+        for (int x = 0; x < w; ++x) {
+            const int i = y * w + x;
+            const float t = weight[i];
+            line[x] = qRgba(clamp8(planes[0][i] / t), clamp8(planes[1][i] / t),
+                            clamp8(planes[2][i] / t), clamp8(planes[3][i] / t));
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 const QVector<FilterDefinition> &filterDefinitions()
@@ -405,7 +594,7 @@ bool Filter::isIdentity() const
     if (d->parameters.isEmpty())
         return false;
     for (int i = 0; i < d->parameters.size(); ++i)
-        if (!qFuzzyCompare(1.0 + value(i), 1.0 + d->parameters.at(i).initial))
+        if (!qFuzzyCompare(1.0 + value(i), 1.0 + d->parameters.at(i).neutralValue()))
             return false;
     return true;
 }
@@ -626,6 +815,14 @@ QImage applyFilter(const QImage &source, const Filter &filter)
         }
         break;
     }
+    case FilterKind::FaceRetouch:
+        faceRetouch(image, qBound(0.0, filter.value(0), 1.0));
+        break;
+    case FilterKind::AutoFocus:
+        // On its own, with no mask to read, it is a blur of the whole
+        // picture; Stack::apply() is where it meets the subject.
+        boxBlur(image, focusRadius(image.size(), filter.value(0)));
+        break;
     case FilterKind::Sepia: {
         const double amount = qBound(0.0, filter.value(0), 1.0);
         for (int y = 0; y < image.height(); ++y) {
@@ -900,13 +1097,15 @@ QImage Stack::apply(const QImage &source) const
     for (const Filter &filter : filters) {
         if (!filter.enabled || filter.isIdentity())
             continue;
-        const QImage filtered = applyFilter(image, filter);
         if (filter.mask.isWholePicture()) {
-            image = filtered;
-        } else {
-            const QImage mask = filter.mask.rasterise(image.size());
-            blendThroughMask(image, filtered, mask);
+            image = applyFilter(image, filter);
+            continue;
         }
+        const QImage mask = filter.mask.rasterise(image.size());
+        const QImage filtered = filter.kind == FilterKind::AutoFocus
+            ? focusBlur(image, focusRadius(image.size(), filter.value(0)), mask)
+            : applyFilter(image, filter);
+        blendThroughMask(image, filtered, mask);
     }
     return image;
 }
