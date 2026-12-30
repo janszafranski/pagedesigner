@@ -14,6 +14,7 @@
 #include "../asset/BrandKit.h"
 #include "../asset/Templates.h"
 #include "../colour/Cms.h"
+#include "../doc/Credits.h"
 #include "../doc/PagcFile.h"
 #include "../doc/Publication.h"
 #include "../doc/UndoStack.h"
@@ -23,6 +24,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDialog>
@@ -1200,6 +1202,60 @@ QString versionHistory(QWidget *parent, const QString &historyId, const QString 
 }
 
 // ============================================================ small dialogs
+
+bool credits(QWidget *parent, const Doc::Publication *publication)
+{
+    const QString text = publication ? Doc::creditsText(*publication) : QString();
+    int needed = 0;
+    if (publication) {
+        for (const Doc::Credit &credit : Doc::credits(*publication))
+            needed += credit.requiresAttribution() ? 1 : 0;
+    }
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("creditsDialog"));
+    dialog.setWindowTitle(QStringLiteral("Credits"));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *intro = new QLabel(&dialog);
+    intro->setWordWrap(true);
+    intro->setText(
+        text.isEmpty()
+            ? QStringLiteral("Nothing in this publication came from Assets ▸ Online, so there "
+                             "is nobody to credit.")
+            : needed > 0
+            ? QStringLiteral("Where every online photo and icon in this publication came from, "
+                             "and its licence. %1 of them %2 a licence that asks for a credit "
+                             "where the work is used — Place as Text puts these lines on the "
+                             "page, and Preflight checks they are there.")
+                  .arg(needed)
+                  .arg(needed == 1 ? QStringLiteral("has") : QStringLiteral("have"))
+            : QStringLiteral("Where every online photo and icon in this publication came from, "
+                             "and its licence. None of these licences asks for a credit on the "
+                             "page, but giving one is good manners."));
+    layout->addWidget(intro);
+    auto *lines = new QPlainTextEdit(&dialog);
+    lines->setObjectName(QStringLiteral("creditsText"));
+    lines->setReadOnly(true);
+    lines->setPlainText(text);
+    lines->setMinimumSize(520, 200);
+    layout->addWidget(lines, 1);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    auto *copy = buttons->addButton(QStringLiteral("Copy"), QDialogButtonBox::ActionRole);
+    copy->setObjectName(QStringLiteral("creditsCopy"));
+    auto *place = buttons->addButton(QStringLiteral("Place as Text"), QDialogButtonBox::AcceptRole);
+    place->setObjectName(QStringLiteral("creditsPlace"));
+    copy->setEnabled(!text.isEmpty());
+    place->setEnabled(!text.isEmpty());
+    QObject::connect(copy, &QPushButton::clicked, &dialog, [text, copy] {
+        QGuiApplication::clipboard()->setText(text);
+        copy->setText(QStringLiteral("Copied"));
+    });
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    return dialog.exec() == QDialog::Accepted;
+}
 
 QString saveAsTemplate(QWidget *parent, const Doc::Publication *publication)
 {

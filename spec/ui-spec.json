@@ -1239,6 +1239,12 @@
           "shortcut": null
         },
         {
+          "kind": "item",
+          "label": "Credits…",
+          "id": "credits",
+          "shortcut": null
+        },
+        {
           "kind": "sep"
         },
         {
@@ -13661,7 +13667,7 @@
             "label": "Category",
             "type": "tree",
             "count": 1,
-            "values": "Pictures · Graphics · Backgrounds · Picture Frames · Styles · Pages · My Designs · Brand Kit",
+            "values": "Pictures · Graphics · Backgrounds · Picture Frames · Styles · Pages · My Designs · Brand Kit · Online",
             "icons": []
           },
           {
@@ -13675,7 +13681,21 @@
             "label": "Search",
             "type": "text",
             "count": 1,
-            "values": "across packs and names",
+            "values": "across packs and names; on Online, sent to the source when Enter is pressed and never per keystroke, because Openverse allows ten anonymous searches a day (JAN-1097)",
+            "icons": []
+          },
+          {
+            "label": "Source",
+            "type": "drop",
+            "count": 1,
+            "values": "Online only: Photos — Openverse · Icons — Iconify",
+            "icons": []
+          },
+          {
+            "label": "Commercial Use Only",
+            "type": "check",
+            "count": 1,
+            "values": "Online only, on by default: leaves out NC and ND works, and icon sets whose licence is NC",
             "icons": []
           },
           {
@@ -13846,7 +13866,7 @@
   },
   "panelCounts": {
     "panels": 23,
-    "panelControls": 220
+    "panelControls": 222
   },
   "statusBar": [
     {
@@ -14479,10 +14499,17 @@
       "openedFrom": "File menu",
       "phase": "M",
       "shape": "go back to an earlier save of this publication (JAN-1096): every version kept of it, newest first, each with the day (Today, Yesterday, or the date), the time to the second and a picture of page 1; the newest says it is the last save. **Restore as Copy** (or a double-click) opens the chosen version in a new window as a copy named after the publication with the date and time after it, with no file until it is saved, and a hint says when it was saved and that the publication it came from is unchanged; nothing is ever written over. A publication with nothing kept yet says that every save keeps one. A line names the folder and the rule. Every save and Save As keeps a compressed copy of exactly what was written, on this computer, in the data folder under `versions/` and not beside the file, filed under an id the `.pagc` carries, so the history follows the file through a rename or a move; Save As to a new file starts a new history. What is kept: every save from today, then the last of each day for 30 days, then the last of each week; Tools ▸ Options ▸ Saving turns it off and sets how big all of it may grow (1024 MB to start with), past which the oldest go, never the last save of any publication. No server is involved (docs/FORMATS.md §9)"
+    },
+    {
+      "section": "14.53",
+      "window": "Credits",
+      "openedFrom": "Insert menu",
+      "phase": "M",
+      "shape": "where every photo and icon placed from Assets ▸ Online came from (JAN-1097): one line each — Openverse's own attribution line, or the icon, its set, its author and its licence for Iconify — under a \"Credits\" heading, one line per work however often it is placed, with Copy, which puts them on the clipboard, and Place as Text, which puts them in a text frame along the foot of the current page's margins. Each placed object keeps its source, the work's page, title, creator, licence and that line in the `.pagc` as `credit`, and Preflight's Missing Credit warns about a CC BY work whose line, or whose creator and licence, is in no text in the publication"
     }
   ],
   "counts": {
-    "menuItems": 329,
+    "menuItems": 330,
     "contextToolbars": 40,
     "contextControls": 479,
     "toolsRailSlots": 19,

@@ -2,6 +2,7 @@
 
 #include "../colour/Pipeline.h"
 #include "../content/Toc.h"
+#include "../doc/Credits.h"
 #include "../pic/ImageStore.h"
 #include "../text/FontCatalogue.h"
 
@@ -1015,6 +1016,36 @@ std::optional<QColor> backgroundOf(const Doc::Publication *publication, const Si
     return QColor(Qt::white);
 }
 
+/** A photo or icon from Assets ▸ Online whose licence asks to be credited
+ *  where it is used, and is not (JAN-1097). Once per work: the same photo
+ *  placed on three pages wants one credit, so it is one issue, anchored on
+ *  the first. */
+void checkCredits(Collector &c)
+{
+    if (!c.enabled(QStringLiteral("picture.missing-credit")))
+        return;
+    const Doc::Publication *publication = c.publication();
+    QSet<QString> asked;
+    for (const Site &site : sites(publication)) {
+        const Doc::PageObject &o = *site.object;
+        if (o.credit.isEmpty() || !o.credit.requiresAttribution() || !isPrinted(publication, site))
+            continue;
+        const QString key = o.credit.url.isEmpty() ? Doc::creditLine(o.credit) : o.credit.url;
+        if (asked.contains(key))
+            continue;
+        asked.insert(key);
+        if (Doc::isCredited(*publication, o.credit))
+            continue;
+        c.add(QStringLiteral("picture.missing-credit"),
+              QStringLiteral("The %1 on %2 is %3 and is not credited.")
+                  .arg(nameOf(o), whereOf(publication, site), o.credit.licence),
+              QStringLiteral("Its licence asks for a credit where it is used. Insert ▸ "
+                             "Credits… ▸ Place as Text puts the line on the page: %1")
+                  .arg(Doc::creditLine(o.credit)),
+              site);
+    }
+}
+
 void checkAccessibility(Collector &c)
 {
     const Doc::Publication *publication = c.publication();
@@ -1367,6 +1398,9 @@ const QVector<Check> &checks()
          QStringLiteral("A picture with an alpha channel, for a profile that cannot carry one")},
         {QStringLiteral("picture.unreadable-format"), kPictures, Severity::Error,
          QStringLiteral("A picture in a format this installation has no decoder for")},
+        {QStringLiteral("picture.missing-credit"), kPictures, Severity::Warning,
+         QStringLiteral("An online photo or icon whose licence asks for a credit that is not "
+                        "on the page")},
 
         // Colour
         {QStringLiteral("colour.foreign-space"), kColour, Severity::Warning,
@@ -1453,6 +1487,7 @@ Report run(const Doc::Publication *publication, const Profile &profile,
     checkDocument(collector);
     checkText(collector);
     checkPictures(collector);
+    checkCredits(collector);
     checkColour(collector);
     checkGeometry(collector);
     checkOutput(collector);

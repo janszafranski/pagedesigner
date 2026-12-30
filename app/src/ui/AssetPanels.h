@@ -3,12 +3,14 @@
 #include "../asset/Assets.h"
 #include "../asset/Gallery.h"
 #include "../asset/HowTo.h"
+#include "../asset/Online.h"
 
 #include <QFrame>
 #include <QTextBrowser>
 #include <QPointer>
 
 class ElidingLabel;
+class QCheckBox;
 class QComboBox;
 class QDialog;
 class QLabel;
@@ -64,8 +66,25 @@ public:
      *  and pack, and returns the keys of the assets that arrived. */
     QStringList browse();
 
+    /** Whether the tree is on Online (JAN-1097), where the grid is what
+     *  Openverse or Iconify sent back rather than the library on disk. */
+    bool isOnline() const { return m_online; }
+    /** Choose Online, as the tree does. */
+    void showOnline();
+    /** Photos or Icons, as the Source drop-down does. */
+    void setOnlineSource(Asset::Online::Source source);
+    /** The online result under the cursor, or a null one. */
+    Asset::Online::Result currentResult() const;
+    /** What the grid's online cells are, in order — for the test. */
+    const QVector<Asset::Online::Result> &onlineResults() const { return m_results; }
+    /** The caption under the grid, for the test. */
+    QString caption() const;
+
 public Q_SLOTS:
     void refresh();
+    /** Send the search box to the online source. Enter does this; typing
+     *  does not, because Openverse allows ten a day. */
+    void searchOnline();
 
 protected:
     /** Both are the grid being given a different number of cells to show, and
@@ -100,6 +119,10 @@ private:
     Asset::Item itemFor(const QString &key) const;
     /** One of a brand kit's fonts, which a click applies (JAN-1086). */
     static bool isBrandFont(const Asset::Item &item);
+    /** Switch the panel between the library and Online. */
+    void setOnline(bool online);
+    QStringList insertOnline();
+    void showResultCaption();
 
     QTreeWidget *m_tree = nullptr;
     QListWidget *m_grid = nullptr;
@@ -108,6 +131,17 @@ private:
     QComboBox *m_cellSize = nullptr;
     QToolButton *m_insert = nullptr;
     QLabel *m_caption = nullptr;
+    QToolButton *m_browse = nullptr;
+    /** Online's two: where to search, and whether to leave out the works a
+     *  business could not use. */
+    QComboBox *m_onlineSource = nullptr;
+    QCheckBox *m_commercial = nullptr;
+    QWidget *m_onlineBar = nullptr;
+    bool m_online = false;
+    QVector<Asset::Online::Result> m_results;
+    /** Bumped every time the grid is refilled, so a thumbnail that arrives
+     *  after its cell has gone is dropped. */
+    int m_generation = 0;
     /** Restarted by every keystroke, so a word typed at speed rebuilds the
      *  grid once instead of once per character. */
     QTimer *m_searchDelay = nullptr;

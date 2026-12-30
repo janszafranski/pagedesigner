@@ -5,9 +5,11 @@
 #include "asset/Design.h"
 #include "asset/Gallery.h"
 #include "asset/HowTo.h"
+#include "asset/Online.h"
 #include "asset/PagePlusPack.h"
 #include "asset/Templates.h"
 #include "UiSpec.h"
+#include "doc/Credits.h"
 #include "doc/ObjectStyle.h"
 #include "doc/PagcFile.h"
 #include "doc/Publication.h"
@@ -74,6 +76,7 @@ private Q_SLOTS:
     void aPreviewKeepsTheWholeOfAnOutline();
     void aStyleIsAppliedRatherThanPlaced();
     void myDesignsAreKeptOnDiskAndComeBack();
+    void anOnlineLicenceSaysWhetherItAsksForCredit();
     void aPublicationCarriesItsOwnDesigns();
 
     // --- the brand kit (JAN-1086) ---
@@ -1972,6 +1975,55 @@ void TestAssets::everyElementOfEveryIconDrawsSomething()
                             .arg(dead.size())
                             .arg(QString::fromLatin1(qVersion()))
                             .arg(dead.join(QStringLiteral("\n  ")))));
+}
+
+void TestAssets::anOnlineLicenceSaysWhetherItAsksForCredit()
+{
+    // JAN-1097. Openverse's codes, written as people write them.
+    QCOMPARE(Asset::Online::licenceName(QStringLiteral("by"), QStringLiteral("2.0")),
+             QStringLiteral("CC BY 2.0"));
+    QCOMPARE(Asset::Online::licenceName(QStringLiteral("by-nc-sa"), QStringLiteral("4.0")),
+             QStringLiteral("CC BY-NC-SA 4.0"));
+    QCOMPARE(Asset::Online::licenceName(QStringLiteral("cc0"), QStringLiteral("1.0")),
+             QStringLiteral("CC0 1.0"));
+    QCOMPARE(Asset::Online::licenceName(QStringLiteral("pdm"), QStringLiteral("1.0")),
+             QStringLiteral("Public Domain Mark 1.0"));
+
+    const auto asks = [](const char *licence) {
+        Doc::Credit c;
+        c.licence = QString::fromLatin1(licence);
+        return c.requiresAttribution();
+    };
+    QVERIFY(asks("CC BY 2.0"));
+    QVERIFY(asks("CC BY-SA 4.0"));
+    QVERIFY(asks("CC-BY-4.0"));
+    QVERIFY(asks("cc by-nc 3.0"));
+    QVERIFY(!asks("CC0 1.0"));
+    QVERIFY(!asks("Public Domain Mark 1.0"));
+    QVERIFY(!asks("MIT"));
+    QVERIFY(!asks("Apache 2.0"));
+
+    // Openverse's search asks for commercial use unless told not to, and
+    // never asks for more than an anonymous caller is given.
+    const QUrl url = Asset::Online::searchUrl(Asset::Online::Source::Photos,
+                                              QStringLiteral(" red  boat "), true);
+    QCOMPARE(url.host(), QStringLiteral("api.openverse.org"));
+    QVERIFY2(url.query().contains(QStringLiteral("license_type=commercial")), qPrintable(url.toString()));
+    QVERIFY2(url.query().contains(QStringLiteral("q=red boat"))
+                 || url.query().contains(QStringLiteral("q=red%20boat")),
+             qPrintable(url.toString()));
+    QVERIFY(!Asset::Online::searchUrl(Asset::Online::Source::Photos, QStringLiteral("x"), false)
+                 .query()
+                 .contains(QStringLiteral("license_type")));
+
+    // A credit with no line of its own is written out of its parts.
+    Doc::Credit bare;
+    bare.title = QStringLiteral("Harbour");
+    bare.creator = QStringLiteral("Someone");
+    bare.licence = QStringLiteral("CC BY 4.0");
+    bare.source = QStringLiteral("Openverse");
+    QCOMPARE(Doc::creditLine(bare), QStringLiteral("“Harbour” by Someone, CC BY 4.0, via Openverse"));
+    QCOMPARE(Doc::creditLine(Doc::Credit::fromJson(bare.toJson())), Doc::creditLine(bare));
 }
 
 QTEST_MAIN(TestAssets)

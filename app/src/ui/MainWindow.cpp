@@ -6630,6 +6630,10 @@ void MainWindow::adopt(Doc::Publication *publication)
         panel->setCanvas(m_canvas);
         panel->setPublication(m_publication, m_undo);
     }
+    // The Assets tab can be opened by clicking it, not only through Insert ▸
+    // Asset, and its Online row inserts from there (JAN-1097).
+    if (m_assetsPanel)
+        m_assetsPanel->setPublication(m_publication, m_undo);
     if (m_publication) {
         connect(m_publication, &Doc::Publication::storiesChanged, this, [this] {
             refreshTextActions();

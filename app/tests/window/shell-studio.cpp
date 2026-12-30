@@ -631,9 +631,11 @@ void StudioPanelCensusRow::theStudioPanelCensusIsHonestAboutWhatItHasReached()
     // 217 to 218 for Swatches' Target, the Colour panel's Fill / Line / Text
     // switch given to Swatches too, over the same shared target. JAN-1108
     // took it 218 to 220 for the Layers panel's Flatten Layers and Flatten All.
-    QCOMPARE(claimed, 220);
-    QCOMPARE(specified, 220);
-    QCOMPARE(specified + remaining, 220);
+    // JAN-1097 took it 220 to 222 for Assets ▸ Online's Source and Commercial
+    // Use Only.
+    QCOMPARE(claimed, 222);
+    QCOMPARE(specified, 222);
+    QCOMPARE(specified + remaining, 222);
 }
 
 // §10: what a panel asks for and what it gets
