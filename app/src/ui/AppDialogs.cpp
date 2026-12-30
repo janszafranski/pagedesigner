@@ -1142,7 +1142,7 @@ QString versionHistory(QWidget *parent, const QString &historyId, const QString 
                              "a copy is kept here.")
                   .arg(title)
             : QStringLiteral("Every save of %1 is kept on this computer. Choose one and "
-                             "press Restore to open it as a copy; this publication is "
+                             "press Restore as Copy to open it in a new window; this publication is "
                              "not changed.")
                   .arg(title),
         &dialog);
