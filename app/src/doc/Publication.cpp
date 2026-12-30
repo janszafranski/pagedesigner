@@ -1409,12 +1409,60 @@ int Publication::duplicatePage(int index)
         l.id = newId();
         layerMap.insert(was, l.id);
     }
+    QHash<QString, QString> objectMap;
     for (PageObject &o : copy.objects) {
+        const QString was = o.id;
         o.id = newId();
+        objectMap.insert(was, o.id);
         o.layerId = layerMap.value(o.layerId, copy.layers.isEmpty() ? QString()
                                                                     : copy.layers.first().id);
         o.stuckTo.clear();
     }
+    // The copy's text is its own writing, not the original's (JAN-1116). Two
+    // pages showing one story are one chain, so the copy's frames would get
+    // whatever the original's left over — usually nothing — and typing on one
+    // page would change the other. Each story on the page becomes a fresh one,
+    // flowing through the copies of the frames it flowed through here.
+    QHash<QString, QString> storyMap;
+    for (PageObject &o : copy.objects) {
+        if (o.storyId.isEmpty())
+            continue;
+        auto made = storyMap.constFind(o.storyId);
+        if (made == storyMap.cend()) {
+            const Text::Story *original = story(o.storyId);
+            if (!original)
+                continue;
+            Text::Story fresh = *original;
+            fresh.id = newId();
+            fresh.frames.clear();
+            for (const QString &frame : original->frames)
+                if (objectMap.contains(frame))
+                    fresh.frames << objectMap.value(frame);
+            // An object anchored in the text is copied with the page, so the
+            // copy's text holds the copy of it. One that is not on this page
+            // stays the original story's alone.
+            for (Text::Paragraph &paragraph : fresh.paragraphs)
+                for (Text::Run &run : paragraph.runs)
+                    if (run.format.anchoredObject) {
+                        const QString renamed = objectMap.value(*run.format.anchoredObject);
+                        if (renamed.isEmpty())
+                            run.format.anchoredObject.reset();
+                        else
+                            run.format.anchoredObject = renamed;
+                    }
+            setStory(fresh);
+            made = storyMap.insert(o.storyId, fresh.id);
+        }
+        o.storyId = made.value();
+    }
+    for (PageObject &o : copy.objects)
+        if (o.anchor.isAnchored()) {
+            const QString renamed = storyMap.value(o.anchor.storyId);
+            if (renamed.isEmpty())
+                o.anchor = Anchor();
+            else
+                o.anchor.storyId = renamed;
+        }
     QHash<QString, QString> guideMap;
     for (Guide &g : copy.guides) {
         const QString was = g.id;

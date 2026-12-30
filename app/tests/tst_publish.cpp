@@ -91,6 +91,7 @@ private Q_SLOTS:
     void theBuiltInIccProfilesAreValidIcc();
     void everyPdfProfileSaysWhatItIs();
     void aPublishedPdfIsStructurallySound();
+    void aDuplicatedPageCarriesItsOwnText();
     void aSpotInkSurvivesAsASeparationColourSpace();
     void theTrimAndBleedBoxesAreWhereTheJobPutThem();
     void transparencyIsReportedWhenTheProfileCannotCarryIt();
@@ -1151,6 +1152,53 @@ void TestPublish::everyPdfProfileSaysWhatItIs()
     QVERIFY(Out::carriesTransparency(Out::PdfProfile::X4));
     QCOMPARE(Out::pdfVersionFor(Out::PdfProfile::X1a), QStringLiteral("1.4"));
     QCOMPARE(Out::pdfVersionFor(Out::PdfProfile::X4), QStringLiteral("1.6"));
+}
+
+void TestPublish::aDuplicatedPageCarriesItsOwnText()
+{
+    // JAN-1116: Pages > Duplicate shared the page's story with the copy, so the
+    // two frames were one chain and the copy's frame came out blank — Jan's
+    // big "6" was missing from page 2 on the canvas and in the PDF alike.
+    QScopedPointer<Publication> p(Publication::createDefault());
+    const QString frame = p->addTextFrame(QRectF(40, 40, 300, 300));
+    Text::Story story = *p->storyForFrame(frame);
+    story.insert(Text::Caret{0, 0}, QStringLiteral("6"));
+    Text::CharFormat big;
+    big.size = 200;
+    story.applyCharFormat(Text::Range(story.begin(), story.end()), big);
+    p->setStory(story);
+    QCOMPARE(p->duplicatePage(0), 1);
+    QCOMPARE(p->pageCount(), 2);
+
+    const auto inked = [](const QImage &image) {
+        int dark = 0;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (qGray(image.pixel(x, y)) < 100)
+                    ++dark;
+        return dark;
+    };
+
+    // The PDF: page 2 has as much ink as page 1, and some.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString pdf = dir.filePath(QStringLiteral("duplicated.pdf"));
+    const Out::PdfResult made = Out::publishPdf(
+        p.data(), Out::Job(), Out::PdfOptions::forProfile(Out::PdfProfile::Standard), pdf);
+    QVERIFY2(made.ok, qPrintable(made.error));
+    QPdfDocument document;
+    QCOMPARE(document.load(pdf), QPdfDocument::Error::None);
+    QCOMPARE(document.pageCount(), 2);
+    const QSize size(300, 424);
+    const int first = inked(document.render(0, size).convertToFormat(QImage::Format_RGB32));
+    const int second = inked(document.render(1, size).convertToFormat(QImage::Format_RGB32));
+    QVERIFY2(first > 200, qPrintable(QString::number(first)));
+    QVERIFY2(qAbs(first - second) <= first / 20,
+             qPrintable(QStringLiteral("page 1 %1, page 2 %2").arg(first).arg(second)));
+
+    // And the app's own picture of page 2, which is what the canvas paints.
+    const int painted = inked(Out::renderForSocial(p.data(), 1, size, Out::SocialFit::Pad));
+    QVERIFY2(painted > 200, qPrintable(QString::number(painted)));
 }
 
 void TestPublish::aPublishedPdfIsStructurallySound()
