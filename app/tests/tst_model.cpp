@@ -547,6 +547,49 @@ void TestModel::pagesDuplicateAndReorder()
     QCOMPARE(p->objectsOfPage(1).first().layerId, p->page(1).layers.first().id);
     QCOMPARE(p->objectsInPaintOrder(1).size(), 1);
 
+    // The copy's text is a story of its own (JAN-1116). Shared, the two pages
+    // were one chain: the copy's frames showed what the original's left over,
+    // which was nothing, and editing one page edited the other.
+    {
+        QScopedPointer<Publication> t(Publication::createDefault());
+        const QString first = t->addTextFrame(QRectF(20, 20, 120, 40));
+        const QString second = t->addTextFrame(QRectF(20, 200, 120, 400));
+        QVERIFY(t->linkFrames(first, second));
+        const QString storyId = t->object(first)->storyId;
+        QCOMPARE(t->object(second)->storyId, storyId);
+        Text::Story words = *t->story(storyId);
+        QString long_;
+        for (int i = 0; i < 40; ++i)
+            long_ += QStringLiteral("Words enough to run into the second frame. ");
+        words.insert(words.begin(), long_);
+        t->setStory(words);
+        const int storiesBefore = t->storyIds().size();
+
+        QCOMPARE(t->duplicatePage(0), 1);
+        const QVector<PageObject> copies = t->objectsOfPage(1);
+        QCOMPARE(copies.size(), 2);
+        const QString copyStory = copies.at(0).storyId;
+        QVERIFY(!copyStory.isEmpty());
+        QVERIFY(copyStory != storyId);
+        QCOMPARE(copies.at(1).storyId, copyStory); // the chain stays a chain
+        QCOMPARE(t->storyIds().size(), storiesBefore + 1);
+        QCOMPARE(t->story(copyStory)->frames,
+                 (QStringList{copies.at(0).id, copies.at(1).id}));
+        QCOMPARE(t->story(storyId)->frames, (QStringList{first, second}));
+        QCOMPARE(t->story(copyStory)->plainText(), t->story(storyId)->plainText());
+        // Both pages show all of it, from the first frame on.
+        for (const QString &frame : {first, second, copies.at(0).id, copies.at(1).id}) {
+            const QString shown = t->storyIdForFrame(frame);
+            const Text::FrameResult *laid = t->layoutFor(shown).frame(frame);
+            QVERIFY2(laid && !laid->lines.isEmpty(), qPrintable(frame));
+        }
+        // And they are separate pieces of writing.
+        Text::Story edited = *t->story(copyStory);
+        edited.insert(edited.begin(), QStringLiteral("Only on the copy. "));
+        t->setStory(edited);
+        QVERIFY(!t->story(storyId)->plainText().startsWith(QStringLiteral("Only")));
+    }
+
     // Reordering moves the page and takes the current page with it.
     p->addPage();
     QCOMPARE(p->pageCount(), 3);
