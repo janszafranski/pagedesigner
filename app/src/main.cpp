@@ -436,6 +436,29 @@ int main(int argc, char *argv[])
                 QTextStream(stdout) << path << '\n';
             }
         }
+        // And the User Guide's pictures of the window (JAN-1121), into
+        // `guide/` beside them: light only, because the guide is printed on
+        // white, and before the dark run so nothing is taken twice.
+        if (!dark) {
+            const QDir guide(dir.filePath(QStringLiteral("guide")));
+            guide.mkpath(QStringLiteral("."));
+            QStringList parts{QString()};
+            parts += Asset::windowCloseUps();
+            for (const QString &part : std::as_const(parts)) {
+                QString why;
+                const QImage image = window->guideShot(part, &why);
+                const QString path = guide.filePath(Asset::windowShotFile(part));
+                if (image.isNull() || !image.save(path, "PNG")) {
+                    QTextStream(stderr) << path << ": "
+                                        << (why.isEmpty() ? QStringLiteral("could not write")
+                                                          : why)
+                                        << '\n';
+                    ++failed;
+                    continue;
+                }
+                QTextStream(stdout) << path << '\n';
+            }
+        }
         return failed ? 1 : 0;
     }
 

@@ -101,4 +101,28 @@ HowToPlace howToPlaceForAction(const QString &actionId);
  *  `-light.png`. */
 QString howToShotPath(const QString &key, bool dark);
 
+/** Device pixels per logical pixel in every How To picture: `howto-shots.sh`
+ *  takes them on a screen at this ratio, and whatever shows one divides by it,
+ *  so the panel shows it the size it always did and the printed book gets
+ *  300 PPI instead of 150 (JAN-1121). A PNG carries no ratio of its own. */
+inline constexpr qreal kHowToShotRatio = 2.0;
+
+/** A part of the window, as the User Guide's chapter "The window" names it —
+ *  for the guide's labelled picture of the whole window and its close-ups
+ *  (JAN-1121). `id` is what `MainWindow::guideShot()` stages; `name` is the
+ *  guide's own word for it, which the picture's numbers are a key to. */
+struct WindowPart
+{
+    QString id;
+    QString name;
+    QString what;
+};
+/** Every part the labelled picture numbers, in the order it numbers them. */
+const QVector<WindowPart> &windowParts();
+/** The parts the guide also shows on their own, where it explains each one. */
+QStringList windowCloseUps();
+/** The file a guide picture is kept in under `assets/guide/`: `window.png`
+ *  for the whole window, `window-<id>.png` for a close-up. */
+QString windowShotFile(const QString &id = QString());
+
 } // namespace Asset

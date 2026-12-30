@@ -8,7 +8,10 @@
 #include "MainWindow.h"
 
 #include "CanvasView.h"
+#include "Ruler.h"
+#include "StudioDock.h"
 #include "ToolFlyout.h"
+#include "../asset/HowTo.h"
 #include "../doc/Publication.h"
 #include "UiSpec.h"
 
@@ -22,6 +25,7 @@
 #include <QMenuBar>
 #include <QPainter>
 #include <QRegion>
+#include <QStatusBar>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QTimer>
@@ -41,16 +45,37 @@ void settle()
     }
 }
 
-/** A widget's own pixels at one device pixel per logical one, so the
- *  rectangles below can be used on it without scaling. */
+/** A widget's own pixels, at the screen's device pixel ratio — two for
+ *  `tools/howto-shots.sh` since JAN-1121, so that a picture printed at the
+ *  size the book gives it is 300 PPI and not 150. Everything below measures
+ *  in the window's logical pixels and paints through a QPainter, which scales
+ *  by the image's ratio; only a *source* rectangle — what part of a grab to
+ *  take — is in device pixels, and `device()` converts one. */
 QImage pixelsOf(QWidget *widget)
 {
-    QImage image = widget->grab().toImage();
-    if (image.devicePixelRatio() != 1.0) {
-        image = image.scaled(widget->size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        image.setDevicePixelRatio(1.0);
-    }
+    return widget->grab().toImage();
+}
+
+QRect device(const QRect &logical, qreal ratio)
+{
+    return QRect((QPointF(logical.topLeft()) * ratio).toPoint(),
+                 (QSizeF(logical.size()) * ratio).toSize());
+}
+
+/** A transparent picture @a logical pixels big, at @a ratio. */
+QImage blank(const QSize &logical, qreal ratio)
+{
+    QImage image((QSizeF(logical) * ratio).toSize(), QImage::Format_ARGB32_Premultiplied);
+    image.setDevicePixelRatio(ratio);
+    image.fill(Qt::transparent);
     return image;
+}
+
+/** The @a logical part of @a from — a grab at its own ratio — painted at @a at. */
+void blit(QPainter &p, const QPoint &at, const QImage &from, const QRect &logical)
+{
+    p.drawImage(QRectF(at, logical.size()), from,
+                QRectF(device(logical, from.devicePixelRatio())));
 }
 
 /** The ring that says "this one": the theme's own highlight colour, thick
@@ -92,6 +117,41 @@ QRect inWindow(QWidget *widget, QWidget *window)
     return QRect(widget->mapTo(window, QPoint(0, 0)), widget->size());
 }
 
+/** A bar's buttons rather than the whole row it stands in: two toolbars that
+ *  share a row (Attributes and Arrange do) are each only as wide as what is
+ *  on them, and a picture of one should not be mostly empty bar. */
+QRect contentsInWindow(QWidget *bar, QWidget *window)
+{
+    const QRect inner = bar->childrenRect();
+    if (inner.isEmpty())
+        return inWindow(bar, window);
+    return QRect(bar->mapTo(window, QPoint(inner.left(), 0)), QSize(inner.width(), bar->height()))
+        .adjusted(-4, 0, 4, 0)
+        .intersected(inWindow(bar, window));
+}
+
+/** A number on a disc, which is what the picture of the whole window labels
+ *  each part with: words in the picture would be a few points high once the
+ *  window is printed the width of a page, so the words are the guide's, in
+ *  the list under the picture, and the picture carries the numbers. */
+void badge(QPainter &p, const QPoint &centre, int number, const QPalette &pal)
+{
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    const qreal radius = 17;
+    p.setPen(QPen(QColor(255, 255, 255), 2.5));
+    p.setBrush(pal.color(QPalette::Highlight));
+    p.drawEllipse(QPointF(centre), radius, radius);
+    QFont font = QApplication::font();
+    font.setBold(true);
+    font.setPixelSize(20);
+    p.setFont(font);
+    p.setPen(pal.color(QPalette::HighlightedText));
+    p.drawText(QRectF(centre.x() - radius, centre.y() - radius, 2 * radius, 2 * radius),
+               Qt::AlignCenter, QString::number(number));
+    p.restore();
+}
+
 /** An empty picture frame given something to show, so that the picture
  *  commands are enabled for the photograph: a soft sky-to-field gradient,
  *  drawn here rather than shipped, because every picture in these shots is of
@@ -112,6 +172,61 @@ void fillPictureFrame(Doc::Publication *publication, const QString &id)
         picture.save(path, "PNG");
     }
     publication->setPictureSource(id, path, true);
+}
+
+/** A close-up of @a r, a row of @a row's widgets. A row wider than a printed
+ *  page is cut in two at the gap between two of its widgets nearest its middle
+ *  and the halves stacked, and a column taller than half a page — the Tools
+ *  rail — is cut the same way and its halves stood side by side, so the guide
+ *  can show each at its own size rather than shrink it to a couple of points. */
+QImage closeUp(const QImage &window, const QRect &r, QWidget *row, QWidget *in, qreal ratio)
+{
+    constexpr int kPageWidth = 640; // what tools/guidegen shows a picture at, at most
+    constexpr int kHalfPage = 400;
+    const bool across = r.width() > kPageWidth;
+    const bool down = !across && r.height() > kHalfPage;
+    int split = -1;
+    if (row && (across || down)) {
+        const int middle = across ? r.center().x() : r.center().y();
+        int best = INT_MAX;
+        for (QWidget *c : row->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) {
+            if (!c->isVisible())
+                continue;
+            const QPoint end = c->mapTo(in, QPoint(c->width(), c->height()));
+            const int at = across ? end.x() : end.y();
+            const int from = across ? r.left() : r.top();
+            const int to = across ? r.right() : r.bottom();
+            if (at <= from + 40 || at >= to - 40)
+                continue;
+            if (std::abs(at - middle) < best) {
+                best = std::abs(at - middle);
+                split = at;
+            }
+        }
+    }
+    if (split < 0) {
+        QImage out = window.copy(device(r, ratio));
+        out.setDevicePixelRatio(ratio);
+        return out;
+    }
+    constexpr int kGap = 8;
+    QImage out;
+    if (across) {
+        const QRect first(r.left(), r.top(), split - r.left(), r.height());
+        const QRect second(split, r.top(), r.right() + 1 - split, r.height());
+        out = blank(QSize(qMax(first.width(), second.width()), 2 * r.height() + kGap), ratio);
+        QPainter p(&out);
+        blit(p, QPoint(0, 0), window, first);
+        blit(p, QPoint(0, r.height() + kGap), window, second);
+    } else {
+        const QRect first(r.left(), r.top(), r.width(), split - r.top());
+        const QRect second(r.left(), split, r.width(), r.bottom() + 1 - split);
+        out = blank(QSize(2 * r.width() + 2 * kGap, qMax(first.height(), second.height())), ratio);
+        QPainter p(&out);
+        blit(p, QPoint(0, 0), window, first);
+        blit(p, QPoint(r.width() + 2 * kGap, 0), window, second);
+    }
+    return out;
 }
 
 } // namespace
@@ -153,6 +268,7 @@ QImage MainWindow::howToShot(const QString &target, QString *error)
     }
     const QPalette pal = palette();
     const QColor accent = pal.color(QPalette::Highlight);
+    const qreal ratio = devicePixelRatioF();
 
     // ------------------------------------------------------------- a menu
     if (kind == QLatin1String("menu")) {
@@ -183,6 +299,7 @@ QImage MainWindow::howToShot(const QString &target, QString *error)
             return fail(QStringLiteral("%1 is on no menu").arg(what));
 
         const QImage bar = pixelsOf(menuBar());
+        const int barH = menuBar()->height();
         const QRect titleRect = menuBar()->actionGeometry(title);
 
         // Each menu shown, with its item active so it paints as hovered, and
@@ -196,7 +313,7 @@ QImage MainWindow::howToShot(const QString &target, QString *error)
             QRect item;
         };
         QList<Placed> placed;
-        QPoint at(titleRect.left(), bar.height());
+        QPoint at(titleRect.left(), barH);
         for (const auto &[menu, item] : chain) {
             menu->popup(mapToGlobal(at));
             settle();
@@ -212,16 +329,16 @@ QImage MainWindow::howToShot(const QString &target, QString *error)
 
         const int left = qMax(0, titleRect.left() - 16);
         int right = titleRect.right() + 16;
-        int bottom = bar.height();
+        int bottom = barH;
         for (const Placed &one : placed) {
-            right = qMax(right, one.at.x() + one.image.width() + 8);
-            bottom = qMax(bottom, one.at.y() + one.image.height() + 8);
+            const QSize size = one.image.deviceIndependentSize().toSize();
+            right = qMax(right, one.at.x() + size.width() + 8);
+            bottom = qMax(bottom, one.at.y() + size.height() + 8);
         }
-        QImage whole(right - left, bottom, QImage::Format_ARGB32_Premultiplied);
-        whole.fill(Qt::transparent);
+        QImage whole = blank(QSize(right - left, bottom), ratio);
         {
             QPainter p(&whole);
-            p.drawImage(QPoint(0, 0), bar, QRect(left, 0, right - left, bar.height()));
+            blit(p, QPoint(0, 0), bar, QRect(left, 0, right - left, barH));
             // The menu's title as the bar shows it while the menu is open.
             QColor open = accent;
             open.setAlpha(60);
@@ -230,7 +347,8 @@ QImage MainWindow::howToShot(const QString &target, QString *error)
                 const QPoint origin = one.at - QPoint(left, 0);
                 p.drawImage(origin, one.image);
                 p.setPen(pal.color(QPalette::Mid));
-                p.drawRect(QRect(origin, one.image.size()).adjusted(0, 0, -1, -1));
+                p.drawRect(QRect(origin, one.image.deviceIndependentSize().toSize())
+                               .adjusted(0, 0, -1, -1));
             }
         }
 
@@ -246,7 +364,6 @@ QImage MainWindow::howToShot(const QString &target, QString *error)
             top = qMin(top, item.top() - 3 * row);
             end = qMax(end, item.bottom() + 3 * row);
         }
-        const int barH = bar.height();
         const bool cutTop = top > barH + row;
         const bool cutEnd = end < bottom - row;
         if (!cutTop)
@@ -254,17 +371,18 @@ QImage MainWindow::howToShot(const QString &target, QString *error)
         if (!cutEnd)
             end = bottom;
         const int gap = cutTop ? 10 : 0;
-        QImage out(whole.width(), barH + gap + (end - top), QImage::Format_ARGB32_Premultiplied);
-        out.fill(Qt::transparent);
+        const int width = right - left;
+        const int height = barH + gap + (end - top);
+        QImage out = blank(QSize(width, height), ratio);
         QPainter p(&out);
-        p.drawImage(QPoint(0, 0), whole, QRect(0, 0, whole.width(), barH));
-        p.drawImage(QPoint(0, barH + gap), whole, QRect(0, top, whole.width(), end - top));
+        blit(p, QPoint(0, 0), whole, QRect(0, 0, width, barH));
+        blit(p, QPoint(0, barH + gap), whole, QRect(0, top, width, end - top));
         QPen torn(pal.color(QPalette::Mid), 1, Qt::DashLine);
         p.setPen(torn);
         if (cutTop)
-            p.drawLine(0, barH + gap - 1, out.width(), barH + gap - 1);
+            p.drawLine(0, barH + gap - 1, width, barH + gap - 1);
         if (cutEnd)
-            p.drawLine(0, out.height() - 1, out.width(), out.height() - 1);
+            p.drawLine(0, height - 1, width, height - 1);
         const Placed &last = placed.last();
         const QRect item = last.item.translated(last.at - QPoint(left, 0));
         ring(p, item.translated(0, barH + gap - top).adjusted(2, 0, -2, 0), accent);
@@ -324,23 +442,22 @@ QImage MainWindow::howToShot(const QString &target, QString *error)
         QFont bold = QApplication::font();
         bold.setBold(true);
         const int nameWidth = name.isEmpty() ? 0 : QFontMetrics(bold).horizontalAdvance(name) + 16;
-        QImage out(crop.width() + (nameWidth ? nameWidth + 28 : 8), crop.height(),
-                   QImage::Format_ARGB32_Premultiplied);
-        out.fill(Qt::transparent);
+        const QSize size(crop.width() + (nameWidth ? nameWidth + 28 : 8), crop.height());
+        QImage out = blank(size, ratio);
         QPainter p(&out);
-        p.drawImage(QPoint(0, 0), window, crop);
+        blit(p, QPoint(0, 0), window, crop);
         // Only the rail and the flyout row: whatever the window has beside
         // the rail is cleared rather than left as half-words, and the empty
         // parts of every picture are transparent so they take the panel's
         // own background, whichever grey that is.
         const int railRight = inWindow(m_toolsRail, this).right() + 1 - crop.left();
-        QRegion beside(QRect(railRight, 0, out.width() - railRight, out.height()));
+        QRegion beside(QRect(railRight, 0, size.width() - railRight, size.height()));
         if (flyout)
             beside -= inWindow(flyout, this).translated(-crop.topLeft());
         p.save();
         p.setClipRegion(beside);
         p.setCompositionMode(QPainter::CompositionMode_Clear);
-        p.fillRect(out.rect(), Qt::transparent);
+        p.fillRect(QRect(QPoint(0, 0), size), Qt::transparent);
         p.restore();
         const QRect local = target.translated(-crop.topLeft());
         ring(p, local, accent);
@@ -375,7 +492,8 @@ QImage MainWindow::howToShot(const QString &target, QString *error)
 
         const QImage window = pixelsOf(this);
         const QRect crop = inWindow(dock, this).intersected(rect());
-        QImage out = window.copy(crop);
+        QImage out = window.copy(device(crop, ratio));
+        out.setDevicePixelRatio(ratio);
         if (tabs) {
             for (int i = 0; i < tabs->count(); ++i) {
                 if (tabs->widget(i) == panel || tabs->widget(i)->isAncestorOf(panel)) {
@@ -462,4 +580,184 @@ QImage MainWindow::howToShot(const QString &target, QString *error)
     }
 
     return fail(QStringLiteral("“%1” is not menu:, tool:, panel: or dialog:").arg(kind));
+}
+
+QImage MainWindow::guideShot(const QString &part, QString *error)
+{
+    const auto fail = [error](const QString &why) {
+        if (error)
+            *error = why;
+        return QImage();
+    };
+
+    // Staged the way the window is when there is work in it: a page open at
+    // Fit Page, a text frame selected so the context toolbar is the text
+    // one, and Attributes and Arrange on — they are off by default, but the
+    // guide names them, so the picture has to show where they go. Smaller
+    // than the How To window, so the parts are bigger on the printed page.
+    const QSize was = size();
+    resize(1280, 880);
+    QStringList switchedOn;
+    for (const QString &toggle : {QStringLiteral("view.toolbars.attributes"),
+                                  QStringLiteral("view.toolbars.arrange")}) {
+        QAction *a = action(toggle);
+        if (a && !a->isChecked()) {
+            a->setChecked(true);
+            switchedOn.append(toggle);
+        }
+    }
+    if (m_canvas && m_publication) {
+        for (const Doc::PageObject &o : m_publication->objectsInPaintOrder(0)) {
+            if (o.type == Doc::ObjectType::TextFrame) {
+                m_canvas->setSelection({o.id});
+                break;
+            }
+        }
+    }
+    settle();
+    if (QAction *fit = action(QStringLiteral("view.fit-page")))
+        fit->trigger();
+    settle();
+
+    // The first group down the right, which is the one a close-up of "a
+    // Studio group" shows and whose tab strip the picture numbers.
+    StudioDock *firstRight = nullptr;
+    int firstTop = INT_MAX;
+    const auto column = [this, &firstRight, &firstTop](Qt::DockWidgetArea side) {
+        QRect r;
+        for (StudioDock *group : std::as_const(m_studioDocks)) {
+            QDockWidget *d = group->dockWidget();
+            if (!d->isVisible() || d->isFloating() || dockWidgetArea(d) != side)
+                continue;
+            const QRect at = inWindow(d, this);
+            r = r.united(at);
+            if (side == Qt::RightDockWidgetArea && at.top() < firstTop && group->tabs()) {
+                firstTop = at.top();
+                firstRight = group;
+            }
+        }
+        return r;
+    };
+    const QRect left = column(Qt::LeftDockWidgetArea);
+    const QRect right = column(Qt::RightDockWidgetArea);
+
+    const auto shown = [this](QWidget *w) {
+        return w && w->isVisible() ? inWindow(w, this) : QRect();
+    };
+    const auto bar = [this](QWidget *w) {
+        return w && w->isVisible() ? contentsInWindow(w, this) : QRect();
+    };
+    const auto rectOf = [&](const QString &id) -> QRect {
+        if (id == QLatin1String("menu-bar"))
+            return shown(menuBar());
+        if (id == QLatin1String("standard-toolbar"))
+            return bar(m_standardBar);
+        if (id == QLatin1String("attributes-toolbar"))
+            return bar(m_attributesBar);
+        if (id == QLatin1String("arrange-toolbar"))
+            return bar(m_arrangeBar);
+        if (id == QLatin1String("context-toolbar"))
+            return bar(m_contextBar);
+        if (id == QLatin1String("tools-rail"))
+            return shown(m_toolsRail);
+        if (id == QLatin1String("horizontal-ruler"))
+            return shown(m_hRuler);
+        if (id == QLatin1String("vertical-ruler"))
+            return shown(m_vRuler);
+        if (id == QLatin1String("canvas"))
+            return shown(m_canvas);
+        if (id == QLatin1String("library"))
+            return left;
+        if (id == QLatin1String("studio"))
+            return part.isEmpty() ? right
+                                  : (firstRight ? shown(firstRight->dockWidget()) : QRect());
+        if (id == QLatin1String("studio-tabs"))
+            return firstRight ? shown(firstRight->tabs()->tabBar()) : QRect();
+        if (id == QLatin1String("page-navigation"))
+            return shown(m_statusSegments.value(QStringLiteral("Page navigation")));
+        if (id == QLatin1String("status-bar"))
+            return shown(statusBar());
+        if (id == QLatin1String("hint-bar"))
+            return shown(m_hintBarRow);
+        return {};
+    };
+
+    const qreal ratio = devicePixelRatioF();
+    const QPalette pal = palette();
+    const QColor accent = pal.color(QPalette::Highlight);
+    const QImage window = pixelsOf(this);
+    QImage out;
+    QString why;
+    if (part.isEmpty()) {
+        out = window.copy();
+        out.setDevicePixelRatio(ratio);
+        QPainter p(&out);
+        p.setRenderHint(QPainter::Antialiasing);
+        // Every outline first and every number after, so no outline is
+        // drawn across a number.
+        QList<QPair<QPoint, int>> numbers;
+        int n = 0;
+        for (const Asset::WindowPart &one : Asset::windowParts()) {
+            ++n;
+            const QRect r = rectOf(one.id);
+            if (r.isEmpty()) {
+                why = QStringLiteral("the window is not showing %1").arg(one.id);
+                break;
+            }
+            p.setPen(QPen(accent, 2));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(QRectF(r).adjusted(1.5, 1.5, -1.5, -1.5), 4, 4);
+            // Where on the part its number goes: over a stretch of it that
+            // has nothing much to read, and clear of its neighbours' numbers.
+            const QPoint c = r.center();
+            QPoint at(r.right() - 24, c.y());
+            if (one.id == QLatin1String("menu-bar") && !menuBar()->actions().isEmpty())
+                // Past the last title, not over the buttons at the bar's end.
+                at = QPoint(menuBar()->actionGeometry(menuBar()->actions().last()).right() + 40,
+                            c.y());
+            else if (one.id == QLatin1String("standard-toolbar"))
+                at = QPoint(r.right() + 26, c.y());
+            else if (one.id == QLatin1String("studio-tabs"))
+                at = QPoint(r.left() - 20, c.y());
+            else if (one.id == QLatin1String("page-navigation"))
+                at = QPoint(r.left() - 22, c.y());
+            else if (one.id == QLatin1String("tools-rail"))
+                at = QPoint(c.x(), r.top() + r.height() * 3 / 5);
+            else if (one.id == QLatin1String("horizontal-ruler"))
+                at = QPoint(r.left() + r.width() * 3 / 4, c.y());
+            else if (one.id == QLatin1String("vertical-ruler"))
+                at = QPoint(c.x(), r.top() + r.height() * 4 / 5);
+            else if (one.id == QLatin1String("canvas"))
+                at = r.topLeft() + QPoint(40, 40);
+            else if (one.id == QLatin1String("library") || one.id == QLatin1String("studio"))
+                at = QPoint(c.x(), r.bottom() - 40);
+            else if (one.id == QLatin1String("status-bar"))
+                at = QPoint(r.left() + 120, c.y());
+            numbers.append({at, n});
+        }
+        for (const auto &[at, number] : std::as_const(numbers))
+            badge(p, at, number, pal);
+    } else {
+        const QRect r = rectOf(part);
+        if (r.isEmpty())
+            why = QStringLiteral("the window is not showing %1").arg(part);
+        else {
+            QWidget *row = nullptr;
+            if (part == QLatin1String("status-bar"))
+                row = statusBar();
+            else if (part == QLatin1String("context-toolbar"))
+                row = m_contextBar;
+            else if (part == QLatin1String("tools-rail"))
+                row = m_toolsRail;
+            out = closeUp(window, r, row, this, ratio);
+        }
+    }
+
+    if (m_canvas)
+        m_canvas->setSelection({});
+    for (const QString &toggle : std::as_const(switchedOn))
+        action(toggle)->setChecked(false);
+    resize(was);
+    settle();
+    return why.isEmpty() ? out : fail(why);
 }

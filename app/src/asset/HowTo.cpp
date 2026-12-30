@@ -722,6 +722,55 @@ HowToPlace howToPlaceForAction(const QString &actionId)
     return {howToTopicForMenu(actionId.section(QLatin1Char('.'), 0, 0)), -1};
 }
 
+const QVector<WindowPart> &windowParts()
+{
+    static const QVector<WindowPart> parts = {
+        {QStringLiteral("menu-bar"), QStringLiteral("Menu bar"),
+         QStringLiteral("every command, under File, Edit, View and the rest")},
+        {QStringLiteral("standard-toolbar"), QStringLiteral("Standard toolbar"),
+         QStringLiteral("New, Open, Save, Print, Undo, Zoom and the like")},
+        {QStringLiteral("attributes-toolbar"), QStringLiteral("Attributes toolbar"),
+         QStringLiteral("fill, line, transparency and effects — off until View ▸ Toolbars turns it on")},
+        {QStringLiteral("arrange-toolbar"), QStringLiteral("Arrange toolbar"),
+         QStringLiteral("order, align, group, lock, turn and flip — off until View ▸ Toolbars turns it on")},
+        {QStringLiteral("context-toolbar"), QStringLiteral("Context toolbar"),
+         QStringLiteral("changes with the tool you hold and what is selected")},
+        {QStringLiteral("tools-rail"), QStringLiteral("Tools rail"),
+         QStringLiteral("the tools, down the left")},
+        {QStringLiteral("horizontal-ruler"), QStringLiteral("Horizontal ruler"),
+         QStringLiteral("drag down from it for a guide")},
+        {QStringLiteral("vertical-ruler"), QStringLiteral("Vertical ruler"),
+         QStringLiteral("drag across from it for a guide")},
+        {QStringLiteral("canvas"), QStringLiteral("Canvas"),
+         QStringLiteral("the page, and the pasteboard round it")},
+        {QStringLiteral("library"), QStringLiteral("Library group"),
+         QStringLiteral("Assets, Gallery, How To and Templates, down the left")},
+        {QStringLiteral("studio"), QStringLiteral("Studio"),
+         QStringLiteral("the property panels, in groups down the right")},
+        {QStringLiteral("studio-tabs"), QStringLiteral("Studio tabs"),
+         QStringLiteral("one tab for each panel in a group; click one to show it")},
+        {QStringLiteral("page-navigation"), QStringLiteral("Page navigation"),
+         QStringLiteral("which page you are on, and the way to the others")},
+        {QStringLiteral("status-bar"), QStringLiteral("Status bar"),
+         QStringLiteral("the tool, the pointer, the selection, the zoom and the preflight dot")},
+        {QStringLiteral("hint-bar"), QStringLiteral("Hint bar"),
+         QStringLiteral("what the thing under the pointer does")},
+    };
+    return parts;
+}
+
+QStringList windowCloseUps()
+{
+    return {QStringLiteral("tools-rail"), QStringLiteral("standard-toolbar"),
+            QStringLiteral("context-toolbar"), QStringLiteral("studio"),
+            QStringLiteral("status-bar")};
+}
+
+QString windowShotFile(const QString &id)
+{
+    return id.isEmpty() ? QStringLiteral("window.png") : QStringLiteral("window-%1.png").arg(id);
+}
+
 QString howToShotPath(const QString &key, bool dark)
 {
     return QStringLiteral(":/assets/howto/%1-%2.png")
