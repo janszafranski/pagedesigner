@@ -1946,6 +1946,7 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
         QStringLiteral("canvas:contextMenu"),   // JAN-1028 — right-click the canvas
         QStringLiteral("panel:pages:contextMenu"), // §11.3 — right-click a page
         QStringLiteral("panel:layers:contextMenu"), // JAN-1108 — the two Flattens
+        QStringLiteral("pageNotes"),            // JAN-1089 — right-click the Notes field
         QStringLiteral("toolbarAreaMenu"),      // Qt's own, with our toolbars in it
         // The rail's flyouts are not here since JAN-996: they are rows
         // of icon buttons with hint tips now, not menus, and

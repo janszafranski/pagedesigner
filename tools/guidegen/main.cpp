@@ -784,6 +784,20 @@ void assetsAndTemplates(Guide &g)
         "standards forbid encryption: a press has to be able to open the file. For "
         "those profiles the tab is greyed out and says why."));
 
+    g.section(QStringLiteral("Presenting, with speaker notes"));
+    g.prose(QStringLiteral(
+        "Under the page is a <b>Notes</b> field: what you want to say when you show "
+        "that page. Every page has its own, they are saved in the publication, and they "
+        "are never printed or published. <b>View ▸ Page Notes</b> hides the field. "
+        "<b>View ▸ Present</b> (<i>Shift+F5</i>) shows the pages one at a time, full "
+        "screen, from the page you are on. With a second screen, the audience's screen "
+        "shows only the page and yours shows the presenter view: this page, the next "
+        "one, your notes, how long you have been going (<i>Reset Timer</i> starts it "
+        "again) and the clock. With one screen, press <i>N</i> to lay your notes over "
+        "the foot of the page and again to take them off. The right arrow, Space or a "
+        "click goes on; the left arrow or a right-click goes back; Home and End go to "
+        "the first and last page; Esc stops, leaving you on the page you stopped at."));
+
     g.section(QStringLiteral("PagePlus templates"));
     g.prose(QStringLiteral(
         "Jan's PagePlus X8 Premium Template Pack is offered in the Startup Assistant "

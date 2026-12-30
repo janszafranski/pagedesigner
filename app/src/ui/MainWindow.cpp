@@ -35,6 +35,7 @@
 #include "ColourPanels.h"
 #include "ObjectPanels.h"
 #include "PagesPanel.h"
+#include "Presenter.h"
 #include "Ruler.h"
 #include "StoryEditor.h"
 #include "StudioDock.h"
@@ -60,6 +61,7 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QLineEdit>
 #include <QLocale>
 #include <QListWidget>
@@ -3497,6 +3499,67 @@ void MainWindow::buildCanvasArea()
     grid->setRowStretch(1, 1);
     grid->setColumnStretch(1, 1);
 
+    // Speaker notes (JAN-1089): one field under the page for the page on the
+    // canvas, kept in the file and shown to the speaker by View ▸ Present.
+    // Never printed — the renderer does not know they exist.
+    m_pageNotesRow = new QWidget(m_canvasArea);
+    m_pageNotesRow->setObjectName(QStringLiteral("pageNotesRow"));
+    auto *notesLayout = new QHBoxLayout(m_pageNotesRow);
+    notesLayout->setContentsMargins(cap, cap, cap, cap);
+    auto *notesLabel = new QLabel(QStringLiteral("Notes"), m_pageNotesRow);
+    notesLabel->setObjectName(QStringLiteral("pageNotesLabel"));
+    notesLabel->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    m_pageNotes = new QPlainTextEdit(m_pageNotesRow);
+    m_pageNotes->setObjectName(QStringLiteral("pageNotes"));
+    m_pageNotes->setPlaceholderText(
+            QStringLiteral("Speaker notes for this page: you see them when you present "
+                           "(View ▸ Present), and they are never printed or published"));
+    m_pageNotes->setTabChangesFocus(true);
+    m_pageNotes->setToolTip(m_pageNotes->placeholderText());
+    {
+        const QFontMetrics fm(m_pageNotes->font());
+        m_pageNotes->setFixedHeight(fm.lineSpacing() * 3 + 12);
+    }
+    notesLabel->setBuddy(m_pageNotes);
+    // Qt's own Cut / Copy / Paste menu, with a hint on every item: Qt sets
+    // none, and the app's "Delete" means the page, not the notes' text.
+    m_pageNotes->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_pageNotes, &QWidget::customContextMenuRequested, this, [this](const QPoint &at) {
+        QMenu *menu = m_pageNotes->createStandardContextMenu();
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        Hints::showOnHover(menu);
+        static const QHash<QString, QString> tips = {
+            {QStringLiteral("Undo"), QStringLiteral("Take back the last change to the notes")},
+            {QStringLiteral("Redo"), QStringLiteral("Make the change to the notes again")},
+            {QStringLiteral("Cut"), QStringLiteral("Take the selected notes text out and put it on the clipboard")},
+            {QStringLiteral("Copy"), QStringLiteral("Put the selected notes text on the clipboard")},
+            {QStringLiteral("Paste"), QStringLiteral("Put the clipboard's text into the notes")},
+            {QStringLiteral("Delete"), QStringLiteral("Remove the selected notes text")},
+            {QStringLiteral("Select All"), QStringLiteral("Select all of this page's notes")},
+        };
+        for (QAction *a : menu->actions()) {
+            const QString name = a->text().section(QLatin1Char('\t'), 0, 0).remove(QLatin1Char('&'));
+            a->setToolTip(tips.value(name, QStringLiteral("%1 in this page's notes").arg(name)));
+        }
+        // For a scroll area the position is in the viewport's coordinates.
+        menu->popup(m_pageNotes->viewport()->mapToGlobal(at));
+    });
+    notesLayout->addWidget(notesLabel);
+    notesLayout->addWidget(m_pageNotes, 1);
+    grid->addWidget(m_pageNotesRow, 2, 0, 1, 2);
+    connect(m_pageNotes, &QPlainTextEdit::textChanged, this, [this] {
+        if (m_fillingNotes || !m_publication || !m_undo || m_publication->isEditingMaster())
+            return;
+        const int index = m_publication->currentPageIndex();
+        if (index < 0 || index >= m_publication->pageCount())
+            return;
+        // One undo step per run of typing on one page.
+        m_undo->begin();
+        m_publication->setPageNotes(index, m_pageNotes->toPlainText());
+        m_undo->commit(QStringLiteral("Edit Notes"),
+                       QStringLiteral("page-notes:") + m_publication->page(index).id);
+    });
+
     // The canvas and §14.27's Print/PDF Preview, one at a time. The preview
     // is a *mode* and not a window, so it replaces the canvas here rather
     // than floating over it — which is what lets it have toolbars of its own
@@ -4905,6 +4968,13 @@ void MainWindow::connectActions()
         });
         m_implemented.insert(QStringLiteral("view.full-screen"));
     }
+
+    // View ▸ Page Notes and View ▸ Present (JAN-1089).
+    wireToggle(QStringLiteral("view.page-notes"), m_pageNotesRow, true);
+    wire(QStringLiteral("view.present"), [this] {
+        if (m_publication)
+            present(m_publication->currentPageIndex());
+    });
 
     // --- Insert ---
     wire(QStringLiteral("insert.page"), [this] {
@@ -6464,6 +6534,12 @@ void MainWindow::adopt(Doc::Publication *publication)
         m_preview->setPublication(nullptr, m_preview->job());
     }
 
+    // A presentation shows the publication being replaced.
+    if (m_presenter) {
+        m_presenter->end();
+        delete m_presenter;
+    }
+
     m_publication = publication;
     m_undo = new Doc::UndoStack(publication, this);
 
@@ -6482,6 +6558,7 @@ void MainWindow::adopt(Doc::Publication *publication)
     connect(m_publication, &Doc::Publication::currentPageChanged, this, [this] {
         refreshStatusBar();
         refreshContextToolbar();
+        refreshPageNotes();
     });
     connect(m_publication, &Doc::Publication::structureChanged, this,
             [this] { refreshStatusBar(); });
@@ -6492,7 +6569,10 @@ void MainWindow::adopt(Doc::Publication *publication)
     connect(m_publication, &Doc::Publication::editingMasterChanged, this, [this] {
         refreshContextToolbar();
         refreshStatusBar();
+        refreshPageNotes();
     });
+    // Undo and redo reload the whole publication, notes and all.
+    connect(m_undo, &Doc::UndoStack::snapshotApplied, this, &MainWindow::refreshPageNotes);
     connect(m_undo, &Doc::UndoStack::stateChanged, this, &MainWindow::refreshEditActions);
 
     m_canvas->setPublication(m_publication, m_undo);
@@ -6551,6 +6631,8 @@ void MainWindow::adopt(Doc::Publication *publication)
             refreshStatusBar();
         });
     }
+
+    refreshPageNotes();
 
     if (QAction *facing = m_actions.value(QStringLiteral("view.facing-pages"))) {
         const QSignalBlocker block(facing);
@@ -7196,4 +7278,44 @@ void MainWindow::rebuildRecentMenu()
     }
     holder->setEnabled(!recent.isEmpty());
     menu->setEnabled(!recent.isEmpty());
+}
+
+// ------------------------------------------------------------ speaker notes
+
+void MainWindow::refreshPageNotes()
+{
+    if (!m_pageNotes)
+        return;
+    const bool onPage = m_publication && !m_publication->isEditingMaster()
+                        && m_publication->currentPageIndex() >= 0
+                        && m_publication->currentPageIndex() < m_publication->pageCount();
+    // A master has no notes of its own: they belong to the pages.
+    m_pageNotes->setEnabled(onPage);
+    const QString notes = onPage ? m_publication->page(m_publication->currentPageIndex()).notes
+                                 : QString();
+    if (m_pageNotes->toPlainText() == notes)
+        return;
+    m_fillingNotes = true;
+    m_pageNotes->setPlainText(notes);
+    m_fillingNotes = false;
+}
+
+void MainWindow::present(int page, QScreen *audience, Presenter::Layout layout)
+{
+    if (!m_publication || m_publication->pageCount() == 0 || m_presenter)
+        return;
+    if (isPreviewing())
+        leavePrintPreview();
+    if (m_publication->isEditingMaster())
+        m_publication->setEditingMaster(QString());
+    m_presenter = new Presenter(m_publication, page, this);
+    connect(m_presenter, &Presenter::finished, this, [this](int last) {
+        // Back in the window on the page the show ended on.
+        if (m_publication && last >= 0 && last < m_publication->pageCount())
+            m_publication->setCurrentPageIndex(last);
+        if (m_presenter)
+            m_presenter->deleteLater();
+        activateWindow();
+    });
+    m_presenter->start(audience, layout);
 }

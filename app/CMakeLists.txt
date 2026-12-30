@@ -301,6 +301,8 @@ set(APP_SOURCES
     src/ui/Paint.cpp
     src/ui/PreflightPanel.cpp
     src/ui/PreflightPanel.h
+    src/ui/Presenter.cpp
+    src/ui/Presenter.h
     src/ui/PrintPreview.cpp
     src/ui/PrintPreview.h
     src/ui/Paint.h

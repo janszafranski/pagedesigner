@@ -15,6 +15,7 @@
 #include "../asset/HowTo.h"
 #include "MergeDialogs.h"
 #include "OutputDialogs.h"
+#include "Presenter.h"
 #include "PrintPreview.h"
 #include "StartupAssistant.h"
 
@@ -42,6 +43,8 @@ class FontsPanel;
 class ImagesPanel;
 class LayersPanel;
 class PagesPanel;
+class QPlainTextEdit;
+class QScreen;
 class PreflightPanel;
 class ParagraphPanel;
 class TextStylesPanel;
@@ -88,6 +91,13 @@ public:
     Doc::Publication *publication() const { return m_publication; }
     Doc::UndoStack *undoStack() const { return m_undo; }
     CanvasView *canvas() const { return m_canvas; }
+    /** The current page's speaker notes, under the canvas (JAN-1089). */
+    QPlainTextEdit *pageNotes() const { return m_pageNotes; }
+    /** View ▸ Present while it runs, otherwise null. */
+    Presenter *presenter() const { return m_presenter; }
+    /** View ▸ Present from @a page; the rest as Presenter::start(). */
+    void present(int page, QScreen *audience = nullptr,
+                 Presenter::Layout layout = Presenter::Layout::Auto);
     /** The brand kits changed on disk (JAN-1086): the Swatches drop-down and
      *  Assets ▸ Brand Kit read them again. Every window's, after the dialog. */
     void refreshBrandKits();
@@ -893,6 +903,8 @@ private:
     QAction *actionForControl(const QString &label) const;
     /** Give the ruler corner the icon and tooltip of the cursor now in use. */
     void refreshRulerCorner();
+    /** Put the current page's notes in the field, unless they are already. */
+    void refreshPageNotes();
 
     QPointer<Doc::Publication> m_publication;
     QPointer<Doc::UndoStack> m_undo;
@@ -907,6 +919,12 @@ private:
      *  rather than a window (UI spec §14.27), so it replaces the canvas in
      *  the central widget rather than floating over it. */
     QStackedWidget *m_centre = nullptr;
+    QWidget *m_pageNotesRow = nullptr;
+    QPlainTextEdit *m_pageNotes = nullptr;
+    /** Set while refreshPageNotes() fills the field, so filling it is not
+     *  taken for typing. */
+    bool m_fillingNotes = false;
+    QPointer<Presenter> m_presenter;
     PrintPreview *m_preview = nullptr;
     QPointer<OutputDialogs::PreflightDialog> m_preflight;
 

@@ -604,6 +604,13 @@ follow when it moves. An object's `stuckTo` names the guides it is snapped to.
 is an object with `"field": "page-number"` or `"page-count"`; its `text` is
 ignored and the string comes from the publication.
 
+**Speaker notes.** A page with notes carries `notes`, a plain string with `\n`
+between lines (JAN-1089). It is what View ▸ Present shows the speaker, and it is
+never drawn: no renderer reads it, so it is not in a PDF, a print, a picture or
+an e-book. A page without notes has no `notes` key, so a file with none is
+byte-for-byte what it was before the key existed, and an older reader ignores
+the key rather than refusing the file.
+
 **Imposition.** `page.imposition` is the auto-imposition setup: `kind` is one
 of `regular`, `booklet`, `small`, `large`, `folded`; `mode` is how the pages
 lay onto the sheet (`none`, `side-fold-booklet`, `side-fold-book`,

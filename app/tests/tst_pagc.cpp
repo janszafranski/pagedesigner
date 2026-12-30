@@ -26,6 +26,7 @@ private Q_SLOTS:
     void writtenFileSaysWhatItIs();
     void aPublicationSurvivesTheRoundTrip();
     void aPageMasterGuideAndLayerSurviveTheFile();
+    void speakerNotesSurviveTheFile();
     void everyKindOfObjectSurvivesTheFile_data();
     void everyKindOfObjectSurvivesTheFile();
     void jansCoverOpensAsSeparateObjects();
@@ -639,5 +640,47 @@ void TestPagc::jansCoverOpensAsSeparateObjects()
 
 // A table, a chart and a calendar lay their text out with real fonts, which
 // needs a QGuiApplication (offscreen under ctest).
+void TestPagc::speakerNotesSurviveTheFile()
+{
+    // JAN-1089: a page's notes are on disk, line breaks and all; a page with
+    // none writes no key, so a file without notes is what it always was.
+    Publication p;
+    p.addPages(2);
+    const QString notes = QStringLiteral("Welcome — thank everyone for coming.\n"
+                                         "Mention the Ladywell move: 14 March.\n\n"
+                                         "Ask for questions at the end ✓");
+    p.setPageNotes(0, notes);
+    p.setPageNotes(2, QStringLiteral("Last page"));
+    QVERIFY(p.isModified());
+
+    const QString file = path(QStringLiteral("notes.pagc"));
+    QString error;
+    QVERIFY2(PagcFile::write(file, &p, &error), qPrintable(error));
+
+    QFile raw(file);
+    QVERIFY(raw.open(QIODevice::ReadOnly));
+    const QJsonArray pages = QJsonDocument::fromJson(raw.readAll())
+                                 .object()
+                                 .value(QStringLiteral("publication"))
+                                 .toObject()
+                                 .value(QStringLiteral("pages"))
+                                 .toArray();
+    QCOMPARE(pages.size(), 3);
+    QCOMPARE(pages.at(0).toObject().value(QStringLiteral("notes")).toString(), notes);
+    QVERIFY(!pages.at(1).toObject().contains(QStringLiteral("notes")));
+
+    Publication reopened;
+    const PagcFile::ReadResult r = PagcFile::read(file, &reopened);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    QCOMPARE(reopened.pageCount(), 3);
+    QCOMPARE(reopened.page(0).notes, notes);
+    QCOMPARE(reopened.page(1).notes, QString());
+    QCOMPARE(reopened.page(2).notes, QStringLiteral("Last page"));
+
+    // Moving a page takes its notes with it.
+    reopened.movePage(0, 2);
+    QCOMPARE(reopened.page(2).notes, notes);
+}
+
 QTEST_MAIN(TestPagc)
 #include "tst_pagc.moc"

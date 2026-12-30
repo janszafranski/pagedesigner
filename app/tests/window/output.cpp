@@ -7,6 +7,9 @@
 #include "ui/SocialDialogs.h"
 
 #include <QJsonArray>
+#include <QLabel>
+#include <QRegularExpression>
+#include <QTextBrowser>
 #include <QJsonDocument>
 #include <QLineEdit>
 #include <QListWidget>
@@ -807,6 +810,198 @@ void PublishRow::thePublishDialogHasAPasswordExceptForPdfX()
         OutputDialogs::publishPdf(&w, p, Out::Job::composite(), {});
     QVERIFY2(seen, "the Security tab did not behave");
     QVERIFY(!choice.accepted);
+}
+
+
+// speaker notes and View ▸ Present (JAN-1089)
+class PresentRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theNotesFieldKeepsEachPagesNotes();
+    void aPresentationRunsOnOneScreenAndOnTwo();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(PresentRow, "output/PresentRow", 1950, 2);
+
+void PresentRow::theNotesFieldKeepsEachPagesNotes()
+{
+    MainWindow w;
+    w.resize(1280, 820);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Doc::Publication *p = w.publication();
+    p->addPages(1);
+    p->setCurrentPageIndex(0);
+
+    QPlainTextEdit *field = w.findChild<QPlainTextEdit *>(QStringLiteral("pageNotes"));
+    QVERIFY(field);
+    QCOMPARE(field, w.pageNotes());
+    QVERIFY(field->isVisible());
+    QVERIFY(field->isEnabled());
+    QVERIFY(field->toPlainText().isEmpty());
+
+    // Typed, as a person types: one undo step for the run of typing.
+    const int undoBefore = w.undoStack()->stack()->count();
+    field->setFocus();
+    QTest::keyClicks(field, QStringLiteral("Say hello"));
+    QCOMPARE(p->page(0).notes, QStringLiteral("Say hello"));
+    QCOMPARE(w.undoStack()->stack()->count(), undoBefore + 1);
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Edit Notes"));
+
+    // Each page has its own.
+    p->setCurrentPageIndex(1);
+    QVERIFY(field->toPlainText().isEmpty());
+    QTest::keyClicks(field, QStringLiteral("Second"));
+    QCOMPARE(p->page(1).notes, QStringLiteral("Second"));
+    QCOMPARE(p->page(0).notes, QStringLiteral("Say hello"));
+    p->setCurrentPageIndex(0);
+    QCOMPARE(field->toPlainText(), QStringLiteral("Say hello"));
+
+    // Undo takes the typing back out of the page and out of the field.
+    p->setCurrentPageIndex(1);
+    w.undoStack()->undo();
+    QCOMPARE(p->page(1).notes, QString());
+    QVERIFY(field->toPlainText().isEmpty());
+    w.undoStack()->redo();
+    QCOMPARE(field->toPlainText(), QStringLiteral("Second"));
+
+    // A master has no notes of its own.
+    p->setEditingMaster(p->page(0).masterId());
+    QVERIFY(!field->isEnabled());
+    p->setEditingMaster(QString());
+    QVERIFY(field->isEnabled());
+
+    // View ▸ Page Notes hides and shows the field.
+    QVERIFY(w.isImplemented(QStringLiteral("view.page-notes")));
+    QAction *toggle = w.action(QStringLiteral("view.page-notes"));
+    QVERIFY(toggle && toggle->isCheckable() && toggle->isChecked());
+    toggle->trigger();
+    QVERIFY(!field->isVisible());
+    toggle->trigger();
+    QVERIFY(field->isVisible());
+
+    // Saved and opened again in the window.
+    const QString file = m_dir.filePath(QStringLiteral("notes.pagc"));
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(file, p, &error), qPrintable(error));
+    MainWindow again;
+    again.show();
+    QVERIFY2(again.openFile(file), qPrintable(again.hintText()));
+    QCOMPARE(again.publication()->page(0).notes, QStringLiteral("Say hello"));
+    QCOMPARE(again.publication()->page(1).notes, QStringLiteral("Second"));
+    // Straight after Open, without turning a page: the field is the notes
+    // of the page the file opens on (the one it was saved on, page 2).
+    QCOMPARE(again.publication()->currentPageIndex(), 1);
+    QCOMPARE(again.pageNotes()->toPlainText(), QStringLiteral("Second"));
+    again.publication()->setCurrentPageIndex(0);
+    QCOMPARE(again.pageNotes()->toPlainText(), QStringLiteral("Say hello"));
+}
+
+void PresentRow::aPresentationRunsOnOneScreenAndOnTwo()
+{
+    MainWindow w;
+    w.resize(1280, 820);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Doc::Publication *p = w.publication();
+    p->addPages(2);
+    p->setPageNotes(0, QStringLiteral("Opening words"));
+    p->setPageNotes(1, QStringLiteral("The middle"));
+    p->setCurrentPageIndex(0);
+
+    // --- One screen, from the menu: the page fills it; N shows the notes.
+    QVERIFY(w.isImplemented(QStringLiteral("view.present")));
+    QAction *present = w.action(QStringLiteral("view.present"));
+    QVERIFY(present);
+    QCOMPARE(present->shortcut(), QKeySequence(QStringLiteral("Shift+F5")));
+    present->trigger();
+    QPointer<Presenter> show = w.presenter();
+    QVERIFY(show);
+    QWidget *slide = show->slideWindow();
+    QVERIFY(slide);
+    QVERIFY(QTest::qWaitForWindowExposed(slide));
+    QVERIFY(slide->isFullScreen());
+    QVERIFY(!show->presenterWindow());
+    QCOMPARE(show->page(), 0);
+
+    // The audience sees the page: something inked on black.
+    p->setCurrentPageIndex(0);
+    const QImage shot = slide->grab().toImage();
+    QCOMPARE(shot.pixelColor(2, shot.height() / 2), QColor(Qt::black));
+    QCOMPARE(shot.pixelColor(shot.width() / 2, shot.height() / 2), QColor(Qt::white));
+
+    QTest::keyClick(slide, Qt::Key_Right);
+    QCOMPARE(show->page(), 1);
+    QTest::mouseClick(slide, Qt::LeftButton, {}, slide->rect().center());
+    QCOMPARE(show->page(), 2);
+    QTest::keyClick(slide, Qt::Key_Left);
+    QCOMPARE(show->page(), 1);
+    QTest::mouseClick(slide, Qt::RightButton, {}, slide->rect().center());
+    QCOMPARE(show->page(), 0);
+    QTest::keyClick(slide, Qt::Key_End);
+    QCOMPARE(show->page(), 2);
+    QTest::keyClick(slide, Qt::Key_Right); // the end slide
+    QCOMPARE(show->page(), 3);
+    QTest::keyClick(slide, Qt::Key_Right); // and no further
+    QCOMPARE(show->page(), 3);
+    QTest::keyClick(slide, Qt::Key_Home);
+    QCOMPARE(show->page(), 0);
+    QTest::keyClick(slide, Qt::Key_Down);
+
+    QVERIFY(!show->notesShown());
+    QTest::keyClick(slide, Qt::Key_N);
+    QVERIFY(show->notesShown());
+    QTest::keyClick(slide, Qt::Key_N);
+    QVERIFY(!show->notesShown());
+
+    // Esc ends it, and the window is left on the page it ended on.
+    QTest::keyClick(slide, Qt::Key_Escape);
+    QTRY_VERIFY(!show);
+    QVERIFY(!w.presenter());
+    QCOMPARE(p->currentPageIndex(), 1);
+    // Presenting changes nothing in the publication.
+    QCOMPARE(p->page(0).notes, QStringLiteral("Opening words"));
+
+    // --- Two screens: the presenter window has this page, the next one,
+    // the notes, a timer and the clock; N does nothing to the audience's.
+    w.present(0, nullptr, Presenter::Layout::TwoScreens);
+    show = w.presenter();
+    QVERIFY(show);
+    QWidget *speaker = show->presenterWindow();
+    QVERIFY(speaker);
+    QVERIFY(QTest::qWaitForWindowExposed(speaker));
+    QVERIFY(show->slideWindow()->isVisible());
+    const auto notes = speaker->findChild<QTextBrowser *>(QStringLiteral("presenterNotes"));
+    const auto position = speaker->findChild<QLabel *>(QStringLiteral("presenterPosition"));
+    const auto elapsed = speaker->findChild<QLabel *>(QStringLiteral("presenterElapsed"));
+    const auto clock = speaker->findChild<QLabel *>(QStringLiteral("presenterClock"));
+    QVERIFY(notes && position && elapsed && clock);
+    QVERIFY(speaker->findChild<QWidget *>(QStringLiteral("presenterCurrent")));
+    QVERIFY(speaker->findChild<QWidget *>(QStringLiteral("presenterNext")));
+    QCOMPARE(notes->toPlainText(), QStringLiteral("Opening words"));
+    QCOMPARE(position->text(), QStringLiteral("Page 1 of 3"));
+    QVERIFY(QRegularExpression(QStringLiteral("^\\d\\d:\\d\\d:\\d\\d$")).match(elapsed->text()).hasMatch());
+    QVERIFY(QRegularExpression(QStringLiteral("^\\d\\d:\\d\\d$")).match(clock->text()).hasMatch());
+
+    QTest::keyClick(speaker, Qt::Key_Space);
+    QCOMPARE(show->page(), 1);
+    QCOMPARE(notes->toPlainText(), QStringLiteral("The middle"));
+    QCOMPARE(position->text(), QStringLiteral("Page 2 of 3"));
+    QTest::keyClick(speaker, Qt::Key_N);
+    QVERIFY(!show->notesShown());
+    auto *nextButton = speaker->findChild<QPushButton *>(QStringLiteral("presenterNextPage"));
+    QVERIFY(nextButton);
+    nextButton->click();
+    QCOMPARE(show->page(), 2);
+    QCOMPARE(notes->toPlainText(), QString());
+
+    auto *end = speaker->findChild<QPushButton *>(QStringLiteral("presenterEnd"));
+    QVERIFY(end);
+    end->click();
+    QTRY_VERIFY(!show);
+    QCOMPARE(p->currentPageIndex(), 2);
 }
 
 #include "output.moc"
