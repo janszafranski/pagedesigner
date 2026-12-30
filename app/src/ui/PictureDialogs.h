@@ -89,7 +89,7 @@ QImage upscale(QWidget *parent, const QImage &picture, double shownWidth, int *f
 /** What §14.50 Magic Grab hands back. */
 struct Grab
 {
-    enum Kind { None, LiftOut, Cutout };
+    enum Kind { None, LiftOut, Cutout, Subject };
     Kind kind = None;
     /** The object, at the picture's own size: Grayscale8, 255 in, 0 out. */
     QImage mask;
@@ -107,6 +107,12 @@ struct Grab
  *  Cutout to keep. Kind None when cancelled. MainWindow::applyMagicGrab()
  *  and applyGrabCutout() put either in the publication as one undo step. */
 Grab magicGrab(QWidget *parent, const QImage &picture);
+
+/** Auto Focus's question (JAN-1094), put as Magic Grab puts its own: which
+ *  is the subject of @a picture, to be kept sharp? It opens on a guess and
+ *  the clicks correct it. The subject's outline at the picture's size
+ *  (Grayscale8, 255 on the subject), or null when cancelled. */
+QImage chooseSubject(QWidget *parent, const QImage &picture);
 
 /** §14.17 QR Code Content:the seven code types, each with its own fields.
  *  @a objectId empty means "a code that has not been made yet": the settings

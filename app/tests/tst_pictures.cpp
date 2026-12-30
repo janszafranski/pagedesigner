@@ -149,6 +149,8 @@ private Q_SLOTS:
     void aFilterStackSurvivesJson();
     void hueSaturationTurnsAndColourises();
     void anOldSaturationFilterStillOpens();
+    void autoFocusBlursBehindTheSubjectWithoutAHalo();
+    void faceRetouchSmoothsSkinAndKeepsItsEdges();
 
     // --- the cutout ---
     void aUniformBackgroundIsSampledFromTheCorners();
@@ -1935,8 +1937,18 @@ void TestPictures::aFilterWithEveryParameterAtItsInitialValueIsAnIdentity()
         const Filter filter = Filter::make(definition.kind);
         if (definition.parameters.isEmpty())
             continue;
-        QVERIFY2(filter.isIdentity(), qPrintable(definition.label));
         QCOMPARE(filter.values.size(), definition.parameters.size());
+        // Auto Focus and Face Retouch start doing something, so that adding
+        // one shows it (JAN-1094); they are the identity at their neutral.
+        bool startsNeutral = true;
+        Filter neutral = filter;
+        for (int i = 0; i < definition.parameters.size(); ++i) {
+            const FilterParameter &p = definition.parameters.at(i);
+            startsNeutral = startsNeutral && p.neutralValue() == p.initial;
+            neutral.setValue(i, p.neutralValue());
+        }
+        QVERIFY2(filter.isIdentity() == startsNeutral, qPrintable(definition.label));
+        QVERIFY2(neutral.isIdentity(), qPrintable(definition.label));
     }
     // Every filter has a token, a label and a round trip.
     for (const FilterDefinition &definition : filterDefinitions()) {
@@ -2299,6 +2311,131 @@ void TestPictures::anOldSaturationFilterStillOpens()
     image.fill(QColor(200, 100, 50));
     // Luma 601 of (200, 100, 50) is 124.2, so every channel lands on 124.
     QCOMPARE(QColor(stack.apply(image).pixel(0, 0)), QColor(124, 124, 124));
+}
+
+void TestPictures::autoFocusBlursBehindTheSubjectWithoutAHalo()
+{
+    // JAN-1094. Black and white stripes two pixels wide behind a red square:
+    // the stripes are what a blur visibly takes away, and neutral, so any
+    // red found in them afterwards came from the subject.
+    QImage image(200, 200, QImage::Format_ARGB32);
+    for (int y = 0; y < 200; ++y)
+        for (int x = 0; x < 200; ++x)
+            image.setPixel(x, y, (x / 2) % 2 ? qRgb(255, 255, 255) : qRgb(0, 0, 0));
+    const QRect subject(60, 60, 80, 80);
+    QImage background(200, 200, QImage::Format_Grayscale8);
+    background.fill(255);
+    {
+        QPainter p(&image);
+        p.fillRect(subject, QColor(220, 20, 20));
+    }
+    for (int y = subject.top(); y <= subject.bottom(); ++y)
+        for (int x = subject.left(); x <= subject.right(); ++x)
+            background.scanLine(y)[x] = 0;
+
+    Filter focus = Filter::make(FilterKind::AutoFocus);
+    QCOMPARE(filterToken(focus.kind), QStringLiteral("auto-focus"));
+    QVERIFY(!focus.isIdentity());  // it starts at 50 %, doing something
+    focus.setValue(0, 1.0);        // 3 % of 200: a six-pixel blur
+    focus.mask.setCoverage(background);
+    Stack stack;
+    stack.filters << focus;
+    const QImage out = stack.apply(image);
+
+    // The stripes are gone: mid grey, give or take, where they were 0 and 255.
+    for (const QPoint at : {QPoint(10, 10), QPoint(30, 100), QPoint(190, 190)}) {
+        const QRgb p = out.pixel(at);
+        QVERIFY2(qAbs(qRed(p) - 128) < 20 && qAbs(qGreen(p) - 128) < 20,
+                 qPrintable(QStringLiteral("%1,%2 is %3").arg(at.x()).arg(at.y()).arg(qRed(p))));
+    }
+    // The subject is exactly as it was, to its edge.
+    QCOMPARE(out.pixel(100, 100), image.pixel(100, 100));
+    QCOMPARE(out.pixel(subject.left(), 100), image.pixel(subject.left(), 100));
+    // And no red has spread out into the ground round it, which a blur
+    // masked back afterwards does: compare a plain Blur through the same mask.
+    const QRgb beside = out.pixel(subject.left() - 3, 100);
+    QVERIFY2(qAbs(qRed(beside) - qGreen(beside)) < 6,
+             qPrintable(QStringLiteral("%1 vs %2").arg(qRed(beside)).arg(qGreen(beside))));
+    Filter plain = Filter::make(FilterKind::Blur);
+    plain.setValue(0, 6);
+    plain.mask = focus.mask;
+    Stack plainStack;
+    plainStack.filters << plain;
+    const QRgb haloed = plainStack.apply(image).pixel(subject.left() - 3, 100);
+    QVERIFY(qRed(haloed) - qGreen(haloed) > 30);
+
+    // The strength scales with the picture, so a thumbnail is the same look.
+    QCOMPARE(Stack::fromJson(stack.toJson()).apply(image), out);
+    const QImage small = stack.apply(image.scaled(100, 100));
+    QVERIFY(qAbs(qRed(small.pixel(5, 5)) - 128) < 20);
+    // At nought it does nothing and costs nothing, and off is off.
+    stack.filters[0].setValue(0, 0.0);
+    QVERIFY(stack.isIdentity());
+    stack.filters[0].setValue(0, 1.0);
+    stack.filters[0].enabled = false;
+    QCOMPARE(stack.apply(image), image);
+}
+
+void TestPictures::faceRetouchSmoothsSkinAndKeepsItsEdges()
+{
+    // JAN-1094. The left half a skin tone with grain in it, the right half a
+    // grainy blue, and across both a dark line five pixels deep — an eyelid,
+    // a brow — that has to come through as sharp as it went in.
+    QImage image(120, 120, QImage::Format_ARGB32);
+    quint32 seed = 12345;
+    const auto grain = [&seed] {
+        seed = seed * 1664525u + 1013904223u;
+        return int((seed >> 16) % 25) - 12;
+    };
+    for (int y = 0; y < 120; ++y)
+        for (int x = 0; x < 120; ++x) {
+            const QColor base = y >= 58 && y < 63 ? QColor(40, 30, 30)
+                : x < 60                         ? QColor(224, 172, 140)
+                                                 : QColor(60, 90, 200);
+            const int g = grain();
+            image.setPixel(x, y, qRgb(qBound(0, base.red() + g, 255),
+                                      qBound(0, base.green() + g, 255),
+                                      qBound(0, base.blue() + g, 255)));
+        }
+    const auto spread = [](const QImage &im, const QRect &r) {
+        double sum = 0, sq = 0;
+        int n = 0;
+        for (int y = r.top(); y <= r.bottom(); ++y)
+            for (int x = r.left(); x <= r.right(); ++x) {
+                const double v = qGreen(im.pixel(x, y));
+                sum += v;
+                sq += v * v;
+                ++n;
+            }
+        return std::sqrt(qMax(0.0, sq / n - (sum / n) * (sum / n)));
+    };
+
+    Filter retouch = Filter::make(FilterKind::FaceRetouch);
+    QCOMPARE(filterToken(retouch.kind), QStringLiteral("face-retouch"));
+    retouch.setValue(0, 1.0);
+    Stack stack;
+    stack.filters << retouch;
+    const QImage out = stack.apply(image);
+
+    const QRect skin(10, 10, 40, 40), blue(70, 10, 40, 40);
+    // The skin's grain is mostly gone...
+    QVERIFY2(spread(out, skin) < spread(image, skin) * 0.6,
+             qPrintable(QStringLiteral("%1 from %2").arg(spread(out, skin)).arg(spread(image, skin))));
+    // ...the blue is not skin and is left exactly alone...
+    for (int y = blue.top(); y <= blue.bottom(); ++y)
+        for (int x = blue.left(); x <= blue.right(); ++x)
+            QCOMPARE(out.pixel(x, y), image.pixel(x, y));
+    // ...and the line across the skin is still a line: dark in the middle,
+    // skin two pixels outside it.
+    QVERIFY(qGreen(out.pixel(30, 60)) < 70);
+    QVERIFY(qGreen(out.pixel(30, 55)) > 140);
+
+    // Half the strength is half way, and nought is nothing.
+    stack.filters[0].setValue(0, 0.5);
+    const double half = spread(stack.apply(image), skin);
+    QVERIFY(half < spread(image, skin) && half > spread(out, skin));
+    stack.filters[0].setValue(0, 0.0);
+    QVERIFY(stack.isIdentity());
 }
 
 // ------------------------------------------------------------- the cutout

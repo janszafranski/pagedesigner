@@ -14207,7 +14207,7 @@
       "window": "Photo Filters",
       "openedFrom": "§9.17, Edit menu",
       "phase": "P5",
-      "shape": "filter stack, Favourites / Adjustments / Effects categories, brush masking (a filter added with marching ants on the picture starts with them as its mask, JAN-1068), savable combinations"
+      "shape": "filter stack, Favourites / Adjustments / Effects categories, brush masking (a filter added with marching ants on the picture starts with them as its mask, JAN-1068), savable combinations; Auto Focus (Effects) asks for the subject first in §14.50's window, opened on a guess with **Keep This Sharp** for its button, and its mask is the background; Face Retouch (Adjustments) (JAN-1094)"
     },
     {
       "section": "14.17",

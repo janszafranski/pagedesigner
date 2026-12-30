@@ -520,6 +520,18 @@ void theWindow(Guide &g)
         "look at the photo and a moment for each click. One Undo takes it back, and the "
         "photo file is left as it was."));
     g.prose(QStringLiteral(
+        "Two of the Photo Filters are for portraits. <b>Auto Focus</b>, under Effects, keeps "
+        "the person sharp and blurs everything behind them, as a camera with a wide-open lens "
+        "does. Adding it opens a window with its guess at the subject outlined; if the guess "
+        "is wrong, click on the subject or drag a box round it, then press <b>Keep This "
+        "Sharp</b>. <b>Strength</b> sets how blurred the background is. Its brush paints more "
+        "blur on and rubs it off, and <b>Pick the Subject Again…</b> asks again. The subject "
+        "is found on this computer by the same free model as Magic Grab. <b>Face Retouch</b>, "
+        "under Adjustments, smooths skin and leaves eyes, brows, lips and hair as sharp as they "
+        "were; <b>Strength</b> sets how much. Both are kept with the picture like any other "
+        "filter, so they can be changed, switched off or removed later, and the photo file is "
+        "left as it was."));
+    g.prose(QStringLiteral(
         "To crop a picture, select it with the Pointer, hold <b>Shift</b> and drag one "
         "of its eight handles. That edge of what shows moves in or out and the picture "
         "itself stays where it is. A drag without Shift resizes, as before. While Shift "
