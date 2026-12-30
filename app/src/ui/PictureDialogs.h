@@ -86,6 +86,28 @@ QImage magicExpand(QWidget *parent, const QImage &picture, double frameRatio, QM
  *  cancelled. MainWindow::applyUpscale() puts it in. */
 QImage upscale(QWidget *parent, const QImage &picture, double shownWidth, int *factor);
 
+/** What §14.50 Magic Grab hands back. */
+struct Grab
+{
+    enum Kind { None, LiftOut, Cutout };
+    Kind kind = None;
+    /** The object, at the picture's own size: Grayscale8, 255 in, 0 out. */
+    QImage mask;
+    /** For LiftOut: the picture with everything but the object transparent,
+     *  the picture's own size, so it lies exactly over it. */
+    QImage piece;
+    /** For LiftOut: the picture with the object gone and the hole filled. */
+    QImage filled;
+};
+
+/** §14.50 Magic Grab (JAN-1093): click on something in @a picture, or drag a
+ *  box round it, and MobileSAM, on this computer, finds its outline. Lift
+ *  Out hands back the object on its own and the picture with the hole
+ *  filled by Magic Eraser's model; Use as Cutout hands back the outline for
+ *  Cutout to keep. Kind None when cancelled. MainWindow::applyMagicGrab()
+ *  and applyGrabCutout() put either in the publication as one undo step. */
+Grab magicGrab(QWidget *parent, const QImage &picture);
+
 /** §14.17 QR Code Content:the seven code types, each with its own fields.
  *  @a objectId empty means "a code that has not been made yet": the settings
  *  are edited into @a settings and nothing is written to the publication, which

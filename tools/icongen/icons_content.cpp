@@ -266,6 +266,13 @@ void addContent(Table& t)
       {r("b", 1.6, 8.4, 5.6, 5.6, 0.5), r("b", 1.6, 1.6, 12.8, 12.8, 0.5),
        p("a", "M6.4 9.6 12 4M8.6 4H12v3.4")});
 
+    // A photograph's outline, dashed, with a figure lifted up and out of it:
+    // the thing in the picture, now a thing of its own.
+    I(t, "pic-magic-grab", "pic", "Magic Grab",
+      "Click on something in the photo to lift it out as a picture of its own.",
+      {r("b", 1.6, 5.6, 8.8, 8.8, 0.5, DASH), c("af", 10.6, 3.6, 1.8),
+       p("af", "M7.4 10.6c0-2.4 1.4-3.8 3.2-3.8s3.2 1.4 3.2 3.8z")});
+
     I(t, "pic-autoflow-pictures", "pic", "AutoFlow Pictures",
       "Fill a run of empty frames with pictures in order.",
       {r("b", 1.6, 1.6, 5.5, 5.5, 0.5), r("b", 8.9, 1.6, 5.5, 5.5, 0.5),

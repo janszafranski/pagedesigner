@@ -1613,6 +1613,155 @@ void UpscaleRow::anUpscaledPictureStaysTheSameSizeAndPlaceOnThePage()
     QVERIFY2(file.readAll() == original, "the linked original on disk must not be written over");
 }
 
+// Magic Grab (JAN-1093)
+class MagicGrabRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void magicGrabIsOnTheMenuAndTheBar();
+    void liftingOutLeavesTheObjectWhereItWasAndFillsTheHole();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(MagicGrabRow, "pictures/MagicGrabRow", 1368, 2);
+
+void MagicGrabRow::magicGrabIsOnTheMenuAndTheBar()
+{
+    const QString action = QStringLiteral("edit.magic-grab");
+    const QString path = testPicture(QStringLiteral("grab-menu.png"), 300, 200);
+    QVERIFY(!path.isEmpty());
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY2(w.action(action), "Edit ▸ Magic Grab… is in the specification");
+    QVERIFY(w.isImplemented(action));
+    QVERIFY2(!w.action(action)->isEnabled(), "Magic Grab needs a picture selected");
+    const QString id = scene.picture(path, QRectF(100, 100, 300, 200));
+    QVERIFY(!id.isEmpty());
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    QVERIFY(w.action(action)->isEnabled());
+    QVERIFY2(w.findChild<QToolButton *>(QStringLiteral("context:Magic Grab")),
+             "§9.17 has no Magic Grab button");
+}
+
+void MagicGrabRow::liftingOutLeavesTheObjectWhereItWasAndFillsTheHole()
+{
+    // Driven at applyMagicGrab() and applyGrabCutout(), as Upscale is at
+    // applyUpscale(): the dialog is modal. tst_pictures runs the real model
+    // where it is present.
+    const QString path = testPicture(QStringLiteral("grab-linked.png"), 240, 160);
+    QVERIFY(!path.isEmpty());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray original = file.readAll();
+    file.close();
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    // 240 × 160 pixels in a 240 × 160 point frame: a point a pixel.
+    const QString id = scene.picture(path, QRectF(100, 100, 240, 160));
+    QVERIFY(!id.isEmpty());
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+    const int objectsBefore = w.publication()->objects().size();
+
+    // The object: a 50 × 30 patch at (60, 40). The filled picture is plain
+    // green, so where it has gone in is plain to see.
+    QImage piece(240, 160, QImage::Format_ARGB32);
+    piece.fill(Qt::transparent);
+    QPainter(&piece).fillRect(QRect(60, 40, 50, 30), QColor(220, 30, 30));
+    QImage filled(240, 160, QImage::Format_RGB32);
+    filled.fill(QColor(30, 160, 60));
+
+    QString liftedId;
+    QVERIFY(w.applyMagicGrab(id, piece, filled, &liftedId));
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Magic Grab"));
+    QCOMPARE(w.publication()->objects().size(), objectsBefore + 1);
+    QVERIFY(!liftedId.isEmpty());
+    QCOMPARE(w.canvas()->selection(), QStringList{liftedId});
+
+    // The photograph has the hole filled, and is embedded.
+    const PageObject *photo = w.publication()->object(id);
+    QVERIFY(photo->picture.isEmbedded());
+    const QImage nowPhoto = Doc::pictureBits(w.publication(), *photo).image;
+    QCOMPARE(nowPhoto.pixelColor(80, 50), QColor(30, 160, 60));
+
+    // The object is a picture of its own, its frame closed in round it,
+    // exactly where it was on the page, and just above the photograph.
+    const PageObject *lifted = w.publication()->object(liftedId);
+    QVERIFY(lifted->picture.isEmbedded());
+    QCOMPARE(lifted->picture.pixelWidth, 50);
+    QCOMPARE(lifted->picture.pixelHeight, 30);
+    const auto near = [](const QRectF &a, const QRectF &b) {
+        return std::abs(a.left() - b.left()) < 0.01 && std::abs(a.top() - b.top()) < 0.01
+            && std::abs(a.width() - b.width()) < 0.01 && std::abs(a.height() - b.height()) < 0.01;
+    };
+    QVERIFY2(near(lifted->box, QRectF(160, 140, 50, 30)),
+             qPrintable(QStringLiteral("%1,%2 %3x%4").arg(lifted->box.left())
+                            .arg(lifted->box.top()).arg(lifted->box.width())
+                            .arg(lifted->box.height())));
+    const QRectF content = lifted->contentRect(Doc::pictureNaturalSize(w.publication(), *lifted));
+    // On the page, the picture fills its new frame exactly.
+    QVERIFY2(near(content, lifted->box),
+             qPrintable(QStringLiteral("content %1,%2 %3x%4").arg(content.left())
+                            .arg(content.top()).arg(content.width()).arg(content.height())));
+    QCOMPARE(Doc::pictureBits(w.publication(), *lifted).image.pixelColor(10, 10),
+             QColor(220, 30, 30));
+    const QVector<PageObject> &objects = w.publication()->objects();
+    int photoAt = -1, liftedAt = -1;
+    for (int i = 0; i < objects.size(); ++i) {
+        if (objects.at(i).id == id)
+            photoAt = i;
+        if (objects.at(i).id == liftedId)
+            liftedAt = i;
+    }
+    QCOMPARE(liftedAt, photoAt + 1);
+
+    // One Undo puts it all back.
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == before);
+
+    // A turned photograph: the copy keeps its frame and its turn, so the
+    // object still lies exactly over where it was.
+    {
+        PageObject edited = *w.publication()->object(id);
+        edited.rotation = 30;
+        w.publication()->updateObject(edited);
+    }
+    w.undoStack()->clear();
+    const QJsonObject turned = w.publication()->toJson();
+    QVERIFY(w.applyMagicGrab(id, piece, filled, &liftedId));
+    lifted = w.publication()->object(liftedId);
+    QCOMPARE(lifted->box, w.publication()->object(id)->box);
+    QCOMPARE(lifted->rotation, 30.0);
+    QCOMPARE(lifted->picture.pixelWidth, 240);
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == turned);
+
+    // Use as Cutout: the outline kept on the picture, in Cutout's object
+    // mode, one "Cutout" step.
+    QImage mask(240, 160, QImage::Format_Grayscale8);
+    mask.fill(0);
+    QPainter(&mask).fillRect(QRect(60, 40, 50, 30), Qt::white);
+    QVERIFY(w.applyGrabCutout(id, mask));
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Cutout"));
+    const Pic::Cutout &cut = w.publication()->object(id)->picture.cutout;
+    QCOMPARE(cut.mode, Pic::CutoutMode::Object);
+    const QImage alpha = cut.alpha(QImage(240, 160, QImage::Format_RGB32));
+    QCOMPARE(alpha.pixelColor(80, 50).red(), 255);
+    QCOMPARE(alpha.pixelColor(20, 20).red(), 0);
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == turned);
+
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY2(file.readAll() == original, "the linked original on disk must not be written over");
+}
+
 // Create with AI, by both routes
 class CreateWithAiRow : public WindowTest
 {

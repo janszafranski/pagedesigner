@@ -23,6 +23,7 @@ const ModeName kModes[] = {
     {CutoutMode::UniformColour, "uniform-colour"},
     {CutoutMode::ConnectedToEdge, "connected-to-edge"},
     {CutoutMode::Brushed, "brushed"},
+    {CutoutMode::Object, "object"},
 };
 
 QImage asArgb(const QImage &image)
@@ -142,7 +143,22 @@ QImage Cutout::alpha(const QImage &source) const
     const QImage discardMask = discard.isEmpty() ? QImage() : discard.rasterise(image.size());
     const double tol = qBound(0.0, tolerance, 1.0);
 
-    if (mode == CutoutMode::Brushed) {
+    if (mode == CutoutMode::Object) {
+        // The object's outline and the keep brush are one mask already; the
+        // discard brush is the only thing left to say.
+        if (keepMask.isNull())
+            out.fill(0);
+        else
+            out = keepMask.convertToFormat(QImage::Format_Grayscale8);
+        if (!discardMask.isNull())
+            for (int y = 0; y < h; ++y) {
+                uchar *o = out.scanLine(y);
+                const uchar *d = discardMask.constScanLine(y);
+                for (int x = 0; x < w; ++x)
+                    if (d[x] > 128)
+                        o[x] = 0;
+            }
+    } else if (mode == CutoutMode::Brushed) {
         // Two seed colours — what the discard brush covered and what the keep
         // brush covered — and every pixel goes with whichever it is nearer.
         // That is the cheapest segmentation that actually does the job on the

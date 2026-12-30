@@ -209,6 +209,8 @@ set(APP_SOURCES
     src/pic/Sample.cpp
     src/pic/Sample.h
     src/pic/QrCode.h
+    src/pic/Segment.cpp
+    src/pic/Segment.h
     src/pic/SelectionMask.cpp
     src/pic/SelectionMask.h
     src/pic/Texture.cpp

@@ -15,6 +15,7 @@
 #include "pic/QrCode.h"
 #include "pic/Sample.h"
 #include "pic/SelectionMask.h"
+#include "pic/Segment.h"
 #include "pic/Upscale.h"
 
 #include <tuple>
@@ -89,6 +90,11 @@ private Q_SLOTS:
     void upscaleTilesCoverThePictureOnceWithAMarginRound();
     void upscaleKeepsEverySquareAndHalvesForTwo();
     void upscaleSharpensWithTheRealModelAndShowsNoSeams();
+    void grabCodesThePromptAsSamTakesIt();
+    void grabOffersTheWholeObjectSmallestFirst();
+    void grabDropsSpecksAndLiftsOutExactly();
+    void grabCutoutKeepsTheOutlineAndTheBrushesAdjustIt();
+    void grabFindsAShapeWithTheRealModel();
 
     // --- the formats parity G names ---
     void everyNamedFormatIsInTheTable();
@@ -3972,6 +3978,234 @@ void TestPictures::upscaleSharpensWithTheRealModelAndShowsNoSeams()
     }
     QVERIFY2(most <= 4, qPrintable(QStringLiteral("squares differ by up to %1").arg(most)));
     up.save(QDir::temp().filePath(QStringLiteral("pagedesigner-upscale-lines.png")));
+}
+
+// --------------------------------------------------------------- Magic Grab
+
+void TestPictures::grabCodesThePromptAsSamTakesIt()
+{
+    namespace Seg = Pic::Segment;
+    std::vector<float> coords, labels;
+    Seg::Prompt one;
+    one.add << QPointF(100, 50);
+    Seg::encodePrompt(one, 0.5, &coords, &labels);
+    // The point at the encoder's scale, then SAM's "no box" padding point.
+    QCOMPARE(coords, (std::vector<float>{50, 25, 0, 0}));
+    QCOMPARE(labels, (std::vector<float>{1, -1}));
+
+    Seg::Prompt boxed;
+    boxed.add << QPointF(10, 10);
+    boxed.remove << QPointF(20, 30);
+    boxed.box = QRectF(QPointF(400, 300), QPointF(200, 100));  // dragged up and left
+    Seg::encodePrompt(boxed, 2, &coords, &labels);
+    QCOMPARE(coords, (std::vector<float>{20, 20, 40, 60, 400, 200, 800, 600}));
+    QCOMPARE(labels, (std::vector<float>{1, 0, 2, 3}));
+    QVERIFY(Seg::Prompt().isEmpty());
+    QVERIFY(!boxed.isEmpty());
+}
+
+void TestPictures::grabOffersTheWholeObjectSmallestFirst()
+{
+    namespace Seg = Pic::Segment;
+    const auto answer = [](qint64 area, float score) {
+        Seg::Candidate c;
+        c.area = area;
+        c.score = score;
+        return c;
+    };
+    // SAM's order: 0 its single best guess, 1 a part, 2 a bigger part, 3 the
+    // whole thing.
+    const QVector<Seg::Candidate> answers = {answer(500, 0.9f), answer(100, 0.99f),
+                                             answer(300, 0.8f), answer(900, 0.95f)};
+    Seg::Prompt click;
+    click.add << QPointF(1, 1);
+    int start = -1;
+    // One click: the three readings of it, smallest first, starting on the
+    // whole object, which the model is nearly as sure of as the part.
+    QCOMPARE(Seg::offered(answers, click, &start), (QVector<int>{1, 2, 3}));
+    QCOMPARE(start, 2);
+
+    // More said than one click: the single guess is in the running too.
+    Seg::Prompt more = click;
+    more.add << QPointF(2, 2);
+    QCOMPARE(Seg::offered(answers, more, &start), (QVector<int>{1, 2, 0, 3}));
+    QCOMPARE(start, 3);
+
+    // When the model doubts the whole, it starts on the biggest it is nearly
+    // as sure of as its best.
+    QVector<Seg::Candidate> doubtful = answers;
+    doubtful[3].score = 0.5f;
+    QCOMPARE(Seg::offered(doubtful, click, &start), (QVector<int>{1, 2, 3}));
+    QCOMPARE(start, 0);
+
+    // An empty answer is not offered.
+    QVector<Seg::Candidate> empty = answers;
+    empty[2].area = 0;
+    QCOMPARE(Seg::offered(empty, click, &start), (QVector<int>{1, 3}));
+    QCOMPARE(start, 1);
+}
+
+void TestPictures::grabDropsSpecksAndLiftsOutExactly()
+{
+    namespace Seg = Pic::Segment;
+    // An object, a speck well away from it, and a second patch half its size
+    // (two hands are both the person).
+    QImage mask(200, 100, QImage::Format_Grayscale8);
+    mask.fill(0);
+    {
+        QPainter p(&mask);
+        p.fillRect(QRect(10, 10, 60, 60), Qt::white);
+        p.fillRect(QRect(100, 10, 40, 40), Qt::white);
+        p.fillRect(QRect(180, 80, 3, 3), Qt::white);
+    }
+    const QImage clean = Seg::withoutSpecks(mask);
+    QCOMPARE(clean.pixelColor(30, 30).red(), 255);
+    QCOMPARE(clean.pixelColor(120, 30).red(), 255);
+    QCOMPARE(clean.pixelColor(181, 81).red(), 0);
+
+    // Enlarged four times, the edge stays a pixel or so wide rather than
+    // four.
+    QImage soft(100, 100, QImage::Format_Grayscale8);
+    for (int y = 0; y < 100; ++y)
+        for (int x = 0; x < 100; ++x)
+            soft.scanLine(y)[x] = uchar(std::clamp((x - 50) * 128 + 128, 0, 255));
+    const QImage big = Seg::toPicture(soft, QSize(400, 400));
+    QCOMPARE(big.size(), QSize(400, 400));
+    int between = 0;
+    for (int x = 0; x < 400; ++x) {
+        const int v = big.constScanLine(200)[x];
+        between += v > 8 && v < 247;
+    }
+    QVERIFY2(between <= 3, qPrintable(QStringLiteral("%1 soft pixels").arg(between)));
+    QCOMPARE(int(big.constScanLine(200)[100]), 0);
+    QCOMPARE(int(big.constScanLine(200)[300]), 255);
+
+    // Lifted out: the picture's own pixels inside, transparent outside, the
+    // picture's size.
+    QImage picture(200, 100, QImage::Format_RGB32);
+    picture.fill(QColor(10, 120, 200));
+    const QImage piece = Seg::liftOut(picture, clean);
+    QCOMPARE(piece.size(), picture.size());
+    QCOMPARE(piece.format(), QImage::Format_ARGB32);
+    QCOMPARE(piece.pixel(30, 30), qRgba(10, 120, 200, 255));
+    QCOMPARE(qAlpha(piece.pixel(90, 30)), 0);
+    QVERIFY(Seg::liftOut(picture, QImage(10, 10, QImage::Format_Grayscale8)).isNull());
+
+    // The hole is the object grown by a few pixels, so its soft edge and halo
+    // go too, and nothing far from it.
+    const QImage gap = Seg::hole(clean);
+    QCOMPARE(gap.pixelColor(30, 30).red(), 255);
+    QCOMPARE(gap.pixelColor(8, 30).red(), 255);
+    QCOMPARE(gap.pixelColor(85, 30).red(), 0);
+}
+
+void TestPictures::grabCutoutKeepsTheOutlineAndTheBrushesAdjustIt()
+{
+    QImage picture(120, 80, QImage::Format_RGB32);
+    picture.fill(QColor(200, 30, 30));
+    QImage outline(120, 80, QImage::Format_Grayscale8);
+    outline.fill(0);
+    QPainter(&outline).fillRect(QRect(20, 20, 40, 40), Qt::white);
+
+    Pic::Cutout cut;
+    cut.mode = Pic::CutoutMode::Object;
+    cut.keep.emptyIsEverywhere = false;
+    cut.discard.emptyIsEverywhere = false;
+    cut.keep.setCoverage(outline);
+    QImage alpha = cut.alpha(picture);
+    QCOMPARE(alpha.pixelColor(40, 40).red(), 255);
+    QCOMPARE(alpha.pixelColor(90, 40).red(), 0);
+
+    // Drawn at another size, the outline is scaled with the picture.
+    const QImage half = cut.alpha(picture.scaled(60, 40));
+    QCOMPARE(half.pixelColor(20, 20).red(), 255);
+    QCOMPARE(half.pixelColor(45, 20).red(), 0);
+
+    // The keep brush adds to the object, the discard brush takes away.
+    Pic::Stroke add;
+    add.points << QPointF(90.0 / 120, 40.0 / 80);
+    add.radius = 0.04;
+    add.hardness = 1;
+    cut.keep.strokes << add;
+    Pic::Stroke away = add;
+    away.points = {QPointF(40.0 / 120, 40.0 / 80)};
+    cut.discard.strokes << away;
+    alpha = cut.alpha(picture);
+    QCOMPARE(alpha.pixelColor(90, 40).red(), 255);
+    QCOMPARE(alpha.pixelColor(40, 40).red(), 0);
+    QCOMPARE(alpha.pixelColor(25, 25).red(), 255);
+
+    // Saved and read back, it is the same cutout.
+    const Pic::Cutout back = Pic::Cutout::fromJson(cut.toJson());
+    QCOMPARE(back.mode, Pic::CutoutMode::Object);
+    QCOMPARE(back.fingerprint(), cut.fingerprint());
+    QCOMPARE(back.alpha(picture), alpha);
+    QCOMPARE(Pic::cutoutModeToken(Pic::CutoutMode::Object), QStringLiteral("object"));
+}
+
+void TestPictures::grabFindsAShapeWithTheRealModel()
+{
+    namespace Seg = Pic::Segment;
+    QString why;
+    if (!Pic::Inpaint::isSupported(&why))
+        QSKIP(qPrintable(QStringLiteral("no ONNX Runtime: ") + why));
+    if (!Seg::isInstalled())
+        QSKIP("MobileSAM is not downloaded; point PAGEDESIGNER_SEGMENT_MODEL at a folder "
+              "holding mobile_sam_image_encoder.onnx and sam_mask_decoder_multi.onnx to run "
+              "this");
+
+    // A red disc and a blue square on a grey ground, not square overall, so
+    // the scaling to and from the encoder's 1024 pixels is exercised.
+    QImage picture(1200, 700, QImage::Format_RGB32);
+    picture.fill(QColor(170, 170, 165));
+    const QRect square(800, 200, 260, 260);
+    {
+        QPainter p(&picture);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(210, 40, 40));
+        p.drawEllipse(QPointF(350, 350), 180, 180);
+        p.fillRect(square, QColor(40, 70, 200));
+    }
+    const auto overlap = [&](const QImage &mask, const std::function<bool(int, int)> &truth) {
+        qint64 both = 0, either = 0;
+        for (int y = 0; y < mask.height(); ++y)
+            for (int x = 0; x < mask.width(); ++x) {
+                const bool a = mask.constScanLine(y)[x] >= 128, b = truth(x, y);
+                both += a && b;
+                either += a || b;
+            }
+        return double(both) / std::max<qint64>(1, either);
+    };
+
+    Seg::Engine engine;
+    QString error;
+    QVERIFY2(engine.load(Seg::encoderPath(), Seg::decoderPath(), &error), qPrintable(error));
+    QVERIFY2(engine.see(picture, &error), qPrintable(error));
+    QVERIFY(engine.hasSeen());
+
+    Seg::Prompt click;
+    click.add << QPointF(350, 350);
+    QVector<Seg::Candidate> answers = engine.answers(click, &error);
+    QCOMPARE(answers.size(), 4);
+    int start = -1;
+    QVector<int> offered = Seg::offered(answers, click, &start);
+    QVERIFY(start >= 0);
+    QImage mask = Seg::toPicture(Seg::withoutSpecks(answers.at(offered.at(start)).mask),
+                                 picture.size());
+    const double disc = overlap(mask, [](int x, int y) {
+        return std::hypot(x - 350.0, y - 350.0) <= 180;
+    });
+    QVERIFY2(disc > 0.9, qPrintable(QStringLiteral("disc overlap %1").arg(disc)));
+
+    Seg::Prompt boxed;
+    boxed.box = QRectF(square.adjusted(-20, -20, 20, 20));
+    answers = engine.answers(boxed, &error);
+    offered = Seg::offered(answers, boxed, &start);
+    QVERIFY(start >= 0);
+    mask = Seg::toPicture(Seg::withoutSpecks(answers.at(offered.at(start)).mask), picture.size());
+    const double box = overlap(mask, [&](int x, int y) { return square.contains(x, y); });
+    QVERIFY2(box > 0.9, qPrintable(QStringLiteral("square overlap %1").arg(box)));
 }
 
 #include "tst_pictures.moc"
