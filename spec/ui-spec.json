@@ -707,6 +707,12 @@
         },
         {
           "kind": "item",
+          "label": "Magic Expand…",
+          "id": "magic-expand",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Edit in PAINTcanvas…",
           "id": "edit-in-paintcanvas",
           "shortcut": null
@@ -8060,11 +8066,27 @@
           ]
         },
         {
+          "kind": "control",
+          "n": 21,
+          "label": "Magic Expand",
+          "type": "btn",
+          "count": 1,
+          "zone": "C",
+          "values": null,
+          "default": null,
+          "notes": "sel, opens §14.48",
+          "selectionOnly": true,
+          "subSelectionOnly": false,
+          "icons": [
+            "pic-magic-expand"
+          ]
+        },
+        {
           "kind": "sep"
         },
         {
           "kind": "control",
-          "n": 21,
+          "n": 22,
           "label": "Cutout",
           "type": "btn",
           "count": 1,
@@ -8080,7 +8102,7 @@
         },
         {
           "kind": "control",
-          "n": 22,
+          "n": 23,
           "label": "Photo Filters",
           "type": "btn",
           "count": 1,
@@ -8096,7 +8118,7 @@
         },
         {
           "kind": "control",
-          "n": 23,
+          "n": 24,
           "label": "Edit in PAINTcanvas",
           "type": "btn",
           "count": 1,
@@ -8112,7 +8134,7 @@
         },
         {
           "kind": "control",
-          "n": 24,
+          "n": 25,
           "label": "Export as Picture",
           "type": "btn",
           "count": 1,
@@ -14366,13 +14388,20 @@
       "openedFrom": "§9.17, Edit menu",
       "phase": "M",
       "shape": "brush over something in a photograph and Erase fills it in from what is round it (JAN-1090): the picture with the brushwork as a red wash, the brush's Size, Rub out brushwork, Clear the brushwork, Erase, Start Again, and a line saying which model fills it in and how long the last fill took. Erase can be used again and again before OK; OK is one undo step, \"Magic Eraser\". The filling is done on this computer by LaMa (Apache-2.0), downloaded once on the first Erase after the dialog has said it is 208 MB, and kept in the application's data folder with its licence beside it; each separate patch of brushwork is filled in a 512-pixel square round it, so a small blemish is filled at full resolution. The pixels change, unlike Spot Repair's brushed blur: the result is embedded, the picture keeps its frame, pan, zoom, crop and filters, and a linked original on disk is not written over. Without ONNX Runtime the dialog says so and names the package"
+    },
+    {
+      "section": "14.48",
+      "window": "Magic Expand",
+      "openedFrom": "§9.17, Edit menu",
+      "phase": "M",
+      "shape": "make a photograph bigger past its edges, the new strip made up from what is next to it (JAN-1091): grow the ticked sides (Left, Right, Top, Bottom) by a percentage, or grow to a shape (the frame's, square, 4:3, 3:2, 16:9, 3:4, 2:3, 9:16) with the picture centred; By sets how much in one press, 25% to start with and at most 50%, because the model makes up sky, wall, grass, water and texture well and does not invent new things, and a quarter at a time is what it does well. The preview shows the picture as it is with the strip about to be added hatched round it; Expand fills it and can be pressed again; Start Again and a line saying which model fills in and how long the last pass took. OK is one undo step, \"Magic Expand\": the frame grows by the new strips at the scale the picture is shown, and the picture is placed so that what was on the page stays exactly where it was. The picture's own pixels are not changed, only added to. The same model as §14.47 (LaMa, Apache-2.0, 208 MB, downloaded once after saying so), run along each new strip in overlapping squares twice as deep as the strip; the result is embedded and a linked original on disk is not written over"
     }
   ],
   "counts": {
-    "menuItems": 324,
+    "menuItems": 325,
     "contextToolbars": 40,
-    "contextControls": 476,
+    "contextControls": 477,
     "toolsRailSlots": 19,
-    "iconsNamed": 425
+    "iconsNamed": 426
   }
 }

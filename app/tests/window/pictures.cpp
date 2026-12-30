@@ -8,6 +8,7 @@
 #include <QDropEvent>
 #include <QFile>
 #include <QMimeData>
+#include <QRadioButton>
 #include <QUrl>
 
 namespace {
@@ -1295,6 +1296,160 @@ void MagicEraserRow::anErasedPictureIsOneUndoEntryAndLeavesTheFileAlone()
     QVERIFY(read);
     const QImage back = Doc::pictureBits(reopened.publication(), *read).image;
     QCOMPARE(QColor(back.pixel(90, 60)), QColor(10, 200, 30));
+}
+
+// Magic Expand (JAN-1091)
+class MagicExpandRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void magicExpandIsOnTheMenuAndTheBarAndOffersSidesAndShapes();
+    void anExpandedPictureGrowsItsFrameAndStaysWhereItWas();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(MagicExpandRow, "pictures/MagicExpandRow", 1366, 2);
+
+void MagicExpandRow::magicExpandIsOnTheMenuAndTheBarAndOffersSidesAndShapes()
+{
+    const QString action = QStringLiteral("edit.magic-expand");
+    const QString path = testPicture(QStringLiteral("expand-menu.png"), 300, 200);
+    QVERIFY(!path.isEmpty());
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY2(w.action(action), "Edit ▸ Magic Expand… is in the specification");
+    QVERIFY(w.isImplemented(action));
+    QVERIFY2(!w.action(action)->isEnabled(), "Magic Expand needs a picture selected");
+
+    const QString id = scene.picture(path, QRectF(100, 100, 180, 120));
+    QVERIFY(!id.isEmpty());
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    QVERIFY(w.action(action)->isEnabled());
+    QVERIFY2(w.findChild<QToolButton *>(QStringLiteral("context:Magic Expand")),
+             "§9.17 has no Magic Expand button");
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("magicExpandDialog"));
+        QVERIFY(dialog);
+        const auto find = [dialog](const char *name) {
+            return dialog->findChild<QWidget *>(QString::fromLatin1(name));
+        };
+        auto *expand = qobject_cast<QPushButton *>(find("magicExpandExpand"));
+        auto *again = qobject_cast<QPushButton *>(find("magicExpandStartAgain"));
+        auto *status = qobject_cast<QLabel *>(find("magicExpandStatus"));
+        auto *by = qobject_cast<QSpinBox *>(find("magicExpandBy"));
+        auto *toShape = qobject_cast<QRadioButton *>(find("magicExpandToShape"));
+        auto *shape = qobject_cast<QComboBox *>(find("magicExpandShape"));
+        QVERIFY(expand && again && status && by && toShape && shape);
+        QVERIFY2(status->text().contains(QStringLiteral("LaMa")),
+                 "the dialog says which model fills in");
+        QCOMPARE(by->value(), 25);
+        QCOMPARE(by->maximum(), 50);
+        QVERIFY2(expand->isEnabled(), "left and right are ticked to start with");
+        QVERIFY(!again->isEnabled());
+        // With no side ticked there is nothing to grow.
+        for (const char *name : {"magicExpandLeft", "magicExpandRight", "magicExpandTop",
+                                 "magicExpandBottom"})
+            qobject_cast<QCheckBox *>(find(name))->setChecked(false);
+        QVERIFY(!expand->isEnabled());
+        // The frame's shape is offered first; this frame is the picture's
+        // shape already, so that is nothing to do, and a square is not.
+        toShape->setChecked(true);
+        QVERIFY(shape->isEnabled());
+        QCOMPARE(shape->itemText(0), QStringLiteral("The frame's shape"));
+        shape->setCurrentIndex(0);
+        QVERIFY(!expand->isEnabled());
+        shape->setCurrentIndex(shape->findText(QStringLiteral("Square")));
+        QVERIFY(expand->isEnabled());
+        opened = true;
+        dialog->reject();
+    });
+    w.action(action)->trigger();
+    QApplication::processEvents();
+    QVERIFY(opened);
+    QCOMPARE(w.undoStack()->count(), 0);
+    QVERIFY(w.publication()->toJson() == before);
+}
+
+void MagicExpandRow::anExpandedPictureGrowsItsFrameAndStaysWhereItWas()
+{
+    // Driven at applyMagicExpand(), as Magic Eraser is at applyMagicEraser():
+    // the dialog is modal and its model is 208 MB. tst_pictures grows a real
+    // sky with the real model where it is present.
+    const QString path = testPicture(QStringLiteral("expand-linked.png"), 240, 160);
+    QVERIFY(!path.isEmpty());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray original = file.readAll();
+    file.close();
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString id = scene.picture(path, QRectF(100, 100, 180, 120));
+    QVERIFY(!id.isEmpty());
+    {
+        PageObject edited = *w.publication()->object(id);
+        edited.picture.zoom = 1.3;
+        edited.picture.pan = QPointF(4, -3);
+        w.publication()->updateObject(edited);
+    }
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    // Where on the page a pixel of the picture is drawn.
+    const auto onPage = [&w, &id](QPointF pixel) {
+        const PageObject *o = w.publication()->object(id);
+        const QRectF content = o->contentRect(Doc::pictureNaturalSize(w.publication(), *o));
+        return QPointF(content.left() + pixel.x() * content.width() / o->picture.pixelWidth,
+                       content.top() + pixel.y() * content.height() / o->picture.pixelHeight);
+    };
+    const QPointF cornerWas = onPage(QPointF(0, 0));
+    const QPointF farWas = onPage(QPointF(240, 160));
+    const QRectF boxWas = w.publication()->object(id)->box;
+
+    QImage picture = Doc::pictureBits(w.publication(), *w.publication()->object(id)).image;
+    QCOMPARE(picture.size(), QSize(240, 160));
+    const QMargins added(60, 0, 0, 40);
+    QImage grown(300, 200, QImage::Format_ARGB32);
+    grown.fill(QColor(10, 200, 30));
+    {
+        QPainter p(&grown);
+        p.drawImage(60, 0, picture);
+    }
+    QVERIFY(w.applyMagicExpand(id, grown, added));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Magic Expand"));
+
+    const PageObject *after = w.publication()->object(id);
+    QVERIFY(after->picture.isEmbedded());
+    QCOMPARE(after->picture.pixelWidth, 300);
+    QCOMPARE(after->picture.pixelHeight, 200);
+    // What was on the page has not moved: the old corners are where they were.
+    const auto near = [](QPointF a, QPointF b) { return QLineF(a, b).length() < 0.01; };
+    QVERIFY2(near(onPage(QPointF(60, 0)), cornerWas),
+             qPrintable(QStringLiteral("%1,%2").arg(onPage(QPointF(60, 0)).x()).arg(cornerWas.x())));
+    QVERIFY(near(onPage(QPointF(300, 160)), farWas));
+    // And the frame has grown on the left and the bottom by the new strips at
+    // the scale the picture is shown, and nowhere else.
+    const double scale = (farWas.x() - cornerWas.x()) / 240;
+    QCOMPARE(after->box.left(), boxWas.left() - 60 * scale);
+    QCOMPARE(after->box.right(), boxWas.right());
+    QCOMPARE(after->box.top(), boxWas.top());
+    QCOMPARE(after->box.bottom(), boxWas.bottom() + 40 * scale);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY2(file.readAll() == original, "the linked original on disk must not be written over");
+
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == before);
 }
 
 // Create with AI, by both routes

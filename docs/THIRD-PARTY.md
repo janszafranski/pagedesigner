@@ -23,7 +23,7 @@ rather than failing to build.
 | **LittleCMS 2** | MIT | dynamic, **optional** | ICC colour management. A build without it uses the textbook conversions and **says so**. |
 | **jxrlib** | BSD-2-Clause | dynamic, **optional** | decoding JPEG XR (`.wdp`), which is what Serif's own PagePlus publications keep their bitmaps in — 232 of them across Jan's archive. A build without it places those pictures as empty frames and names the package. |
 | **qpdf** (libqpdf) | Apache-2.0 | dynamic, **optional** | a password on a published PDF (JAN-1088): AES-256, the PDF 2.0 security handler, revision 6. A build without it greys out the Publish PDF dialog's Security tab and names the package. |
-| **ONNX Runtime** | MIT | opened at run time, **optional** | runs Magic Eraser's model (JAN-1090). Only its headers are used to build; the library is opened when Magic Eraser first needs it, so a machine without it starts as before and Magic Eraser names the package. |
+| **ONNX Runtime** | MIT | opened at run time, **optional** | runs Magic Eraser's and Magic Expand's model (JAN-1090, JAN-1091). Only its headers are used to build; the library is opened when Magic Eraser first needs it, so a machine without it starts as before and Magic Eraser names the package. |
 
 **No dictionary is shipped.** `docs/STACK.md` settles that: Hunspell
 dictionaries are mostly LGPL/MPL and shipping them means shipping their

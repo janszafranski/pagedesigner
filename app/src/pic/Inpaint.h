@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QImage>
+#include <QMargins>
 #include <QRect>
 #include <QString>
 #include <QVector>
@@ -108,5 +109,31 @@ private:
  *  @a image's own format, alpha untouched — or a null image and @a error. */
 QImage erase(const QImage &image, const QImage &mask, const Filler &fill,
              const std::function<bool(int done, int total)> &progress, QString *error);
+
+/** Magic Expand (JAN-1091): the picture made bigger by @a added pixels on
+ *  each side, the new strips made up by the same model from what is next to
+ *  them. The original pixels are left exactly as they were; only the strips
+ *  are new. Good at sky, wall, grass, water and texture; it does not invent
+ *  objects, and much more than a quarter at a time goes soft and repetitive.
+ *  @a progress and the result are as erase()'s. */
+QImage expand(const QImage &image, const QMargins &added, const Filler &fill,
+              const std::function<bool(int done, int total)> &progress, QString *error);
+
+/** One square expand() gives the model, and the part of it whose fill is
+ *  kept: the rest is the overlap the next square along does again. */
+struct ExpandTile
+{
+    QRect square;
+    QRect keep;
+};
+/** The squares for a picture grown to @a grown by @a added: along each new
+ *  strip, flush with the outer edge, twice as deep as the strip (at least
+ *  @a side) and overlapping. Public for the tests. */
+QVector<ExpandTile> expandTiles(const QSize &grown, const QMargins &added, int side = 512);
+
+/** What to add to a picture of @a size to make it @a ratio (width over
+ *  height) by growing one way only, the picture placed by @a anchor — centred,
+ *  or against one side so all the growth is on the other. */
+QMargins marginsForShape(const QSize &size, double ratio, Qt::Alignment anchor = Qt::AlignCenter);
 
 } // namespace Pic::Inpaint

@@ -487,6 +487,17 @@ void theWindow(Guide &g)
         "from is left as it was. <b>Spot Repair</b> is still there for dust and small "
         "blemishes."));
     g.prose(QStringLiteral(
+        "To make a photograph <i>bigger</i> than it is, say to fill a wider frame or to give "
+        "a headline some sky to sit in, use <b>Magic Expand</b>: select the picture and press "
+        "the button on the picture bar, or choose <b>Edit ▸ Magic Expand…</b>. Tick the sides "
+        "to grow, or choose a shape such as the frame's own or a square, and press "
+        "<b>Expand</b>. The new strip is made up from what is next to it by the same free "
+        "model as Magic Eraser. It does sky, walls, grass, water and textures well, but it "
+        "will not invent things that are not there, and it works best a quarter at a time, so "
+        "press Expand again for more. On OK the frame grows to show the new strip and what was "
+        "on the page stays where it was. One Undo takes it back, and the photo file is left as "
+        "it was."));
+    g.prose(QStringLiteral(
         "To crop a picture, select it with the Pointer, hold <b>Shift</b> and drag one "
         "of its eight handles. That edge of what shows moves in or out and the picture "
         "itself stays where it is. A drag without Shift resizes, as before. While Shift "

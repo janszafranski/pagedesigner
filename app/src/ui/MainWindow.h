@@ -7,6 +7,7 @@
 
 #include <QHash>
 #include <QMainWindow>
+#include <QMargins>
 
 #include "../app/Collection.h"
 #include "../app/Options.h"
@@ -468,6 +469,14 @@ private:
     /** Edit ▸ Magic Eraser…, and §9.17's button (JAN-1090): brush over
      *  something in the selected picture and have it filled in, §14.47. */
     void magicEraser();
+    /** Edit ▸ Magic Expand…, and §9.17's button (JAN-1091): make the selected
+     *  picture bigger past its edges, the new strip made up, §14.48. */
+    void magicExpand();
+    /** The shared half of Magic Eraser and Magic Expand: @a pixels in place of
+     *  @a objectId's picture, embedded, with @a also run inside the same undo
+     *  entry @a undoName. */
+    bool replacePicturePixels(const QString &objectId, const QImage &pixels,
+                              const QString &undoName, const std::function<void()> &also);
     /** Edit ▸ Edit in PAINTcanvas…, and §9.17's button: hand the selected
      *  picture to the editor §14.26 names and take the saved result back.
      *
@@ -750,6 +759,12 @@ public:
      *  the same reason as the one above — the dialog is modal and the model
      *  is 208 MB, and what is worth pinning is the document and the undo. */
     bool applyMagicEraser(const QString &objectId, const QImage &erased);
+    /** Put @a grown — Magic Expand's result, @a added pixels bigger than the
+     *  picture on each side — in place of @a objectId's pixels as one "Magic
+     *  Expand" undo entry. The frame grows by the new strips, at the scale the
+     *  picture is shown at, and the picture is placed so that what was on the
+     *  page stays exactly where it was. Embedded, as Magic Eraser's is. */
+    bool applyMagicExpand(const QString &objectId, const QImage &grown, const QMargins &added);
 
     /** A workspace layout: apply one, and take the current arrangement as
      *  one. Public because the test drives them. */

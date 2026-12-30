@@ -251,6 +251,14 @@ void addContent(Table& t)
        l("b", 6.4, 13.8, 13.8, 13.8),
        p("af", "M12.4 1.6l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z")});
 
+    // A picture with arrows pushing its sides outward: the photograph grows
+    // past its edges.
+    I(t, "pic-magic-expand", "pic", "Magic Expand",
+      "Make the photo bigger past its edges, the new strip filled in.",
+      {r("b", 4.6, 3.6, 6.8, 8.8, 0.5), p("b", "M5.4 10.6l1.9-2.2 1.4 1.4 1-1 1 1.6"),
+       p("a", "M3.4 8H1.2M2.4 6.8 1.2 8l1.2 1.2"),
+       p("a", "M12.6 8h2.2M13.6 6.8 14.8 8l-1.2 1.2")});
+
     I(t, "pic-autoflow-pictures", "pic", "AutoFlow Pictures",
       "Fill a run of empty frames with pictures in order.",
       {r("b", 1.6, 1.6, 5.5, 5.5, 0.5), r("b", 8.9, 1.6, 5.5, 5.5, 0.5),

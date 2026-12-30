@@ -79,6 +79,11 @@ private Q_SLOTS:
     void magicEraserTilesEachPatchOfBrushwork();
     void magicEraserChangesOnlyWhatWasBrushed();
     void magicEraserFillsARealHoleWithTheRealModel();
+    // --- Magic Expand (JAN-1091) ---
+    void magicExpandTilesRunAlongEachNewStrip();
+    void magicExpandWorksOutTheMarginsForAShape();
+    void magicExpandAddsOnlyTheStripAndLeavesThePicture();
+    void magicExpandCarriesASkyOnWithTheRealModel();
 
     // --- the formats parity G names ---
     void everyNamedFormatIsInTheTable();
@@ -3610,4 +3615,187 @@ void TestPictures::magicEraserFillsARealHoleWithTheRealModel()
 }
 
 QTEST_MAIN(TestPictures)
+// ------------------------------------------------------------ Magic Expand
+
+void TestPictures::magicExpandTilesRunAlongEachNewStrip()
+{
+    namespace In = Pic::Inpaint;
+    // A 1600 × 1000 photograph grown 400 on the right: squares twice as deep
+    // as the strip, flush with the new edge, down its whole height.
+    QVector<In::ExpandTile> t = In::expandTiles(QSize(2000, 1000), QMargins(0, 0, 400, 0));
+    QCOMPARE(t.size(), 2);
+    for (const In::ExpandTile &k : t) {
+        QCOMPARE(k.square.width(), 800);
+        QCOMPARE(k.square.right(), 1999);
+        QVERIFY(QRect(0, 0, 2000, 1000).contains(k.square));
+        QVERIFY(k.square.contains(k.keep));
+    }
+    QCOMPARE(t[0].square.top(), 0);
+    QCOMPARE(t[1].square.bottom(), 999);
+    // They overlap, and the first keeps only up to the middle of it, so the
+    // second redoes the part next to the first one's far corner.
+    QVERIFY(t[1].square.top() < t[0].square.bottom());
+    QVERIFY(t[0].keep.bottom() < t[0].square.bottom());
+    QCOMPARE(t[0].keep.bottom() + 1, t[1].keep.top());
+    QCOMPARE(t[1].keep.bottom(), 999);
+
+    // A shallow strip still gets the model's own 512, and every pixel of it
+    // is kept by some square.
+    t = In::expandTiles(QSize(1600, 1100), QMargins(0, 100, 0, 0));
+    QVERIFY(t.size() >= 3);
+    QImage covered(1600, 100, QImage::Format_Grayscale8);
+    covered.fill(0);
+    for (const In::ExpandTile &k : t) {
+        QCOMPARE(k.square.height(), 512);
+        QCOMPARE(k.square.top(), 0);
+        for (int y = k.keep.top(); y < 100; ++y)
+            for (int x = k.keep.left(); x <= k.keep.right(); ++x)
+                covered.scanLine(y)[x] = 255;
+    }
+    for (int y = 0; y < 100; ++y)
+        for (int x = 0; x < 1600; ++x)
+            QCOMPARE(int(covered.constScanLine(y)[x]), 255);
+
+    // Both sides at once is a run along each; a picture smaller than the
+    // model is used whole.
+    QCOMPARE(In::expandTiles(QSize(400, 300), QMargins(50, 0, 50, 0)).size(), 2);
+    QCOMPARE(In::expandTiles(QSize(400, 300), QMargins(50, 0, 50, 0))[0].square,
+             QRect(0, 0, 400, 300));
+    QVERIFY(In::expandTiles(QSize(400, 300), QMargins()).isEmpty());
+}
+
+void TestPictures::magicExpandWorksOutTheMarginsForAShape()
+{
+    namespace In = Pic::Inpaint;
+    // 3:2 to square grows top and bottom, half each; to 16:9 grows the sides.
+    QCOMPARE(In::marginsForShape(QSize(1500, 1000), 1.0), QMargins(0, 250, 0, 250));
+    QCOMPARE(In::marginsForShape(QSize(1500, 1000), 16.0 / 9), QMargins(139, 0, 139, 0));
+    // Against one side, all the growth goes to the other.
+    QCOMPARE(In::marginsForShape(QSize(1500, 1000), 1.0, Qt::AlignTop),
+             QMargins(0, 0, 0, 500));
+    QCOMPARE(In::marginsForShape(QSize(1000, 1000), 2.0, Qt::AlignRight),
+             QMargins(1000, 0, 0, 0));
+    // Already that shape is nothing to do.
+    QVERIFY(In::marginsForShape(QSize(1600, 900), 16.0 / 9).isNull());
+}
+
+void TestPictures::magicExpandAddsOnlyTheStripAndLeavesThePicture()
+{
+    namespace In = Pic::Inpaint;
+    QImage picture(700, 500, QImage::Format_ARGB32);
+    for (int y = 0; y < picture.height(); ++y)
+        for (int x = 0; x < picture.width(); ++x)
+            picture.setPixel(x, y, qRgba(x % 256, y % 256, (x + y) % 256, 255));
+    picture.setDotsPerMeterX(5906);
+    picture.setDotsPerMeterY(5906);
+
+    // A stand-in model that paints every hole it is shown magenta, and checks
+    // it is never shown a picture with no hole in it.
+    int calls = 0;
+    bool emptyHole = false;
+    const In::Filler magenta = [&](const QImage &image, const QImage &holes, QString *) {
+        ++calls;
+        if (image.size() != QSize(512, 512) || holes.size() != QSize(512, 512))
+            return QImage();
+        QImage out = image.convertToFormat(QImage::Format_RGB888);
+        int seen = 0;
+        for (int y = 0; y < 512; ++y)
+            for (int x = 0; x < 512; ++x)
+                if (holes.constScanLine(y)[x] > 127) {
+                    ++seen;
+                    out.setPixel(x, y, qRgb(255, 0, 255));
+                }
+        emptyHole = emptyHole || seen == 0;
+        return out;
+    };
+    const QMargins added(100, 0, 60, 120);
+    QString error;
+    QVector<int> heard;
+    const QImage out = In::expand(picture, added, magenta,
+                                  [&](int done, int) { heard << done; return true; }, &error);
+    QVERIFY2(!out.isNull(), qPrintable(error));
+    QVERIFY(calls >= 3);
+    QVERIFY(!emptyHole);
+    QVERIFY(heard.size() > calls);
+    QCOMPARE(heard.last(), heard.size() - 1);
+    QCOMPARE(out.size(), QSize(860, 620));
+    QCOMPARE(out.format(), picture.format());
+    QCOMPARE(out.dotsPerMeterX(), 5906);
+
+    const QRect old(100, 0, 700, 500);
+    for (int y = 0; y < out.height(); ++y)
+        for (int x = 0; x < out.width(); ++x) {
+            if (old.contains(x, y))
+                QCOMPARE(out.pixel(x, y), picture.pixel(x - 100, y));
+            else
+                QCOMPARE(QColor(out.pixel(x, y)).rgb(), QColor(255, 0, 255).rgb());
+        }
+
+    // Nothing to add is nothing to do, and a cancel stops before the model.
+    QVERIFY(In::expand(picture, QMargins(), magenta, {}, &error).isNull());
+    QVERIFY(!error.isEmpty());
+    calls = 0;
+    QVERIFY(In::expand(picture, added, magenta, [](int, int) { return false; }, &error).isNull());
+    QCOMPARE(calls, 0);
+}
+
+void TestPictures::magicExpandCarriesASkyOnWithTheRealModel()
+{
+    namespace In = Pic::Inpaint;
+    QString why;
+    if (!In::isSupported(&why))
+        QSKIP(qPrintable(QStringLiteral("no ONNX Runtime: ") + why));
+    if (!In::isInstalled())
+        QSKIP("the LaMa model is not downloaded; point PAGEDESIGNER_INPAINT_MODEL at "
+              "lama_fp32.onnx to run this");
+
+    // A blue sky over green grass. Grown a quarter to the right, the new
+    // strip is sky where the sky was and grass where the grass was.
+    QImage field(800, 600, QImage::Format_RGB32);
+    {
+        QPainter p(&field);
+        QLinearGradient sky(0, 0, 0, 360);
+        sky.setColorAt(0, QColor(40, 90, 190));
+        sky.setColorAt(1, QColor(140, 180, 230));
+        p.fillRect(0, 0, 800, 360, sky);
+        p.fillRect(0, 360, 800, 240, QColor(90, 150, 60));
+        for (int i = 0; i < 400; ++i)
+            p.fillRect((i * 97) % 800, 360 + (i * 53) % 240, 3, 2, QColor(70, 120, 40));
+    }
+    In::Engine engine;
+    QString error;
+    QVERIFY2(engine.load(In::modelPath(), &error), qPrintable(error));
+    const QImage out = In::expand(
+        field, QMargins(0, 0, 200, 0),
+        [&](const QImage &image, const QImage &holes, QString *e) {
+            return engine.fill(image, holes, e);
+        },
+        {}, &error);
+    QVERIFY2(!out.isNull(), qPrintable(error));
+    QCOMPARE(out.size(), QSize(1000, 600));
+
+    int sky = 0, grass = 0, sTotal = 0, gTotal = 0;
+    for (int x = 820; x < 1000; x += 2) {
+        for (int y = 20; y < 320; y += 3) {
+            const QColor c(out.pixel(x, y));
+            ++sTotal;
+            if (c.blue() > c.green() && c.blue() > c.red() + 40)
+                ++sky;
+        }
+        for (int y = 400; y < 590; y += 3) {
+            const QColor c(out.pixel(x, y));
+            ++gTotal;
+            if (c.green() > c.red() && c.green() > c.blue())
+                ++grass;
+        }
+    }
+    QVERIFY2(sky > sTotal * 9 / 10, qPrintable(QStringLiteral("%1 of %2 sky").arg(sky).arg(sTotal)));
+    QVERIFY2(grass > gTotal * 9 / 10,
+             qPrintable(QStringLiteral("%1 of %2 grass").arg(grass).arg(gTotal)));
+    for (int y = 0; y < 600; y += 7)
+        for (int x = 0; x < 800; x += 7)
+            QCOMPARE(out.pixel(x, y), field.pixel(x, y));
+    out.save(QDir::temp().filePath(QStringLiteral("pagedesigner-magic-expand-field.png")));
+}
+
 #include "tst_pictures.moc"
