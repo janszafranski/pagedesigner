@@ -898,10 +898,16 @@ public:
      *  id, that part on its own. A null image, and why in @a error, for a part
      *  this window has not got or is not showing. HowToShots.cpp. */
     QImage guideShot(const QString &part = QString(), QString *error = nullptr);
+    /** Insert ▸ Credits…'s Place as Text (JAN-1097): every online picture's
+     *  and icon's credit, in a text frame along the foot of the current
+     *  page's margins. Returns the frame's id, or empty when there are no
+     *  credits. */
+    QString placeCredits();
 
 private:
     void saveAsTemplate();
     void insertAsset();
+    void insertCredits();
     void insertGalleryItem();
     void insertDateAndTime();
     void insertUserDetail(const QString &field);

@@ -143,6 +143,16 @@ marks it as an artifact and Preflight does not ask for words. A decorative
 object has no `altText`. A file without either key reads as undescribed and not
 decorative, so every file written before them opens as it was.
 
+`credit` is where a photo or icon placed from Assets ▸ Online came from
+(JAN-1097): `{ "source": "Openverse", "url": …, "title": …, "creator": …,
+"creatorUrl": …, "licence": "CC BY 2.0", "licenceUrl": …, "attribution": … }`,
+each key only when it has a value. `url` is the work's own page, `licence` is
+written as people write it, and `attribution` is the line to print — Openverse's
+own, or the icon, its set, its author and its licence for Iconify. Insert ▸
+Credits… lists them, and Preflight's `picture.missing-credit` reads `licence`:
+a Creative Commons licence with BY in it asks for the line on the page. An
+object without the key came from somewhere else and has no credit to give.
+
 `path` is text on a path: `{ "kind": "top-circle" }`, with `fit` and `points`
 when they are set. Its `kind` is `straight`, `top-circle`, `bottom-circle`,
 `freehand`, `curved` or `arc`. `arc` is §9.9's Curve slider, and only `arc`

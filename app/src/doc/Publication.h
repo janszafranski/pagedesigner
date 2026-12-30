@@ -203,6 +203,33 @@ struct Anchor
     static Anchor fromJson(const QJsonObject &o);
 };
 
+/** Where a picture or icon from an online library came from, and on what
+ *  terms (JAN-1097): Assets ▸ Online writes one on everything it inserts, and
+ *  Insert ▸ Credits… and Preflight read it back. Empty on everything else. */
+struct Credit
+{
+    /** The library it was found in — "Openverse" or "Iconify". */
+    QString source;
+    /** The page that shows the work, which is what a credit links to. */
+    QString url;
+    QString title;
+    QString creator;
+    QString creatorUrl;
+    /** As people write it: "CC BY 2.0", "CC0 1.0", "Apache 2.0". */
+    QString licence;
+    QString licenceUrl;
+    /** The line to print, ready made — Openverse writes its own. */
+    QString attribution;
+
+    bool isEmpty() const { return source.isEmpty() && url.isEmpty() && licence.isEmpty(); }
+    /** True for the Creative Commons licences with BY in them, whose terms
+     *  are that the work is credited where it is used. CC0, the Public Domain
+     *  Mark and the MIT and Apache icon sets do not ask for that on a page. */
+    bool requiresAttribution() const;
+    QJsonObject toJson() const;
+    static Credit fromJson(const QJsonObject &o);
+};
+
 struct PageObject
 {
     QString id;
@@ -372,6 +399,8 @@ struct PageObject
      *  words it should not have. */
     QString altText;
     bool decorative = false;
+    /** Where an online picture or icon came from and its licence (JAN-1097). */
+    Credit credit;
     /** True for the objects a reader would need described: pictures, placed
      *  PDFs, QR codes and charts. Shapes and curves count only once someone
      *  has given them alt text, because most are decoration. */

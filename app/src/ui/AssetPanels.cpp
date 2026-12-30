@@ -13,6 +13,9 @@
 #include "../app/DesktopTheme.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QSvgRenderer>
+#include <QPainter>
 #include <QSettings>
 #include <QComboBox>
 #include <QDialog>
@@ -74,6 +77,33 @@ constexpr int kSearchDelayMs = 150;
  *  back past it costs a rect test and nothing else. */
 constexpr int kDrawnRole = Qt::UserRole + 1;
 
+/** The tree's row for Assets ▸ Online (JAN-1097). Not an `Asset::Category`:
+ *  nothing in it is on this computer until it is placed. */
+const QLatin1String kOnlineToken("online");
+const QLatin1String kOnlineKey("online:");
+
+/** A thumbnail's bytes as a picture — a JPEG from Openverse, an SVG from
+ *  Iconify — fitted into @a box. */
+QImage thumbnailFrom(const QByteArray &bytes, const QSize &box)
+{
+    QImage image;
+    if (bytes.trimmed().startsWith("<svg") || bytes.contains("<svg ")) {
+        QSvgRenderer renderer(bytes);
+        if (!renderer.isValid())
+            return {};
+        QSize size = renderer.defaultSize();
+        size.scale(box, Qt::KeepAspectRatio);
+        image = QImage(size, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPainter painter(&image);
+        renderer.render(&painter);
+        return image;
+    }
+    if (!image.loadFromData(bytes))
+        return {};
+    return image.scaled(box, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
 } // namespace
 
 // ============================================================== AssetsPanel
@@ -102,7 +132,33 @@ AssetsPanel::AssetsPanel(QWidget *parent)
         auto *item = new QTreeWidgetItem(m_tree, {Asset::categoryName(category)});
         item->setData(0, Qt::UserRole, Asset::categoryToken(category));
     }
+    {
+        auto *online = new QTreeWidgetItem(m_tree, {QStringLiteral("Online")});
+        online->setData(0, Qt::UserRole, QString(kOnlineToken));
+        online->setToolTip(0, QStringLiteral("Free photos from Openverse and icons from "
+                                             "Iconify, each placed with its licence"));
+    }
     layout->addWidget(m_tree);
+
+    // Online's own row: where to search, and the licence filter. Shown only
+    // while the tree is on Online, where Pack and Browse mean nothing.
+    m_onlineBar = new QWidget(this);
+    auto *onlineRow = new QHBoxLayout(m_onlineBar);
+    onlineRow->setContentsMargins(0, 0, 0, 0);
+    m_onlineSource = new QComboBox(m_onlineBar);
+    Hints::seat(m_onlineSource, QStringLiteral("Source"), Hints::tipFor(QStringLiteral("Source")));
+    Hints::reseat(m_onlineSource, QStringLiteral("Where to search: free photos from Openverse, "
+                                                 "or free icons from Iconify"));
+    m_onlineSource->addItem(Asset::Online::sourceName(Asset::Online::Source::Photos));
+    m_onlineSource->addItem(Asset::Online::sourceName(Asset::Online::Source::Icons));
+    onlineRow->addWidget(m_onlineSource, 1);
+    m_commercial = new QCheckBox(QStringLiteral("Commercial use only"), m_onlineBar);
+    m_commercial->setChecked(true);
+    Hints::seat(m_commercial, QStringLiteral("Commercial Use Only"),
+                Hints::tipFor(QStringLiteral("Commercial Use Only")));
+    onlineRow->addWidget(m_commercial);
+    m_onlineBar->setVisible(false);
+    layout->addWidget(m_onlineBar);
 
     auto *filters = new QHBoxLayout;
     m_pack = new QComboBox(this);
@@ -115,7 +171,7 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     m_cellSize->setCurrentIndex(1);
     filters->addWidget(m_cellSize);
     // Browse sits with Pack because it is the way to put another one in it.
-    auto *browseButton = new QToolButton(this);
+    auto *browseButton = m_browse = new QToolButton(this);
     Hints::seat(browseButton, QStringLiteral("Browse"), Hints::tipFor(QStringLiteral("Browse")));
     browseButton->setIcon(Icons::icon(QStringLiteral("act-browse")));
     filters->addWidget(browseButton);
@@ -178,10 +234,15 @@ AssetsPanel::AssetsPanel(QWidget *parent)
         const QTreeWidgetItem *item = m_tree->currentItem();
         if (!item)
             return;
+        if (item->data(0, Qt::UserRole).toString() == kOnlineToken) {
+            setOnline(true);
+            return;
+        }
         bool ok = false;
         const Asset::Category chosen =
             Asset::categoryFromToken(item->data(0, Qt::UserRole).toString(), &ok);
         if (ok) {
+            setOnline(false);
             m_category = chosen;
             // A category change clears the search: the tree and the search box
             // are two ways of narrowing the same grid, and leaving both on
@@ -203,7 +264,40 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     m_searchDelay->setInterval(kSearchDelayMs);
     connect(m_searchDelay, &QTimer::timeout, this, [this] { fillGrid(); });
     PanelCensus::wire(m_search, kAssets, QStringLiteral("Search"), &QLineEdit::textChanged,
-                      this, [this] { m_searchDelay->start(); });
+                      this, [this] {
+                          if (!m_online)
+                              m_searchDelay->start();
+                      });
+    // Online searches on Enter and never per keystroke: Openverse allows an
+    // anonymous caller ten searches a day.
+    PanelCensus::wire(m_search, kAssets, QStringLiteral("Search"), &QLineEdit::returnPressed,
+                      this, [this] {
+                          if (m_online)
+                              searchOnline();
+                      });
+    PanelCensus::wire(m_onlineSource, kAssets, QStringLiteral("Source"),
+                      &QComboBox::currentIndexChanged, this, [this] {
+        m_results.clear();
+        m_search->setPlaceholderText(QStringLiteral("Search %1 — press Enter")
+                                         .arg(Asset::Online::serviceName(
+                                             m_onlineSource->currentIndex() == 1
+                                                 ? Asset::Online::Source::Icons
+                                                 : Asset::Online::Source::Photos)));
+        // Icons cost nothing to ask for again; a photo search is one of ten,
+        // so it waits to be asked.
+        if (m_onlineSource->currentIndex() == 1 && !m_search->text().trimmed().isEmpty())
+            searchOnline();
+        else
+            fillGrid();
+    });
+    PanelCensus::wire(m_commercial, kAssets, QStringLiteral("Commercial Use Only"),
+                      &QCheckBox::toggled, this, [this] {
+        m_results.clear();
+        if (m_onlineSource->currentIndex() == 1 && !m_search->text().trimmed().isEmpty())
+            searchOnline();
+        else
+            fillGrid();
+    });
     PanelCensus::wire(m_pack, kAssets, QStringLiteral("Pack"),
                       &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
     PanelCensus::wire(browseButton, kAssets, QStringLiteral("Browse"), &QToolButton::clicked, this,
@@ -212,6 +306,10 @@ AssetsPanel::AssetsPanel(QWidget *parent)
                       &QComboBox::currentIndexChanged, this, [this] { fillGrid(); });
     PanelCensus::wire(m_grid, kAssets, QStringLiteral("Assets"),
                       &QListWidget::currentItemChanged, this, [this] {
+        if (m_online) {
+            showResultCaption();
+            return;
+        }
         const Asset::Item item = currentItem();
         if (item.isNull()) {
             m_caption->clear();
@@ -322,12 +420,16 @@ Asset::Item AssetsPanel::itemFor(const QString &key) const
 
 Asset::Item AssetsPanel::currentItem() const
 {
+    if (m_online)
+        return {};
     const QListWidgetItem *item = m_grid->currentItem();
     return item ? itemFor(item->data(Qt::UserRole).toString()) : Asset::Item();
 }
 
 QStringList AssetsPanel::insertCurrent()
 {
+    if (m_online)
+        return insertOnline();
     const Asset::Item item = currentItem();
     if (item.isNull() || !m_publication || !m_undo)
         return {};
@@ -354,6 +456,145 @@ QStringList AssetsPanel::insertCurrent()
     m_undo->breakMerge();
     Q_EMIT inserted(ids);
     return ids;
+}
+
+void AssetsPanel::showOnline()
+{
+    for (int i = 0; i < m_tree->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = m_tree->topLevelItem(i);
+        if (item->data(0, Qt::UserRole).toString() == kOnlineToken) {
+            m_tree->setCurrentItem(item);
+            return;
+        }
+    }
+}
+
+void AssetsPanel::setOnlineSource(Asset::Online::Source source)
+{
+    m_onlineSource->setCurrentIndex(source == Asset::Online::Source::Icons ? 1 : 0);
+}
+
+QString AssetsPanel::caption() const
+{
+    return m_caption->text();
+}
+
+void AssetsPanel::setOnline(bool online)
+{
+    if (!m_search->text().isEmpty() && online != m_online) {
+        const QSignalBlocker block(m_search);
+        m_search->clear();
+    }
+    m_online = online;
+    m_onlineBar->setVisible(online);
+    m_pack->setVisible(!online);
+    m_browse->setVisible(!online);
+    // An online cell is not in the library yet, so there is nothing for the
+    // canvas to read off a drag: it is placed with Insert or a double-click.
+    m_grid->setDragEnabled(!online);
+    m_search->setPlaceholderText(
+        online ? QStringLiteral("Search %1 — press Enter")
+                     .arg(Asset::Online::serviceName(m_onlineSource->currentIndex() == 1
+                                                         ? Asset::Online::Source::Icons
+                                                         : Asset::Online::Source::Photos))
+               : QStringLiteral("Search assets"));
+    if (online)
+        fillGrid();
+}
+
+Asset::Online::Result AssetsPanel::currentResult() const
+{
+    if (!m_online || !m_grid->currentItem())
+        return {};
+    const QString key = m_grid->currentItem()->data(Qt::UserRole).toString();
+    if (!key.startsWith(kOnlineKey))
+        return {};
+    return m_results.value(key.mid(QString(kOnlineKey).size()).toInt());
+}
+
+void AssetsPanel::showResultCaption()
+{
+    const Asset::Online::Result r = currentResult();
+    if (r.isNull()) {
+        m_insert->setEnabled(false);
+        return;
+    }
+    QString who = r.credit.creator.isEmpty() ? QString() : QStringLiteral(" by %1").arg(r.credit.creator);
+    m_caption->setText(QStringLiteral("%1%2 · %3%4")
+                           .arg(r.title, who, r.credit.licence,
+                                r.credit.requiresAttribution()
+                                    ? QStringLiteral(" — credit it on the page")
+                                    : QString()));
+    m_insert->setText(QStringLiteral("Insert"));
+    m_insert->setEnabled(true);
+}
+
+void AssetsPanel::searchOnline()
+{
+    if (!m_online)
+        return;
+    const Asset::Online::Source source = m_onlineSource->currentIndex() == 1
+        ? Asset::Online::Source::Icons
+        : Asset::Online::Source::Photos;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const Asset::Online::Answer answer =
+        Asset::Online::search(source, m_search->text(), m_commercial->isChecked());
+    QApplication::restoreOverrideCursor();
+
+    if (!answer.error.isEmpty()) {
+        // A failed search leaves what the last one found, rather than
+        // emptying the grid for a reason the person cannot do anything about.
+        m_caption->setText(answer.error);
+        return;
+    }
+    m_results = answer.results;
+    fillGrid();
+    const QString query = m_search->text().simplified();
+    QString said = m_results.isEmpty()
+        ? QStringLiteral("Nothing on %1 matches “%2”.")
+              .arg(Asset::Online::serviceName(source), query)
+        : QStringLiteral("%1 %2 from %3.")
+              .arg(m_results.size())
+              .arg(source == Asset::Online::Source::Icons
+                       ? (m_results.size() == 1 ? QStringLiteral("icon") : QStringLiteral("icons"))
+                       : (m_results.size() == 1 ? QStringLiteral("photo") : QStringLiteral("photos")),
+                   Asset::Online::serviceName(source));
+    if (source == Asset::Online::Source::Photos && answer.searchesLeft >= 0)
+        said += QStringLiteral(" %1 of today's ten searches left%2.")
+                    .arg(answer.searchesLeft)
+                    .arg(answer.fromCache ? QStringLiteral(" (this one was kept from earlier, "
+                                                           "so it cost nothing)")
+                                          : QString());
+    m_caption->setText(said);
+}
+
+QStringList AssetsPanel::insertOnline()
+{
+    const Asset::Online::Result r = currentResult();
+    if (r.isNull() || !m_publication || !m_undo)
+        return {};
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    m_undo->begin();
+    QString why;
+    const QString id = Asset::Online::insert(m_publication, r, &why);
+    QApplication::restoreOverrideCursor();
+    if (id.isEmpty()) {
+        m_undo->abandon();
+        m_caption->setText(why);
+        return {};
+    }
+    m_undo->commit(QStringLiteral("Insert Online Asset"));
+    m_undo->breakMerge();
+    m_caption->setText(
+        r.credit.requiresAttribution()
+            ? QStringLiteral("Placed. Its licence, %1, asks for a credit: Insert ▸ Credits… "
+                             "puts the line on the page, and Preflight checks for it.")
+                  .arg(r.credit.licence)
+            : QStringLiteral("Placed, with its licence (%1) kept in the publication. "
+                             "Insert ▸ Credits… lists it.")
+                  .arg(r.credit.licence));
+    Q_EMIT inserted({id});
+    return {id};
 }
 
 void AssetsPanel::refresh()
@@ -443,12 +684,50 @@ void AssetsPanel::fillGrid()
     // Whatever asked for this fill has just answered the pending keystroke
     // too, so the delayed one is dropped rather than refilling behind it.
     m_searchDelay->stop();
+    ++m_generation;
 
     const int cell = m_cellSize->currentIndex() == 0
         ? kSmallCell
         : (m_cellSize->currentIndex() == 2 ? kLargeCell : kMediumCell);
     m_grid->setIconSize(QSize(cell, cell));
     m_grid->setGridSize(QSize(cell + 18, cell + 30));
+
+    if (m_online) {
+        m_filling = true;
+        m_grid->clear();
+        QPixmap blank(cell, cell);
+        blank.fill(Qt::transparent);
+        const QIcon placeholder(blank);
+        for (int i = 0; i < m_results.size(); ++i) {
+            const Asset::Online::Result &r = m_results.at(i);
+            auto *cellItem = new QListWidgetItem(placeholder, r.title, m_grid);
+            cellItem->setData(Qt::UserRole, QString(kOnlineKey) + QString::number(i));
+            cellItem->setToolTip(QStringLiteral("%1 · %2 · %3")
+                                     .arg(r.title,
+                                          r.credit.creator.isEmpty() ? r.credit.source
+                                                                     : r.credit.creator,
+                                          r.credit.licence));
+        }
+        if (m_grid->count() > 0)
+            m_grid->setCurrentRow(0);
+        m_filling = false;
+        drawCells();
+        if (m_grid->count() == 0) {
+            const bool photos = m_onlineSource->currentIndex() == 0;
+            const int left = Asset::Online::openverseSearchesLeft();
+            m_caption->setText(
+                photos ? QStringLiteral("Free photos from Openverse, each placed with its "
+                                        "licence. Type what you want and press Enter — "
+                                        "Openverse allows ten searches a day without an "
+                                        "account%1.")
+                             .arg(left >= 0 ? QStringLiteral(", and %1 are left today").arg(left)
+                                            : QString())
+                       : QStringLiteral("Free icons from Iconify, each placed with its "
+                                        "licence. Type what you want and press Enter."));
+            m_insert->setEnabled(false);
+        }
+        return;
+    }
 
     const QString search = m_search->text().trimmed();
     QVector<Asset::Item> items = search.isEmpty() ? Asset::items(m_category)
@@ -542,6 +821,21 @@ void AssetsPanel::drawCells()
         // Asked for once, whatever comes back: a cell with no thumbnail to be
         // had is not a cell to try again on every scroll.
         cellItem->setData(kDrawnRole, true);
+        if (m_online) {
+            const QSize box = m_grid->iconSize();
+            const int generation = m_generation;
+            const QUrl url = m_results.value(row).thumbnail;
+            if (url.isEmpty())
+                continue;
+            Asset::Online::fetchLater(url, this, [this, row, generation, box](QByteArray bytes) {
+                if (generation != m_generation || row >= m_grid->count())
+                    return;
+                const QImage image = thumbnailFrom(bytes, box);
+                if (!image.isNull())
+                    m_grid->item(row)->setIcon(QIcon(QPixmap::fromImage(image)));
+            });
+            continue;
+        }
         const Asset::Item item = itemFor(cellItem->data(Qt::UserRole).toString());
         if (item.isNull())
             continue;

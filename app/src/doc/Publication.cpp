@@ -572,6 +572,47 @@ void PageObject::setBuiltCalendar(const Content::BuiltCalendar &built)
     calendarDays = built.days;
 }
 
+bool Credit::requiresAttribution() const
+{
+    // "CC BY-SA 4.0", "CC-BY-4.0", "cc by-nc 2.0": every Creative Commons
+    // licence but CC0 has BY in it, and BY is the clause that asks for credit.
+    QString words = licence.toUpper();
+    words.replace(QLatin1Char('-'), QLatin1Char(' '));
+    return words.simplified().startsWith(QLatin1String("CC BY"));
+}
+
+QJsonObject Credit::toJson() const
+{
+    QJsonObject o;
+    const auto put = [&o](const char *key, const QString &value) {
+        if (!value.isEmpty())
+            o[QLatin1String(key)] = value;
+    };
+    put("source", source);
+    put("url", url);
+    put("title", title);
+    put("creator", creator);
+    put("creatorUrl", creatorUrl);
+    put("licence", licence);
+    put("licenceUrl", licenceUrl);
+    put("attribution", attribution);
+    return o;
+}
+
+Credit Credit::fromJson(const QJsonObject &o)
+{
+    Credit c;
+    c.source = o.value(QStringLiteral("source")).toString();
+    c.url = o.value(QStringLiteral("url")).toString();
+    c.title = o.value(QStringLiteral("title")).toString();
+    c.creator = o.value(QStringLiteral("creator")).toString();
+    c.creatorUrl = o.value(QStringLiteral("creatorUrl")).toString();
+    c.licence = o.value(QStringLiteral("licence")).toString();
+    c.licenceUrl = o.value(QStringLiteral("licenceUrl")).toString();
+    c.attribution = o.value(QStringLiteral("attribution")).toString();
+    return c;
+}
+
 bool PageObject::wantsAltText() const
 {
     switch (type) {
@@ -760,6 +801,8 @@ QJsonObject PageObject::toJson() const
         o[QStringLiteral("altText")] = altText;
     if (decorative)
         o[QStringLiteral("decorative")] = true;
+    if (!credit.isEmpty())
+        o[QStringLiteral("credit")] = credit.toJson();
     if (generated == Generated::Contents) {
         o[QStringLiteral("generated")] = QStringLiteral("contents");
         o[QStringLiteral("toc")] = toc.toJson();
@@ -896,6 +939,7 @@ PageObject PageObject::fromJson(const QJsonObject &o)
     obj.linkNewWindow = o.value(QStringLiteral("linkNewWindow")).toBool(false);
     obj.altText = o.value(QStringLiteral("altText")).toString();
     obj.decorative = o.value(QStringLiteral("decorative")).toBool(false);
+    obj.credit = Credit::fromJson(o.value(QStringLiteral("credit")).toObject());
     const QString generatedToken = o.value(QStringLiteral("generated")).toString();
     if (generatedToken == QLatin1String("contents")) {
         obj.generated = Generated::Contents;

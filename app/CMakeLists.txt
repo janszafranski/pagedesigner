@@ -54,6 +54,8 @@ set(APP_SOURCES
     src/asset/Gallery.h
     src/asset/HowTo.cpp
     src/asset/HowTo.h
+    src/asset/Online.cpp
+    src/asset/Online.h
     src/asset/PagePlusPack.cpp
     src/asset/PagePlusPack.h
     src/asset/Packs.cpp
@@ -126,6 +128,8 @@ set(APP_SOURCES
     src/doc/Translation.cpp
     src/doc/Colours.cpp
     src/doc/Content.cpp
+    src/doc/Credits.cpp
+    src/doc/Credits.h
     src/doc/Curve.cpp
     src/doc/Curve.h
     src/doc/Effects.cpp

@@ -6,9 +6,17 @@
 
 #include "app/DesktopTheme.h"
 #include "asset/BrandKit.h"
+#include "asset/Online.h"
+#include "doc/Credits.h"
+#include "doc/PagcFile.h"
+#include "out/Preflight.h"
 #include "ui/BrandKitDialog.h"
 
+#include <QBuffer>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QLineEdit>
+#include <QUrlQuery>
 #include <QDialog>
 #include <QListWidget>
 #include <QScopeGuard>
@@ -909,6 +917,173 @@ void HowToRow::theHowToPanelShowsAPictureUnderItsStep()
     search->setText(QStringLiteral("lorem"));
     QCOMPARE(panel->currentTopic().id, QStringLiteral("placeholder-text"));
     QCOMPARE(panel->shownShots(), QStringList({QStringLiteral("placeholder-text-1")}));
+}
+
+// Assets ▸ Online (JAN-1097)
+class OnlineAssetsRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void anOnlinePhotoIsPlacedWithItsCreditAndPreflightAsksForIt();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(OnlineAssetsRow, "assets-browser/OnlineAssetsRow", 1727, 1);
+
+void OnlineAssetsRow::anOnlinePhotoIsPlacedWithItsCreditAndPreflightAsksForIt()
+{
+    // No network in a test: every request is answered here, in the shapes
+    // Openverse and Iconify were measured sending on 30 December 2026.
+    QByteArray png;
+    {
+        QImage image(400, 300, QImage::Format_RGB32);
+        image.fill(QColor(30, 90, 160));
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        image.save(&buffer, "PNG");
+    }
+    const QByteArray openverse = R"({"result_count":2,"page_count":1,"page_size":20,"page":1,
+      "results":[
+       {"id":"94f51e61","title":"Lighthouse","foreign_landing_url":"https://www.flickr.com/photos/x/1",
+        "url":"https://live.staticflickr.com/1/lighthouse_b.jpg","creator":"Kenneth Moore",
+        "creator_url":"https://www.flickr.com/photos/x","license":"by","license_version":"2.0",
+        "license_url":"https://creativecommons.org/licenses/by/2.0/","provider":"flickr",
+        "attribution":"\"Lighthouse\" by Kenneth Moore is licensed under CC BY 2.0.",
+        "thumbnail":"https://api.openverse.org/v1/images/94f51e61/thumb/"},
+       {"id":"0c0c0c0c","title":"Harbour","foreign_landing_url":"https://commons.wikimedia.org/x",
+        "url":"https://upload.wikimedia.org/harbour.jpg","creator":"Someone","license":"cc0",
+        "license_version":"1.0","attribution":"\"Harbour\" by Someone is marked with CC0 1.0.",
+        "thumbnail":"https://api.openverse.org/v1/images/0c0c0c0c/thumb/"}]})";
+    const QByteArray iconify = R"({"icons":["mdi:lighthouse","nc-set:lighthouse"],"total":2,
+      "collections":{
+       "mdi":{"name":"Material Design Icons","author":{"name":"Pictogrammers"},
+              "license":{"title":"Apache 2.0","spdx":"Apache-2.0"}},
+       "nc-set":{"name":"Not For Sale","author":{"name":"Nobody"},
+              "license":{"title":"CC BY-NC 4.0","spdx":"CC-BY-NC-4.0"}}}})";
+    const QByteArray svg = R"(<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 24 24"><path fill="#000000" d="M2 2h20v20H2z"/></svg>)";
+
+    int photoSearches = 0;
+    int iconSearches = 0;
+    QStringList asked;
+    Asset::Online::setFetcher([&](const QUrl &url) {
+        asked.append(url.toString());
+        Asset::Online::Reply reply;
+        reply.status = 200;
+        if (url.host() == QLatin1String("api.openverse.org") && url.path() == QLatin1String("/v1/images/")) {
+            ++photoSearches;
+            // The default is the commercial filter, and Openverse is asked for it.
+            [&] { QCOMPARE(QUrlQuery(url).queryItemValue(QStringLiteral("license_type")),
+                           QStringLiteral("commercial")); }();
+            reply.body = openverse;
+            reply.headers.insert("x-ratelimit-available-anon_search", "7");
+        } else if (url.host() == QLatin1String("api.iconify.design") && url.path() == QLatin1String("/search")) {
+            ++iconSearches;
+            reply.body = iconify;
+        } else if (url.path().endsWith(QLatin1String(".svg"))) {
+            reply.body = svg;
+        } else {
+            reply.body = png;
+            reply.headers.insert("content-type", "image/png");
+        }
+        return reply;
+    });
+    const auto restore = qScopeGuard([] { Asset::Online::setFetcher({}); });
+
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    AssetsPanel *panel = w.assetsPanel();
+    QVERIFY(panel);
+    panel->showOnline();
+    QVERIFY(panel->isOnline());
+    auto *search = panel->findChild<QLineEdit *>(PanelCensus::name(QStringLiteral("assets"),
+                                                                   QStringLiteral("Search")));
+    QVERIFY(search);
+    auto *commercial = panel->findChild<QCheckBox *>(
+        PanelCensus::name(QStringLiteral("assets"), QStringLiteral("Commercial Use Only")));
+    QVERIFY(commercial);
+    QVERIFY(commercial->isChecked());
+
+    // Typing is not a search: Openverse allows ten a day.
+    QTest::keyClicks(search, QStringLiteral("lighthouse"));
+    QTest::qWait(AssetsPanel::searchDelayMs() * 2);
+    QCOMPARE(photoSearches, 0);
+    QTest::keyClick(search, Qt::Key_Return);
+    QCOMPARE(photoSearches, 1);
+    QCOMPARE(panel->shownCount(), 2);
+    QVERIFY2(panel->caption().contains(QStringLiteral("7 of today's ten")),
+             qPrintable(panel->caption()));
+
+    // The CC BY photo, placed.
+    QCOMPARE(panel->currentResult().id, QStringLiteral("94f51e61"));
+    const QStringList ids = panel->insertCurrent();
+    QVERIFY2(ids.size() == 1, qPrintable(panel->caption()));
+    const Doc::PageObject *placed = w.publication()->object(ids.first());
+    QVERIFY(placed);
+    QCOMPARE(placed->type, Doc::ObjectType::Picture);
+    QVERIFY2(placed->source.startsWith(QStringLiteral("asset:")),
+             "an online photo is downloaded and embedded, never linked to the server");
+    QCOMPARE(placed->credit.source, QStringLiteral("Openverse"));
+    QCOMPARE(placed->credit.creator, QStringLiteral("Kenneth Moore"));
+    QCOMPARE(placed->credit.licence, QStringLiteral("CC BY 2.0"));
+    QCOMPARE(placed->credit.url, QStringLiteral("https://www.flickr.com/photos/x/1"));
+    QVERIFY(placed->credit.requiresAttribution());
+    // Inside the margins, not at fourteen inches.
+    QVERIFY(w.publication()->setup().marginRect().contains(placed->box));
+
+    // Preflight asks for the credit until it is on the page.
+    const auto creditIssues = [&w] {
+        int n = 0;
+        for (const Out::Issue &issue : Out::run(w.publication()).issues)
+            n += issue.code == QLatin1String("picture.missing-credit") ? 1 : 0;
+        return n;
+    };
+    QCOMPARE(creditIssues(), 1);
+    // The same photo placed twice is still one credit and one warning.
+    QCOMPARE(panel->insertCurrent().size(), 1);
+    QCOMPARE(Doc::credits(*w.publication()).size(), 1);
+    QCOMPARE(creditIssues(), 1);
+
+    const QString frame = w.placeCredits();
+    QVERIFY(!frame.isEmpty());
+    const Text::Story *story = w.publication()->storyForFrame(frame);
+    QVERIFY(story);
+    QVERIFY2(story->plainText().contains(QStringLiteral("by Kenneth Moore is licensed under CC BY 2.0")),
+             qPrintable(story->plainText()));
+    QCOMPARE(creditIssues(), 0);
+
+    // The credit is saved in the .pagc and read back.
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("credits.pagc"));
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(path, w.publication(), &error), qPrintable(error));
+    Doc::Publication reopened;
+    QVERIFY(Doc::PagcFile::read(path, &reopened).ok);
+    const Doc::PageObject *back = reopened.object(ids.first());
+    QVERIFY(back);
+    // `placed` is not read here: more objects were added since, and the list
+    // it points into has moved.
+    QCOMPARE(back->credit.attribution,
+             QStringLiteral("\"Lighthouse\" by Kenneth Moore is licensed under CC BY 2.0."));
+    QCOMPARE(back->credit.licenceUrl, QStringLiteral("https://creativecommons.org/licenses/by/2.0/"));
+
+    // Icons: switching the source searches Iconify straight away, as it costs
+    // nothing, and the commercial filter leaves out the NC set.
+    panel->setOnlineSource(Asset::Online::Source::Icons);
+    QCOMPARE(iconSearches, 1);
+    QCOMPARE(photoSearches, 1);
+    QCOMPARE(panel->shownCount(), 1);
+    QCOMPARE(panel->currentResult().id, QStringLiteral("mdi:lighthouse"));
+    QCOMPARE(panel->currentResult().credit.licence, QStringLiteral("Apache 2.0"));
+    commercial->setChecked(false);
+    QCOMPARE(panel->shownCount(), 2);
+    commercial->setChecked(true);
+    const QStringList icon = panel->insertCurrent();
+    QCOMPARE(icon.size(), 1);
+    QCOMPARE(w.publication()->object(icon.first())->credit.source, QStringLiteral("Iconify"));
+    QVERIFY(!w.publication()->object(icon.first())->credit.requiresAttribution());
+    QVERIFY(w.publication()->object(icon.first())->box.width() <= 144.0 + 1e-6);
+    QCOMPARE(Doc::credits(*w.publication()).size(), 2);
 }
 
 #include "assets-browser.moc"

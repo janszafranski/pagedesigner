@@ -85,6 +85,11 @@ QString versionHistory(QWidget *parent, const QString &historyId, const QString 
  *  user template directory, and returns its path. */
 QString saveAsTemplate(QWidget *parent, const Doc::Publication *publication);
 
+/** Insert ▸ Credits… (JAN-1097): every online picture's and icon's credit,
+ *  with Copy, which puts them on the clipboard, and Place as Text. Returns
+ *  true when Place as Text was pressed. */
+bool credits(QWidget *parent, const Doc::Publication *publication);
+
 /** File ▸ **Import Templates…**. Picks `.pagc` and `.ppp` files — from
  *  Downloads by default, because that is where a template off the web lands —
  *  and adds them to the user's templates under "Imported" (JAN-993). Returns

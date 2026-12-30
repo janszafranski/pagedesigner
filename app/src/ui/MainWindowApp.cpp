@@ -31,6 +31,8 @@
 #include "../asset/HowTo.h"
 #include "../asset/PagePlusPack.h"
 #include "../asset/Templates.h"
+#include "../doc/Credits.h"
+#include "../text/Story.h"
 #include "../doc/PagcFile.h"
 #include "../doc/PppImport.h"
 #include "ColourPanels.h"
@@ -1459,6 +1461,7 @@ void MainWindow::connectAppActions()
     // --- the browsers ---
     wire(QStringLiteral("insert.asset"), [this] { insertAsset(); });
     wire(QStringLiteral("insert.gallery-item"), [this] { insertGalleryItem(); });
+    wire(QStringLiteral("insert.credits"), [this] { insertCredits(); });
     wire(QStringLiteral("help.how-to-panel"), [this] { showHowTo(); });
 
     // --- Insert, the items section E left to this phase ---
@@ -1826,6 +1829,48 @@ void MainWindow::saveAsTemplate()
 void MainWindow::insertAsset()
 {
     showAssets(m_assetsPanel ? m_assetsPanel->category() : Asset::Category::Graphics);
+}
+
+void MainWindow::insertCredits()
+{
+    if (!m_publication)
+        return;
+    if (!AppDialogs::credits(this, m_publication))
+        return;
+    if (!placeCredits().isEmpty())
+        showHint(QStringLiteral("Credits placed at the foot of the page. Move or restyle them "
+                                "as you like; Preflight only checks the words are there."));
+}
+
+QString MainWindow::placeCredits()
+{
+    if (!m_publication || !m_undo)
+        return {};
+    const QString text = Doc::creditsText(*m_publication);
+    if (text.isEmpty())
+        return {};
+    // Along the foot of the margins, a line of small type per credit with a
+    // little to spare — where a picture credit goes on a printed page.
+    const QRectF margins = m_publication->setup().marginRect();
+    const int lines = int(text.count(QLatin1Char('\n'))) + 1;
+    const double height = qMin(margins.height(), 16.0 * lines + 12.0);
+    const QRectF box(margins.left(), margins.bottom() - height, margins.width(), height);
+
+    m_undo->begin();
+    const QString id = m_publication->addTextFrame(box);
+    const Doc::PageObject *frame = m_publication->object(id);
+    if (!frame || frame->storyId.isEmpty()) {
+        m_undo->abandon();
+        return {};
+    }
+    Text::Story story = Text::Story::fromPlainText(frame->storyId, text);
+    story.addFrame(id);
+    m_publication->setStory(story);
+    m_undo->commit(QStringLiteral("Place Credits"));
+    m_undo->breakMerge();
+    if (m_canvas)
+        m_canvas->setSelection({id});
+    return id;
 }
 
 void MainWindow::insertGalleryItem()
