@@ -21,6 +21,7 @@
 #include "asset/HowTo.h"
 #include "asset/Templates.h"
 #include "colour/Scheme.h"
+#include "doc/Publication.h"
 
 #include <QDir>
 #include <QFile>
@@ -60,7 +61,9 @@ QJsonArray schemeJson(const Ink::Scheme &scheme)
     return out;
 }
 
-/** A box of @a longSide on its longer edge, at @a aspect (w/h). */
+/** A box of @a longSide on its longer edge, at @a aspect (w/h). The sizes
+ *  asked for below are what puts each picture at 300 pixels to the inch or
+ *  more where `book.py` prints it, which is the least Lulu accepts. */
 QSize boxFor(double aspect, int longSide)
 {
     if (aspect >= 1.0)
@@ -117,7 +120,7 @@ int main(int argc, char *argv[])
     QJsonArray templates;
     for (const Asset::Template &t : Asset::templates()) {
         const double aspect = t.page.width() / t.page.height();
-        const QImage image = Asset::preview(Asset::templateDesign(t.id), boxFor(aspect, 900),
+        const QImage image = Asset::preview(Asset::templateDesign(t.id), boxFor(aspect, 1000),
                                             /*paper=*/true, t.scheme);
         const QString file = QStringLiteral("templates/%1.png").arg(t.id);
         save(image, out.filePath(file), &failed);
@@ -140,7 +143,7 @@ int main(int argc, char *argv[])
     for (const Asset::Theme &theme : Asset::themes()) {
         const Asset::Template sample = Asset::templateFor(QStringLiteral("poster-event"));
         const double aspect = sample.page.width() / sample.page.height();
-        const QImage image = Asset::preview(Asset::templateDesign(sample.id), boxFor(aspect, 600),
+        const QImage image = Asset::preview(Asset::templateDesign(sample.id), boxFor(aspect, 1000),
                                             /*paper=*/true, theme.scheme);
         const QString file = QStringLiteral("themes/%1.png").arg(theme.id);
         save(image, out.filePath(file), &failed);
@@ -174,7 +177,7 @@ int main(int argc, char *argv[])
                 aspect = design.box.width() / design.box.height();
             // Rules are 300×2: give a very wide design a usable height.
             aspect = qBound(0.5, aspect, 3.0);
-            const QImage image = Asset::thumbnail(item, boxFor(aspect, 480));
+            const QImage image = Asset::thumbnail(item, boxFor(aspect, 720));
             const QString file = QStringLiteral("assets/%1/%2.png").arg(token, slugOf(item.key));
             save(image, out.filePath(file), &failed);
             QJsonObject o;
@@ -202,7 +205,7 @@ int main(int argc, char *argv[])
             if (!design.box.isEmpty())
                 aspect = design.box.width() / design.box.height();
             aspect = qBound(0.5, aspect, 3.0);
-            const QImage image = Asset::galleryThumbnail(item, boxFor(aspect, 480));
+            const QImage image = Asset::galleryThumbnail(item, boxFor(aspect, 720));
             const QString file = QStringLiteral("gallery/%1/%2.png").arg(token, slugOf(item.key));
             save(image, out.filePath(file), &failed);
             QJsonObject o;
@@ -239,6 +242,36 @@ int main(int argc, char *argv[])
     }
     catalogue[QStringLiteral("howto")] = howto;
 
+    // --- Insert ▸ Picture Grid's layouts (JAN-1083) -------------------------
+    // The dialog's own list: the plain grid it opens on, then the collages.
+    // Each cell is where `pictureGridRects` puts it in a 4:3 box at the
+    // dialog's own 6 pt gap, as fractions of the box, so the book draws the
+    // arrangement the application would make and not its own idea of one.
+    QJsonArray pictureGrids;
+    {
+        QVector<Doc::PictureGridLayout> layouts{Doc::uniformPictureGrid(2, 2)};
+        layouts += Doc::pictureGridCollages();
+        const QRectF box(0, 0, 288, 216);
+        for (const Doc::PictureGridLayout &layout : layouts) {
+            Doc::PictureGrid grid;
+            grid.columns = layout.columns;
+            grid.rows = layout.rows;
+            grid.gap = 6;
+            QJsonArray cells;
+            for (const QRectF &r : Doc::pictureGridRects(box, grid, layout.cells)) {
+                cells.append(QJsonArray{r.x() / box.width(), r.y() / box.height(),
+                                        r.width() / box.width(), r.height() / box.height()});
+            }
+            QJsonObject o;
+            o[QStringLiteral("id")] = layout.id;
+            o[QStringLiteral("name")] = layout.name;
+            o[QStringLiteral("pictures")] = layout.cells.size();
+            o[QStringLiteral("cells")] = cells;
+            pictureGrids.append(o);
+        }
+    }
+    catalogue[QStringLiteral("pictureGrids")] = pictureGrids;
+
     // --- the bundled typefaces, as the application knows them ---------------
     catalogue[QStringLiteral("fontFiles")] = fonts;
     catalogue[QStringLiteral("fontFamilies")] = QJsonArray::fromStringList(App::Fonts::bundledFamilies());
@@ -262,7 +295,8 @@ int main(int argc, char *argv[])
     f.write(QJsonDocument(catalogue).toJson(QJsonDocument::Indented));
     QTextStream(stdout) << templates.size() << " templates, " << themes.size() << " themes, "
                         << assets.size() << " assets, " << gallery.size() << " gallery designs, "
-                        << howto.size() << " How To topics, " << fonts << " font files -> "
+                        << howto.size() << " How To topics, " << pictureGrids.size()
+                        << " picture grid layouts, " << fonts << " font files -> "
                         << out.absolutePath() << '\n';
     return failed ? 1 : 0;
 }
