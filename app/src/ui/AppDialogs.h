@@ -73,6 +73,13 @@ void updateSettings(QWidget *parent);
  *  the ones they discarded are gone by the time it returns. */
 QStringList recoverPublications(QWidget *parent);
 
+/** File ▸ **Version History…** (JAN-1096). Lists every version kept of the
+ *  history @a historyId, newest first, each with its date, time and page 1;
+ *  @a title is what the dialog calls the publication. Returns the version
+ *  file the user chose to restore, or empty. Restoring is the caller's: it
+ *  opens a copy and never writes over the publication. */
+QString versionHistory(QWidget *parent, const QString &historyId, const QString &title);
+
 /** File ▸ **Save as Template**. Asks for a name and a category, asks again
  *  before replacing one of the same name, writes the publication into the
  *  user template directory, and returns its path. */

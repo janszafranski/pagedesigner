@@ -1831,6 +1831,14 @@ public:
 
     QString filePath() const { return m_filePath; }
     void setFilePath(const QString &path);
+    /** Which File ▸ Version History this publication's saves belong to
+     *  (JAN-1096). Written into the `.pagc` and read back, so the history
+     *  follows the file through a rename or a move; empty until the first
+     *  save gives it one. Like the file path it is not part of the document:
+     *  `toJson()` leaves it out, so a copy made through the JSON — Resize's,
+     *  Translate's, a restored version — starts a history of its own. */
+    QString historyId() const { return m_historyId; }
+    void setHistoryId(const QString &id) { m_historyId = id; }
     bool isModified() const { return m_modified; }
     void setModified(bool modified);
 
@@ -1944,6 +1952,7 @@ private:
     bool m_editAllLayers = true;
     bool m_guidesLocked = false;
     QString m_filePath;
+    QString m_historyId;
     bool m_modified = false;
     /** How deep in beginBulk() we are, and what happened while we were. */
     int m_bulk = 0;

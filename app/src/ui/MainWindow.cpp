@@ -7,6 +7,7 @@
 #include "../app/DesktopTheme.h"
 #include "../app/Options.h"
 #include "../app/Session.h"
+#include "../app/Versions.h"
 #include "../doc/PagcFile.h"
 #include "../text/FindReplace.h"
 #include "../text/OpenType.h"
@@ -36,6 +37,7 @@
 #include "ObjectPanels.h"
 #include "PagesPanel.h"
 #include "Presenter.h"
+#include "Render.h"
 #include "Ruler.h"
 #include "StoryEditor.h"
 #include "StudioDock.h"
@@ -4744,6 +4746,7 @@ void MainWindow::connectActions()
     wire(QStringLiteral("file.open"), [this] { openDialog(); });
     wire(QStringLiteral("file.save"), [this] { save(); });
     wire(QStringLiteral("file.save-as"), [this] { saveAs(); });
+    wire(QStringLiteral("file.version-history"), [this] { versionHistoryDialog(); });
     wire(QStringLiteral("file.close"), [this] {
         if (maybeSave())
             newPublication();
@@ -6804,11 +6807,27 @@ bool MainWindow::save()
     if (m_publication->filePath().isEmpty())
         return saveAs();
 
+    // The previous save, kept beside the file when Options ▸ Saving asks for
+    // it. Copied rather than renamed, so the file is never missing for the
+    // moment between the two.
+    const QString target = m_publication->filePath();
+    if (App::preferences().keepBackup && QFileInfo::exists(target)) {
+        const QString backup = target + QStringLiteral(".bak");
+        QFile::remove(backup);
+        QFile::copy(target, backup);
+    }
+
+    // A publication from before Version History, or one opened from a file
+    // that has none, is given its history by its first save (JAN-1096).
+    if (m_publication->historyId().isEmpty())
+        m_publication->setHistoryId(App::Versions::newHistoryId());
+
     QString error;
-    if (!Doc::PagcFile::write(m_publication->filePath(), m_publication, &error)) {
+    if (!Doc::PagcFile::write(target, m_publication, &error)) {
         QMessageBox::warning(this, QStringLiteral("just a... PAGEdesigner"), error);
         return false;
     }
+    keepVersion();
     m_publication->setModified(false);
     if (m_undo)
         m_undo->stack()->setClean();
@@ -6848,12 +6867,20 @@ bool MainWindow::saveAs()
     if (!path.endsWith(Doc::PagcFile::extension(), Qt::CaseInsensitive))
         path += Doc::PagcFile::extension();
 
+    // A new file is a new history, so this file and the one it was saved from
+    // do not share one (JAN-1096). Saving over the same file is not new.
+    const QString previousHistory = m_publication->historyId();
+    if (previousHistory.isEmpty() || path != m_publication->filePath())
+        m_publication->setHistoryId(App::Versions::newHistoryId());
+
     QString error;
     if (!Doc::PagcFile::write(path, m_publication, &error)) {
+        m_publication->setHistoryId(previousHistory);
         QMessageBox::warning(this, QStringLiteral("just a... PAGEdesigner"), error);
         return false;
     }
     m_publication->setFilePath(path);
+    keepVersion();
     m_publication->setModified(false);
     if (m_undo)
         m_undo->stack()->setClean();
@@ -6862,6 +6889,66 @@ bool MainWindow::saveAs()
     showHint(QStringLiteral("Saved to %1.").arg(path));
     refreshTitle();
     return true;
+}
+
+void MainWindow::keepVersion()
+{
+    const App::Preferences &p = App::preferences();
+    if (!p.keepVersions || !m_publication)
+        return;
+    QString error;
+    const QImage preview = Render::thumbnail(m_publication, 0, QSize(256, 256));
+    if (App::Versions::record(m_publication->historyId(), m_publication->filePath(), preview,
+                              &error)
+            .isEmpty()) {
+        // Said, not shown as a problem: the save itself has worked.
+        qWarning("version history: %s", qPrintable(error));
+        return;
+    }
+    App::Versions::prune(qint64(p.versionsLimitMB) * 1024 * 1024);
+}
+
+void MainWindow::versionHistoryDialog()
+{
+    if (!m_publication)
+        return;
+    const QString title = m_publication->filePath().isEmpty()
+        ? m_publication->name()
+        : QFileInfo(m_publication->filePath()).fileName();
+    const QString chosen =
+        AppDialogs::versionHistory(this, m_publication->historyId(), title);
+    if (chosen.isEmpty())
+        return;
+
+    App::Versions::Version version;
+    for (const App::Versions::Version &v : App::Versions::list(m_publication->historyId())) {
+        if (v.file == chosen)
+            version = v;
+    }
+
+    // A copy in a window of its own, as Resize Publication's is: no file, so
+    // Ctrl+S there asks where, and this publication cannot be written over.
+    auto *target = new MainWindow();
+    target->setAttribute(Qt::WA_DeleteOnClose);
+    target->resize(size());
+    auto *copy = new Doc::Publication(target);
+    QString error;
+    if (!App::Versions::restore(version, copy, &error)) {
+        delete target;
+        AppDialogs::problem(this, error);
+        return;
+    }
+    const QString when = version.saved.toLocalTime().toString(QStringLiteral("d MMM yyyy HH.mm"));
+    const QString base = m_publication->filePath().isEmpty()
+        ? m_publication->name()
+        : QFileInfo(m_publication->filePath()).completeBaseName();
+    copy->setName(QStringLiteral("%1 (%2)").arg(base, when));
+    target->adopt(copy);
+    target->show();
+    target->showHint(QStringLiteral("The version saved %1. This is a copy; the publication "
+                                    "it came from is unchanged.")
+                         .arg(version.saved.toLocalTime().toString(
+                             QStringLiteral("d MMM yyyy, HH:mm"))));
 }
 
 bool MainWindow::maybeSave()

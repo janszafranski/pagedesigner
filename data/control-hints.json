@@ -751,6 +751,7 @@
     "file.publish.publish-to-social-media": "Turn the pages into pictures sized for each network and post them now or send them to the scheduler",
     "file.resize-publication": "Put the same design on another size of page, in a copy or in this publication",
     "file.save-as": "Write the publication out under a new name, leaving the original as it was",
+    "file.version-history": "Open an earlier save of this publication as a copy, from the ones kept on this computer",
     "file.save-as-template": "Keep this publication as a starting point for new ones",
     "file.send-by-email": "Attach the publication to a new message in your mail program",
     "file.startup-assistant": "Reopen the assistant that starts a publication from a template",

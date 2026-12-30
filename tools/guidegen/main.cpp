@@ -31,6 +31,7 @@
 #include "app/Options.h"
 #include "app/Session.h"
 #include "app/Update.h"
+#include "app/Versions.h"
 #include "asset/Assets.h"
 #include "asset/BrandKit.h"
 #include "asset/Gallery.h"
@@ -902,6 +903,21 @@ void filesAndPreferences(Guide &g)
         "than half-read. Half-reading loses the half it did not understand the next "
         "time you save."));
 
+    g.section(QStringLiteral("Going back to an earlier save"));
+    g.prose(QStringLiteral(
+        "Every time you save, a compressed copy of what was saved is kept on this "
+        "computer — not beside the file, and nothing is sent anywhere. <b>File ▸ "
+        "Version History…</b> lists them, newest first, with the day, the time and a "
+        "picture of the first page. Choose one and press <b>Restore as Copy</b>: it "
+        "opens in a new window with no file yet, so nothing is written over. The "
+        "history goes with the file when you rename or move it; <b>Save As</b> to a "
+        "new file starts a new one."));
+    g.prose(QStringLiteral(
+        "Every save from today is kept, then the last of each day for a month, then "
+        "the last of each week. <b>Tools ▸ Options ▸ Saving</b> sets how much room "
+        "they may take — the oldest go first, and the last save of a publication is "
+        "never removed — and can turn it off."));
+
     g.section(QStringLiteral("Preferences"));
     g.prose(QStringLiteral(
         "<b>Tools ▸ Options</b>, in nine pages: General, Saving, Layout, Appearance, "
@@ -910,6 +926,7 @@ void filesAndPreferences(Guide &g)
     const QVector<QStringList> places = {
         {QStringLiteral("Settings"), xdgForm(App::preferencesPath())},
         {QStringLiteral("Recovery copies"), xdgForm(App::Session::recoveryDirectory())},
+        {QStringLiteral("Version History"), xdgForm(App::Versions::directory())},
         {QStringLiteral("Templates saved from a publication"),
          xdgForm(Asset::userTemplateDirectory())},
         {QStringLiteral("My Designs"), xdgForm(Asset::myDesignsPath())},

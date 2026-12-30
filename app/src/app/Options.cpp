@@ -100,6 +100,7 @@ bool Preferences::operator==(const Preferences &o) const
         && showHowTo == o.showHowTo && myTemplatesFolder == o.myTemplatesFolder
         && pictureEditorCommand == o.pictureEditorCommand && autosave == o.autosave
         && autosaveMinutes == o.autosaveMinutes && keepBackup == o.keepBackup
+        && keepVersions == o.keepVersions && versionsLimitMB == o.versionsLimitMB
         && qFuzzyCompare(snapTolerance + 1.0, o.snapTolerance + 1.0)
         && dynamicGuides == o.dynamicGuides && crosshairCursor == o.crosshairCursor
         && theme == o.theme && iconSize == o.iconSize && showTooltips == o.showTooltips
@@ -145,6 +146,11 @@ Preferences loadPreferences()
     p.autosaveMinutes = qBound(
         1, settings.value(QStringLiteral("autosaveMinutes"), d.autosaveMinutes).toInt(), 120);
     p.keepBackup = settings.value(QStringLiteral("keepBackup"), d.keepBackup).toBool();
+    p.keepVersions = settings.value(QStringLiteral("keepVersions"), d.keepVersions).toBool();
+    p.versionsLimitMB = qBound(
+        kVersionsLimitMinMB,
+        settings.value(QStringLiteral("versionsLimitMB"), d.versionsLimitMB).toInt(),
+        kVersionsLimitMaxMB);
 
     p.snapTolerance = qBound(
         0.0, settings.value(QStringLiteral("snapTolerance"), d.snapTolerance).toDouble(), 72.0);
@@ -225,6 +231,8 @@ void savePreferences(const Preferences &p)
     put(settings, QStringLiteral("autosave"), p.autosave, d.autosave);
     put(settings, QStringLiteral("autosaveMinutes"), p.autosaveMinutes, d.autosaveMinutes);
     put(settings, QStringLiteral("keepBackup"), p.keepBackup, d.keepBackup);
+    put(settings, QStringLiteral("keepVersions"), p.keepVersions, d.keepVersions);
+    put(settings, QStringLiteral("versionsLimitMB"), p.versionsLimitMB, d.versionsLimitMB);
 
     put(settings, QStringLiteral("snapTolerance"), p.snapTolerance, d.snapTolerance);
     put(settings, QStringLiteral("dynamicGuides"), p.dynamicGuides, d.dynamicGuides);
