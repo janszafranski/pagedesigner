@@ -54,7 +54,19 @@ bool cutout(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo
 bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo,
                   const QString &objectId, const QImage &selection = QImage());
 
-/** §14.17 QR Code Content: the seven code types, each with its own fields.
+/** §14.47 Magic Eraser (JAN-1090): brush over something in @a picture and
+ *  Erase fills it in from its surroundings, with the inpainting model run on
+ *  this computer — fetched on first use, after saying how big it is. Erase
+ *  can be used as many times as wanted before OK.
+ *
+ *  Unlike the three above this one **is** pixels: a filled hole is new
+ *  picture, not a setting. So it edits nothing itself and returns the erased
+ *  picture at @a picture's own size, or a null image when the dialog was
+ *  cancelled or nothing was erased; MainWindow::applyMagicEraser() puts it in
+ *  the publication as one undo step. */
+QImage magicEraser(QWidget *parent, const QImage &picture);
+
+/** §14.17 QR Code Content:the seven code types, each with its own fields.
  *  @a objectId empty means "a code that has not been made yet": the settings
  *  are edited into @a settings and nothing is written to the publication, which
  *  is what Insert ▸ QR Code needs. */

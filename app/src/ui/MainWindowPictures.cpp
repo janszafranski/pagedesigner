@@ -21,8 +21,10 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
@@ -102,6 +104,7 @@ void MainWindow::connectPictureActions()
     wire(QStringLiteral("insert.picture-grid"), [this] { insertPictureGrid(); });
     wire(QStringLiteral("edit.edit-in-cutout"), [this] { editInCutout(); });
     wire(QStringLiteral("edit.edit-in-photo-filters"), [this] { editInPhotoFilters(); });
+    wire(QStringLiteral("edit.magic-eraser"), [this] { magicEraser(); });
     wire(QStringLiteral("edit.edit-in-paintcanvas"), [this] { editInPaintCanvas(); });
     wire(QStringLiteral("tools.convert-to.picture"), [this] { convertToPicture(); });
 
@@ -121,6 +124,7 @@ void MainWindow::refreshPictureActions()
     };
     enable(QStringLiteral("edit.edit-in-cutout"), picture);
     enable(QStringLiteral("edit.edit-in-photo-filters"), picture);
+    enable(QStringLiteral("edit.magic-eraser"), picture);
     enable(QStringLiteral("edit.edit-in-paintcanvas"), picture);
     enable(QStringLiteral("tools.convert-to.picture"), anything);
 }
@@ -416,6 +420,72 @@ void MainWindow::editInPhotoFilters()
         m_canvas && m_canvas->pixelSelectionPicture() == id ? m_canvas->pixelSelectionMask()
                                                             : QImage();
     PictureDialogs::photoFilters(this, m_publication, m_undo, id, selection);
+}
+
+void MainWindow::magicEraser()
+{
+    const QString id = pictureTarget();
+    const PageObject *object = id.isEmpty() ? nullptr : m_publication->object(id);
+    if (!object)
+        return;
+    // A placed PDF page is drawn, not pixels, so there is nothing to fill.
+    if (object->type != ObjectType::Picture || object->source.isEmpty()) {
+        showHint(object->type == ObjectType::Picture
+                     ? QStringLiteral("That frame has no picture in it yet.")
+                     : QStringLiteral("Magic Eraser works on a photograph, not a placed PDF."));
+        return;
+    }
+    const QImage picture = Doc::pictureBits(m_publication, *object).image;
+    if (picture.isNull()) {
+        showHint(QStringLiteral("Could not read that picture."));
+        return;
+    }
+    const QImage erased = PictureDialogs::magicEraser(this, picture);
+    if (erased.isNull())
+        return;
+    if (applyMagicEraser(id, erased))
+        showHint(QStringLiteral("Erased. Edit ▸ Undo puts it back."));
+}
+
+bool MainWindow::applyMagicEraser(const QString &objectId, const QImage &erased)
+{
+    const PageObject *object = m_publication ? m_publication->object(objectId) : nullptr;
+    if (!object || erased.isNull())
+        return false;
+    if (m_pictureEditDir.isEmpty())
+        m_pictureEditDir = QDir::tempPath()
+            + QStringLiteral("/pagedesigner-edits-%1").arg(QCoreApplication::applicationPid());
+    const QString folder = m_pictureEditDir + QLatin1Char('/') + objectId;
+    // A new name every time: the relink below reads the file by its path, and
+    // a second erase written over the first would be served from the decoded
+    // copy of the first.
+    const QString path = folder
+        + QStringLiteral("/magic-eraser-%1.png").arg(QDateTime::currentMSecsSinceEpoch());
+    if (!QDir().mkpath(folder) || !erased.save(path, "PNG")) {
+        showHint(QStringLiteral("Could not write the erased picture out."));
+        return false;
+    }
+    // Relink and then embed, inside one begin()/commit(): the route Edit in
+    // PAINTcanvas takes back in (reimportEditedPicture), and for its reasons —
+    // relinking keeps the pan, zoom, crop and filters, and embedding as a new
+    // asset keeps the content-addressed cache honest. Always embedded, even
+    // when the picture was linked, because the original file is Jan's and
+    // this must not write over it.
+    QString error;
+    m_undo->begin();
+    if (!m_publication->relinkPicture(objectId, path, &error)
+        || !m_publication->embedPicture(objectId)) {
+        m_undo->abandon();
+        showHint(QStringLiteral("Could not put the erased picture in: %1").arg(error));
+        return false;
+    }
+    m_undo->commit(QStringLiteral("Magic Eraser"));
+    m_undo->breakMerge();
+    QFile::remove(path);
+    if (m_imagesPanel)
+        m_imagesPanel->refresh();
+    refreshContextToolbar();
+    return true;
 }
 
 QString MainWindow::pictureEditPath(const PageObject &object)
@@ -1266,6 +1336,8 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
             });
             return true;
         }
+        if (label == QLatin1String("Magic Eraser"))
+            return button([this] { magicEraser(); });
         if (label == QLatin1String("Cutout"))
             return button([this] { editInCutout(); });
         if (label == QLatin1String("Photo Filters"))

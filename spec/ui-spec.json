@@ -701,6 +701,12 @@
         },
         {
           "kind": "item",
+          "label": "Magic Eraser…",
+          "id": "magic-eraser",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Edit in PAINTcanvas…",
           "id": "edit-in-paintcanvas",
           "shortcut": null
@@ -8038,11 +8044,27 @@
           ]
         },
         {
+          "kind": "control",
+          "n": 20,
+          "label": "Magic Eraser",
+          "type": "btn",
+          "count": 1,
+          "zone": "C",
+          "values": null,
+          "default": null,
+          "notes": "sel, opens §14.47",
+          "selectionOnly": true,
+          "subSelectionOnly": false,
+          "icons": [
+            "pic-magic-eraser"
+          ]
+        },
+        {
           "kind": "sep"
         },
         {
           "kind": "control",
-          "n": 20,
+          "n": 21,
           "label": "Cutout",
           "type": "btn",
           "count": 1,
@@ -8058,7 +8080,7 @@
         },
         {
           "kind": "control",
-          "n": 21,
+          "n": 22,
           "label": "Photo Filters",
           "type": "btn",
           "count": 1,
@@ -8074,7 +8096,7 @@
         },
         {
           "kind": "control",
-          "n": 22,
+          "n": 23,
           "label": "Edit in PAINTcanvas",
           "type": "btn",
           "count": 1,
@@ -8090,7 +8112,7 @@
         },
         {
           "kind": "control",
-          "n": 23,
+          "n": 24,
           "label": "Export as Picture",
           "type": "btn",
           "count": 1,
@@ -14337,13 +14359,20 @@
       "openedFrom": "Format menu, right-click an object, §14.7",
       "phase": "M",
       "shape": "what a screen reader says for the selected pictures and graphics (JAN-1087): one box of words and a Decorative tick box for a rule, a border or a flourish, which empties the words and tells Preflight and the tagged PDF that there is nothing to describe. Saved in the `.pagc` as `altText` and `decorative`; written into a tagged PDF as the figure's `/Alt`, and a decorative object as an artifact. Picture Frame Properties (§14.7) carries the same two controls"
+    },
+    {
+      "section": "14.47",
+      "window": "Magic Eraser",
+      "openedFrom": "§9.17, Edit menu",
+      "phase": "M",
+      "shape": "brush over something in a photograph and Erase fills it in from what is round it (JAN-1090): the picture with the brushwork as a red wash, the brush's Size, Rub out brushwork, Clear the brushwork, Erase, Start Again, and a line saying which model fills it in and how long the last fill took. Erase can be used again and again before OK; OK is one undo step, \"Magic Eraser\". The filling is done on this computer by LaMa (Apache-2.0), downloaded once on the first Erase after the dialog has said it is 208 MB, and kept in the application's data folder with its licence beside it; each separate patch of brushwork is filled in a 512-pixel square round it, so a small blemish is filled at full resolution. The pixels change, unlike Spot Repair's brushed blur: the result is embedded, the picture keeps its frame, pan, zoom, crop and filters, and a linked original on disk is not written over. Without ONNX Runtime the dialog says so and names the package"
     }
   ],
   "counts": {
-    "menuItems": 323,
+    "menuItems": 324,
     "contextToolbars": 40,
-    "contextControls": 475,
+    "contextControls": 476,
     "toolsRailSlots": 19,
-    "iconsNamed": 424
+    "iconsNamed": 425
   }
 }

@@ -475,6 +475,18 @@ void theWindow(Guide &g)
         "ants on the picture only the pixels inside them go. To remove a whole object, "
         "select it and press Delete."));
     g.prose(QStringLiteral(
+        "To take something <i>out of</i> a photograph, such as a person in the background, "
+        "a wire or some words, use <b>Magic Eraser</b>: select the picture and press "
+        "the button on the picture bar, or choose <b>Edit ▸ Magic Eraser…</b>. Brush "
+        "over the thing, in red, and press <b>Erase</b>. It is filled in from what is "
+        "round it. Brush and Erase again as often as you like, then press OK, and one "
+        "Undo takes it all back. The filling is done on this computer by a free model "
+        "called LaMa. The first Erase asks to download it (208 MB, once) and then it "
+        "works without the internet, taking a few seconds for each patch you brushed. "
+        "The erased picture is kept inside the publication, and the photo file it came "
+        "from is left as it was. <b>Spot Repair</b> is still there for dust and small "
+        "blemishes."));
+    g.prose(QStringLiteral(
         "To crop a picture, select it with the Pointer, hold <b>Shift</b> and drag one "
         "of its eight handles. That edge of what shows moves in or out and the picture "
         "itself stays where it is. A drag without Shift resizes, as before. While Shift "

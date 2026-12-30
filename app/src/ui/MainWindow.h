@@ -465,6 +465,9 @@ private:
     void convertToPicture();
     void editInCutout();
     void editInPhotoFilters();
+    /** Edit ▸ Magic Eraser…, and §9.17's button (JAN-1090): brush over
+     *  something in the selected picture and have it filled in, §14.47. */
+    void magicEraser();
     /** Edit ▸ Edit in PAINTcanvas…, and §9.17's button: hand the selected
      *  picture to the editor §14.26 names and take the saved result back.
      *
@@ -740,6 +743,13 @@ public:
      *  stack rather than whether `startDetached()` works. */
     bool reimportEditedPicture(const QString &objectId, const QString &path,
                                bool wasEmbedded);
+    /** Put @a erased — Magic Eraser's result, at the picture's own size — in
+     *  place of @a objectId's pixels as one "Magic Eraser" undo entry. The
+     *  picture keeps its frame, pan, zoom, crop and filters, and comes back
+     *  embedded: a linked original on disk is never written over. Public for
+     *  the same reason as the one above — the dialog is modal and the model
+     *  is 208 MB, and what is worth pinning is the document and the undo. */
+    bool applyMagicEraser(const QString &objectId, const QImage &erased);
 
     /** A workspace layout: apply one, and take the current arrangement as
      *  one. Public because the test drives them. */

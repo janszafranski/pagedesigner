@@ -243,6 +243,14 @@ void addContent(Table& t)
       {r("b", 1.6, 2.5, 9.5, 9.5, 0.5), c("bf", 5, 6, 1.2),
        p("af", "M12.4 6.4c1.3 1.6 2 2.7 2 3.5a2 2 0 0 1-4 0c0-.8.7-1.9 2-3.5z")});
 
+    // An eraser whose stroke leaves a sparkle: the thing brushed over is gone
+    // and something was made in its place.
+    I(t, "pic-magic-eraser", "pic", "Magic Eraser",
+      "Brush over something in the photo and have it filled in.",
+      {p("b", "M2.2 10.4 7.6 5l3.4 3.4-5.4 5.4H3.9z"), l("b", 5.2, 7.4, 8.6, 10.8),
+       l("b", 6.4, 13.8, 13.8, 13.8),
+       p("af", "M12.4 1.6l.5 1.4 1.4.5-1.4.5-.5 1.4-.5-1.4-1.4-.5 1.4-.5z")});
+
     I(t, "pic-autoflow-pictures", "pic", "AutoFlow Pictures",
       "Fill a run of empty frames with pictures in order.",
       {r("b", 1.6, 1.6, 5.5, 5.5, 0.5), r("b", 8.9, 1.6, 5.5, 5.5, 0.5),

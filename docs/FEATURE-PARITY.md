@@ -746,7 +746,7 @@ window.
 - [x] **Cropping**: square crop, irregular crop, crop to shape; crop outline separate from wrap outline; Shift-drag a selected picture's handle with the Pointer to crop it ([JAN-1105](/JAN/issues/JAN-1105)); crop to the marching ants with Arrange ▸ Crop to Selection ([JAN-1066](/JAN/issues/JAN-1066)); a crop hides what it cuts off and never squashes the picture ([JAN-1049](/JAN/issues/JAN-1049))
 - [x] **Cutout** (PagePlus's Image Cutout Studio): brush to keep or discard, uniform-background removal, feather and matte
 - [x] **Photo Filters** (PhotoLab): non-destructive adjustment and effect filters — brightness, contrast, levels, curves, hue/saturation with colourise, white balance, red-eye, plus creative/artistic effects; brush-based masking to apply a filter to part of a picture; savable favourite filter combinations
-- [x] Retouching: straighten, crop, red-eye, spot repair
+- [x] Retouching: straighten, crop, red-eye, spot repair, Magic Eraser (brush over something and it is filled in by a local model, JAN-1090)
 - [x] Image adjustments on the context toolbar for the common cases
 - [x] **Auto Levels and Auto Contrast** on the picture context toolbar, one click each
       <br>Found by [JAN-804](/JAN/issues/JAN-804) in the captions of

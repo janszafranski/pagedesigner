@@ -6,6 +6,7 @@
 #include "pic/Cutout.h"
 #include "pic/FloodFill.h"
 #include "pic/ImageStore.h"
+#include "pic/Inpaint.h"
 #include "pic/JxrDecode.h"
 #include "pic/Mask.h"
 #include "pic/PhotoFilter.h"
@@ -73,6 +74,11 @@ class TestPictures : public QObject
 
 private Q_SLOTS:
     void initTestCase();
+
+    // --- Magic Eraser (JAN-1090) ---
+    void magicEraserTilesEachPatchOfBrushwork();
+    void magicEraserChangesOnlyWhatWasBrushed();
+    void magicEraserFillsARealHoleWithTheRealModel();
 
     // --- the formats parity G names ---
     void everyNamedFormatIsInTheTable();
@@ -3415,6 +3421,192 @@ void TestPictures::theFreeLimitIsAWaitAndNotAFault()
     QCOMPARE(Ai::busyMessage(0),
              QStringLiteral("Pollinations makes one free picture at a time and is busy "
                             "just now. Give it a minute and try again."));
+}
+
+// ------------------------------------------------------------ Magic Eraser
+
+void TestPictures::magicEraserTilesEachPatchOfBrushwork()
+{
+    namespace In = Pic::Inpaint;
+    QImage mask(2000, 1500, QImage::Format_Grayscale8);
+    const auto blank = [&] { mask.fill(0); };
+    const auto dab = [&](const QRect &r) {
+        for (int y = r.top(); y <= r.bottom(); ++y)
+            for (int x = r.left(); x <= r.right(); ++x)
+                mask.scanLine(y)[x] = 200;
+    };
+
+    blank();
+    QVERIFY(In::tiles(mask).isEmpty());
+
+    // A blemish: one model-sized square, round it, at full resolution.
+    dab(QRect(1000, 700, 30, 20));
+    QVector<QRect> t = In::tiles(mask);
+    QCOMPARE(t.size(), 1);
+    QCOMPARE(t[0].size(), QSize(512, 512));
+    QVERIFY(t[0].contains(QRect(1000, 700, 30, 20)));
+    QVERIFY(mask.rect().contains(t[0]));
+
+    // In a corner the square moves inside the picture rather than off it.
+    blank();
+    dab(QRect(0, 0, 10, 10));
+    t = In::tiles(mask);
+    QCOMPARE(t.size(), 1);
+    QCOMPARE(t[0], QRect(0, 0, 512, 512));
+
+    // Two blemishes far apart are two squares; two close together are one.
+    blank();
+    dab(QRect(100, 100, 20, 20));
+    dab(QRect(1800, 1300, 20, 20));
+    QCOMPARE(In::tiles(mask).size(), 2);
+    blank();
+    dab(QRect(100, 100, 20, 20));
+    dab(QRect(150, 110, 20, 20));
+    t = In::tiles(mask);
+    QCOMPARE(t.size(), 1);
+    QVERIFY(t[0].contains(QRect(100, 100, 70, 30)));
+
+    // Something big gets a square half as big again, so it has surroundings.
+    blank();
+    dab(QRect(600, 400, 800, 600));
+    t = In::tiles(mask);
+    QCOMPARE(t.size(), 1);
+    QVERIFY2(t[0].width() >= 1200 && t[0].height() >= 1200, qPrintable(QString::number(t[0].width())));
+    QVERIFY(t[0].contains(QRect(600, 400, 800, 600)));
+
+    // A picture smaller than the model is used whole.
+    QImage small(300, 200, QImage::Format_Grayscale8);
+    small.fill(0);
+    small.scanLine(100)[150] = 255;
+    QCOMPARE(In::tiles(small), QVector<QRect>{QRect(0, 0, 300, 200)});
+}
+
+void TestPictures::magicEraserChangesOnlyWhatWasBrushed()
+{
+    namespace In = Pic::Inpaint;
+    // A picture with an alpha channel and a gradient, so a pixel moved or a
+    // channel lost would show.
+    QImage picture(900, 700, QImage::Format_ARGB32);
+    for (int y = 0; y < picture.height(); ++y)
+        for (int x = 0; x < picture.width(); ++x)
+            picture.setPixel(x, y, qRgba(x % 256, y % 256, (x + y) % 256, 100 + (x % 100)));
+    QImage mask(picture.size(), QImage::Format_Alpha8);
+    mask.fill(0);
+    const QRect hole(400, 300, 60, 40);
+    for (int y = hole.top(); y <= hole.bottom(); ++y)
+        for (int x = hole.left(); x <= hole.right(); ++x)
+            mask.scanLine(y)[x] = 255;
+
+    // A stand-in model: every hole it is shown becomes magenta, and it says
+    // what it was given.
+    int calls = 0;
+    int holesSeen = 0;
+    const In::Filler magenta = [&](const QImage &image, const QImage &holes, QString *) {
+        ++calls;
+        if (image.size() != QSize(512, 512) || holes.size() != QSize(512, 512))
+            return QImage();
+        QImage out = image.convertToFormat(QImage::Format_RGB888);
+        for (int y = 0; y < 512; ++y)
+            for (int x = 0; x < 512; ++x)
+                if (holes.constScanLine(y)[x] > 127) {
+                    ++holesSeen;
+                    out.setPixel(x, y, qRgb(255, 0, 255));
+                }
+        return out;
+    };
+    QVector<int> heard;
+    QString error;
+    const QImage out = In::erase(picture, mask, magenta,
+                                 [&](int done, int) { heard << done; return true; }, &error);
+    QVERIFY2(!out.isNull(), qPrintable(error));
+    QCOMPARE(calls, 1);
+    QCOMPARE(heard, (QVector<int>{0, 1}));
+    QVERIFY2(holesSeen > 60 * 40, "the model's hole is a little bigger than the brushwork");
+    QCOMPARE(out.size(), picture.size());
+    QCOMPARE(out.format(), picture.format());
+
+    int changedOutside = 0;
+    for (int y = 0; y < picture.height(); ++y)
+        for (int x = 0; x < picture.width(); ++x) {
+            const QRgb was = picture.pixel(x, y), now = out.pixel(x, y);
+            QCOMPARE(qAlpha(now), qAlpha(was));
+            if (hole.contains(x, y))
+                QCOMPARE(QColor(now).rgb(), QColor(255, 0, 255).rgb());
+            else if (!hole.adjusted(-8, -8, 8, 8).contains(x, y) && now != was)
+                ++changedOutside;
+        }
+    QCOMPARE(changedOutside, 0);
+
+    // Nothing brushed is nothing to do, and a cancel stops before the model.
+    QImage none(picture.size(), QImage::Format_Alpha8);
+    none.fill(0);
+    QVERIFY(In::erase(picture, none, magenta, {}, &error).isNull());
+    QVERIFY(!error.isEmpty());
+    calls = 0;
+    QVERIFY(In::erase(picture, mask, magenta, [](int, int) { return false; }, &error).isNull());
+    QCOMPARE(calls, 0);
+}
+
+void TestPictures::magicEraserFillsARealHoleWithTheRealModel()
+{
+    namespace In = Pic::Inpaint;
+    QString why;
+    if (!In::isSupported(&why))
+        QSKIP(qPrintable(QStringLiteral("no ONNX Runtime: ") + why));
+    if (!In::isInstalled())
+        QSKIP("the LaMa model is not downloaded; point PAGEDESIGNER_INPAINT_MODEL at "
+              "lama_fp32.onnx to run this");
+
+    // Brick wall with a yellow ball in front of it. Erase the ball: what comes
+    // back where it was is wall — brick-red and mortar — and not yellow.
+    QImage wall(800, 600, QImage::Format_RGB32);
+    {
+        wall.fill(QColor(200, 200, 190));
+        QPainter p(&wall);
+        for (int row = 0; row * 32 < wall.height(); ++row)
+            for (int x = -64; x < wall.width(); x += 64)
+                p.fillRect(x + (row % 2) * 32, row * 32, 60, 28, QColor(170, 80, 50));
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setBrush(QColor(250, 230, 0));
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPoint(400, 300), 60, 60);
+    }
+    QImage mask(wall.size(), QImage::Format_Grayscale8);
+    mask.fill(0);
+    {
+        QPainter p(&mask);
+        p.setBrush(Qt::white);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPoint(400, 300), 66, 66);
+    }
+
+    In::Engine engine;
+    QString error;
+    QVERIFY2(engine.load(In::modelPath(), &error), qPrintable(error));
+    const QImage out = In::erase(
+        wall, mask,
+        [&](const QImage &image, const QImage &holes, QString *e) {
+            return engine.fill(image, holes, e);
+        },
+        {}, &error);
+    QVERIFY2(!out.isNull(), qPrintable(error));
+
+    int yellow = 0, brick = 0, total = 0;
+    for (int y = 250; y < 350; ++y)
+        for (int x = 350; x < 450; ++x) {
+            const QColor c(out.pixel(x, y));
+            ++total;
+            if (c.red() > 200 && c.green() > 180 && c.blue() < 100)
+                ++yellow;
+            if (c.red() > 120 && c.green() < 130 && c.blue() < 100)
+                ++brick;
+        }
+    QVERIFY2(yellow < total / 100, qPrintable(QStringLiteral("%1 of %2 still yellow").arg(yellow).arg(total)));
+    QVERIFY2(brick > total / 3, qPrintable(QStringLiteral("only %1 of %2 brick").arg(brick).arg(total)));
+    // Outside the brushwork the wall is the wall it was.
+    QCOMPARE(out.pixel(20, 20), wall.pixel(20, 20));
+    QCOMPARE(out.pixel(780, 580), wall.pixel(780, 580));
+    out.save(QDir::temp().filePath(QStringLiteral("pagedesigner-magic-eraser-wall.png")));
 }
 
 QTEST_MAIN(TestPictures)
