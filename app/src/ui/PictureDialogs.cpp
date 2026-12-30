@@ -43,6 +43,7 @@
 #include <QVBoxLayout>
 
 #include <atomic>
+#include <cmath>
 
 namespace PictureDialogs {
 
@@ -593,34 +594,35 @@ void runAside(const std::function<void()> &work)
 }
 
 /** The model on disk, fetching it first if this is the first use — after
- *  saying how big it is and what its terms are. False when there is no model
- *  to use, having said why. */
-bool haveModel(QWidget *parent)
+ *  saying how big it is and what its terms are. @a what is the sentence
+ *  saying what the model is for. False when there is no model to use, having
+ *  said why. */
+bool haveModel(QWidget *parent, const QString &title, const QString &what)
 {
     QString why;
     if (!Pic::Inpaint::isSupported(&why)) {
-        QMessageBox::information(parent, QStringLiteral("Magic Eraser"), why);
+        QMessageBox::information(parent, title, why);
         return false;
     }
     if (Pic::Inpaint::isInstalled())
         return true;
     const Pic::Inpaint::Model &m = Pic::Inpaint::model();
     if (QMessageBox::question(
-            parent, QStringLiteral("Magic Eraser"),
-            QStringLiteral("Magic Eraser fills in what you brush over with %1, a picture "
-                           "model that runs on this computer. It is free (%2 licence) and "
-                           "needs downloading once: <b>%3 MB</b> from Hugging Face.<br><br>"
-                           "It is kept in %4 with its licence beside it, and after that "
-                           "Magic Eraser works without the internet.<br><br>Download it now?")
+            parent, title,
+            QStringLiteral("%5 with %1, a picture model that runs on this computer. It is "
+                           "free (%2 licence) and needs downloading once: <b>%3 MB</b> from "
+                           "Hugging Face.<br><br>It is kept in %4 with its licence beside "
+                           "it, and after that Magic Eraser and Magic Expand work without "
+                           "the internet.<br><br>Download it now?")
                 .arg(m.name, m.licence)
                 .arg(qRound(m.bytes / 1e6))
-                .arg(QDir::toNativeSeparators(Pic::Inpaint::modelDirectory())))
+                .arg(QDir::toNativeSeparators(Pic::Inpaint::modelDirectory()), what))
         != QMessageBox::Yes)
         return false;
 
     QProgressDialog fetching(QStringLiteral("Downloading %1…").arg(m.name),
                              QStringLiteral("Cancel"), 0, 1000, parent);
-    fetching.setWindowTitle(QStringLiteral("Magic Eraser"));
+    fetching.setWindowTitle(title);
     fetching.setWindowModality(Qt::WindowModal);
     fetching.setMinimumDuration(0);
     fetching.setValue(0);
@@ -639,8 +641,84 @@ bool haveModel(QWidget *parent)
         &error);
     fetching.close();
     if (!ok && !fetching.wasCanceled())
-        QMessageBox::warning(parent, QStringLiteral("Magic Eraser"), error);
+        QMessageBox::warning(parent, title, error);
     return ok;
+}
+
+using ModelWork = std::function<QImage(const Pic::Inpaint::Filler &,
+                                       const std::function<bool(int, int)> &, QString *)>;
+
+/** Fetch the model if need be, load it into @a engine if it is not, and run
+ *  @a work on a worker thread under a progress dialog with Cancel. The
+ *  result, or null having said why (or because Cancel was pressed);
+ *  @a seconds is how long the work took. */
+QImage runModel(QWidget *dialog, const QString &title, const QString &what,
+                Pic::Inpaint::Engine &engine, const ModelWork &work, double *seconds)
+{
+    if (!haveModel(dialog, title, what))
+        return {};
+    const Pic::Inpaint::Model &m = Pic::Inpaint::model();
+    QProgressDialog busy(QStringLiteral("Loading %1…").arg(m.name), QStringLiteral("Cancel"), 0,
+                         0, dialog);
+    busy.setWindowTitle(title);
+    busy.setWindowModality(Qt::WindowModal);
+    busy.setMinimumDuration(0);
+    busy.show();
+    QApplication::processEvents();
+
+    QString error;
+    if (!engine.isLoaded()) {
+        bool loaded = false;
+        runAside([&] { loaded = engine.load(Pic::Inpaint::modelPath(), &error); });
+        if (!loaded) {
+            busy.close();
+            QMessageBox::warning(dialog, title, error);
+            return {};
+        }
+    }
+    if (busy.wasCanceled())
+        return {};
+
+    std::atomic<int> done{0}, total{0};
+    std::atomic<bool> stop{false};
+    QObject::connect(&busy, &QProgressDialog::canceled, dialog, [&] {
+        stop = true;
+        engine.cancel();
+    });
+    QTimer tick;
+    QObject::connect(&tick, &QTimer::timeout, &busy, [&] {
+        if (total > 0) {
+            busy.setMaximum(total);
+            busy.setValue(done);
+            busy.setLabelText(total == 1 ? QStringLiteral("Filling in…")
+                                         : QStringLiteral("Filling in, part %1 of %2…")
+                                               .arg(qMin(done + 1, int(total)))
+                                               .arg(int(total)));
+        }
+    });
+    tick.start(100);
+    QElapsedTimer clock;
+    clock.start();
+    QImage result;
+    runAside([&] {
+        result = work(
+            [&engine](const QImage &image, const QImage &mask, QString *why) {
+                return engine.fill(image, mask, why);
+            },
+            [&](int n, int of) {
+                done = n;
+                total = of;
+                return !stop;
+            },
+            &error);
+    });
+    tick.stop();
+    busy.close();
+    if (seconds)
+        *seconds = clock.elapsed() / 1000.0;
+    if (result.isNull() && !stop)
+        QMessageBox::warning(dialog, title, error);
+    return result;
 }
 
 } // namespace
@@ -775,83 +853,252 @@ QImage magicEraser(QWidget *parent, const QImage &picture)
     // of the first Erase, and the second should not pay for it again.
     Pic::Inpaint::Engine engine;
     QObject::connect(erase, &QPushButton::clicked, &dialog, [&] {
-        if (brushwork.strokes.isEmpty() || !haveModel(&dialog))
+        if (brushwork.strokes.isEmpty())
             return;
         const QImage holes = brushwork.rasterise(working.size());
-
-        QProgressDialog busy(QStringLiteral("Loading %1…").arg(m.name),
-                             QStringLiteral("Cancel"), 0, 0, &dialog);
-        busy.setWindowTitle(QStringLiteral("Magic Eraser"));
-        busy.setWindowModality(Qt::WindowModal);
-        busy.setMinimumDuration(0);
-        busy.show();
-        QApplication::processEvents();
-
-        QString error;
-        if (!engine.isLoaded()) {
-            bool loaded = false;
-            runAside([&] { loaded = engine.load(Pic::Inpaint::modelPath(), &error); });
-            if (!loaded) {
-                busy.close();
-                QMessageBox::warning(&dialog, QStringLiteral("Magic Eraser"), error);
-                return;
-            }
-        }
-        if (busy.wasCanceled())
+        double seconds = 0;
+        const QImage result = runModel(
+            &dialog, QStringLiteral("Magic Eraser"),
+            QStringLiteral("Magic Eraser fills in what you brush over"), engine,
+            [&](const Pic::Inpaint::Filler &fill, const std::function<bool(int, int)> &progress,
+                QString *error) {
+                return Pic::Inpaint::erase(working, holes, fill, progress, error);
+            },
+            &seconds);
+        if (result.isNull())
             return;
-
-        std::atomic<int> done{0}, total{0};
-        std::atomic<bool> stop{false};
-        QObject::connect(&busy, &QProgressDialog::canceled, &dialog, [&] {
-            stop = true;
-            engine.cancel();
-        });
-        QTimer tick;
-        QObject::connect(&tick, &QTimer::timeout, &busy, [&] {
-            if (total > 0) {
-                busy.setMaximum(total);
-                busy.setValue(done);
-                busy.setLabelText(total == 1 ? QStringLiteral("Filling in…")
-                                             : QStringLiteral("Filling in, part %1 of %2…")
-                                                   .arg(qMin(done + 1, int(total)))
-                                                   .arg(int(total)));
-            }
-        });
-        tick.start(100);
-        QElapsedTimer clock;
-        clock.start();
-        QImage result;
-        runAside([&] {
-            result = Pic::Inpaint::erase(
-                working, holes,
-                [&engine](const QImage &image, const QImage &mask, QString *why) {
-                    return engine.fill(image, mask, why);
-                },
-                [&](int n, int of) {
-                    done = n;
-                    total = of;
-                    return !stop;
-                },
-                &error);
-        });
-        tick.stop();
-        busy.close();
-        if (result.isNull()) {
-            if (!stop)
-                QMessageBox::warning(&dialog, QStringLiteral("Magic Eraser"), error);
-            return;
-        }
         working = result;
         shown = previewOf(working);
         erased = true;
         brushwork.strokes.clear();
         status->setText(QStringLiteral("Filled in %1 s. Brush again for more, or OK to keep it.")
-                            .arg(clock.elapsed() / 1000.0, 0, 'f', 1));
+                            .arg(seconds, 0, 'f', 1));
         refresh();
     });
 
     if (dialog.exec() != QDialog::Accepted || !erased)
         return {};
+    return working;
+}
+
+// ----------------------------------------------------- §14.48 Magic Expand
+
+QImage magicExpand(QWidget *parent, const QImage &picture, double frameRatio, QMargins *added)
+{
+    if (picture.isNull())
+        return {};
+    QImage working = picture;
+    QMargins total;
+    const auto previewOf = [](const QImage &image) {
+        return image.width() > 1400 || image.height() > 1400
+            ? image.scaled(1400, 1400, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+            : image;
+    };
+    QImage shown = previewOf(working);
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("magicExpandDialog"));
+    dialog.setWindowTitle(QStringLiteral("Magic Expand"));
+    dialog.resize(900, 600);
+    auto *layout = new QHBoxLayout(&dialog);
+
+    auto *preview = new BrushPreview(shown, &dialog);
+    preview->setCursor(Qt::ArrowCursor);
+    layout->addWidget(preview, 1);
+
+    auto *side = new QVBoxLayout;
+    layout->addLayout(side);
+
+    auto *intro = new QLabel(
+        QStringLiteral("Make the picture bigger past its edges. The new strip is made up from "
+                       "what is next to it: sky, walls, grass, water and textures come out "
+                       "well, but it will not invent new things. About a quarter at a time "
+                       "works best; press Expand again for more."),
+        &dialog);
+    intro->setWordWrap(true);
+    intro->setMaximumWidth(260);
+    side->addWidget(intro);
+
+    auto *how = new QGroupBox(QStringLiteral("Grow"), &dialog);
+    auto *howLayout = new QVBoxLayout(how);
+    auto *bySides = new QRadioButton(QStringLiteral("These sides"), how);
+    bySides->setObjectName(QStringLiteral("magicExpandBySides"));
+    bySides->setChecked(true);
+    howLayout->addWidget(bySides);
+    auto *sideGrid = new QGridLayout;
+    const auto sideBox = [&](const QString &label, const QString &name, int row, int column) {
+        auto *box = new QCheckBox(label, how);
+        box->setObjectName(name);
+        sideGrid->addWidget(box, row, column);
+        return box;
+    };
+    QCheckBox *top = sideBox(QStringLiteral("Top"), QStringLiteral("magicExpandTop"), 0, 1);
+    QCheckBox *left = sideBox(QStringLiteral("Left"), QStringLiteral("magicExpandLeft"), 1, 0);
+    QCheckBox *right = sideBox(QStringLiteral("Right"), QStringLiteral("magicExpandRight"), 1, 2);
+    QCheckBox *bottom =
+        sideBox(QStringLiteral("Bottom"), QStringLiteral("magicExpandBottom"), 2, 1);
+    left->setChecked(true);
+    right->setChecked(true);
+    howLayout->addLayout(sideGrid);
+
+    auto *toShape = new QRadioButton(QStringLiteral("To a shape"), how);
+    toShape->setObjectName(QStringLiteral("magicExpandToShape"));
+    howLayout->addWidget(toShape);
+    auto *shape = new QComboBox(how);
+    shape->setObjectName(QStringLiteral("magicExpandShape"));
+    if (frameRatio > 0)
+        shape->addItem(QStringLiteral("The frame's shape"), frameRatio);
+    const struct { const char *label; double ratio; } shapes[] = {
+        {"Square", 1.0},          {"4:3 landscape", 4.0 / 3}, {"3:2 landscape", 1.5},
+        {"16:9 wide", 16.0 / 9}, {"3:4 portrait", 0.75},     {"2:3 portrait", 2.0 / 3},
+        {"9:16 tall", 9.0 / 16},
+    };
+    for (const auto &s : shapes)
+        shape->addItem(QString::fromLatin1(s.label), s.ratio);
+    howLayout->addWidget(shape);
+
+    auto *byRow = new QHBoxLayout;
+    byRow->addWidget(new QLabel(QStringLiteral("By"), how));
+    auto *by = new QSpinBox(how);
+    by->setObjectName(QStringLiteral("magicExpandBy"));
+    by->setRange(5, 50);
+    by->setValue(25);
+    by->setSuffix(QStringLiteral("%"));
+    by->setToolTip(QStringLiteral("How much one press grows the picture, at most"));
+    byRow->addWidget(by);
+    byRow->addStretch();
+    howLayout->addLayout(byRow);
+    side->addWidget(how);
+
+    auto *expand = new QPushButton(QStringLiteral("Expand"), &dialog);
+    expand->setObjectName(QStringLiteral("magicExpandExpand"));
+    expand->setToolTip(QStringLiteral("Grow the picture and fill the new strip in"));
+    side->addWidget(expand);
+
+    auto *again = new QPushButton(QStringLiteral("Start Again"), &dialog);
+    again->setObjectName(QStringLiteral("magicExpandStartAgain"));
+    again->setToolTip(QStringLiteral("Put the picture back as it was when this opened"));
+    again->setEnabled(false);
+    side->addWidget(again);
+
+    auto *status = new QLabel(&dialog);
+    status->setObjectName(QStringLiteral("magicExpandStatus"));
+    status->setWordWrap(true);
+    status->setMaximumWidth(260);
+    const Pic::Inpaint::Model &m = Pic::Inpaint::model();
+    status->setText(QStringLiteral("%1 (%2), on this computer. %3")
+                        .arg(m.name, m.licence,
+                             Pic::Inpaint::isInstalled()
+                                 ? QStringLiteral("Ready.")
+                                 : QStringLiteral("Downloaded on first Expand (%1 MB).")
+                                       .arg(qRound(m.bytes / 1e6))));
+    side->addWidget(status);
+    side->addStretch();
+
+    auto *buttons = okCancel(&dialog);
+    buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
+    side->addWidget(buttons);
+
+    // What one press adds to the picture as it is now.
+    const auto planned = [&]() -> QMargins {
+        const double k = by->value() / 100.0;
+        if (bySides->isChecked()) {
+            const int w = qMax(1, int(std::lround(working.width() * k)));
+            const int h = qMax(1, int(std::lround(working.height() * k)));
+            return QMargins(left->isChecked() ? w : 0, top->isChecked() ? h : 0,
+                            right->isChecked() ? w : 0, bottom->isChecked() ? h : 0);
+        }
+        QMargins full =
+            Pic::Inpaint::marginsForShape(working.size(), shape->currentData().toDouble());
+        // No more than By in one press: the rest is the next press's.
+        const auto cap = [](QMargins m, int most, bool across) {
+            const int now = across ? m.left() + m.right() : m.top() + m.bottom();
+            if (now <= most)
+                return m;
+            const double f = double(most) / now;
+            return across ? QMargins(int(m.left() * f), 0, int(m.right() * f), 0)
+                          : QMargins(0, int(m.top() * f), 0, int(m.bottom() * f));
+        };
+        if (full.left() + full.right() > 0)
+            return cap(full, int(working.width() * k), true);
+        return cap(full, int(working.height() * k), false);
+    };
+
+    // The picture as it is, with the strip about to be added hatched round it.
+    const auto refresh = [&] {
+        const QMargins next = planned();
+        const double s = double(shown.width()) / working.width();
+        const QMargins n(int(next.left() * s), int(next.top() * s), int(next.right() * s),
+                         int(next.bottom() * s));
+        QImage view(shown.width() + n.left() + n.right(), shown.height() + n.top() + n.bottom(),
+                    QImage::Format_ARGB32_Premultiplied);
+        view.fill(QColor(0xd8, 0xdd, 0xe3));
+        {
+            QPainter p(&view);
+            p.fillRect(view.rect(), QBrush(QColor(0xa0, 0xaa, 0xb6), Qt::BDiagPattern));
+            p.drawImage(n.left(), n.top(), shown);
+            if (!next.isNull()) {
+                QPen pen(QColor(0x3d, 0x7a, 0xd6), 2, Qt::DashLine);
+                p.setPen(pen);
+                p.drawRect(QRectF(n.left(), n.top(), shown.width(), shown.height())
+                               .adjusted(1, 1, -1, -1));
+            }
+        }
+        preview->setPreview(view);
+        expand->setEnabled(!next.isNull());
+        again->setEnabled(!total.isNull());
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(!total.isNull());
+        shape->setEnabled(toShape->isChecked());
+        for (QCheckBox *box : {left, top, right, bottom})
+            box->setEnabled(bySides->isChecked());
+        if (toShape->isChecked() && next.isNull() && !total.isNull())
+            status->setText(QStringLiteral("It is that shape now. OK to keep it."));
+    };
+    refresh();
+    for (QCheckBox *box : {left, top, right, bottom})
+        QObject::connect(box, &QCheckBox::toggled, &dialog, refresh);
+    QObject::connect(bySides, &QRadioButton::toggled, &dialog, refresh);
+    QObject::connect(shape, &QComboBox::currentIndexChanged, &dialog, refresh);
+    QObject::connect(by, &QSpinBox::valueChanged, &dialog, refresh);
+    QObject::connect(again, &QPushButton::clicked, &dialog, [&] {
+        working = picture;
+        shown = previewOf(working);
+        total = QMargins();
+        status->setText(QStringLiteral("Back as it was."));
+        refresh();
+    });
+
+    Pic::Inpaint::Engine engine;
+    QObject::connect(expand, &QPushButton::clicked, &dialog, [&] {
+        const QMargins next = planned();
+        if (next.isNull())
+            return;
+        double seconds = 0;
+        const QImage result = runModel(
+            &dialog, QStringLiteral("Magic Expand"),
+            QStringLiteral("Magic Expand makes up the new strip"), engine,
+            [&](const Pic::Inpaint::Filler &fill, const std::function<bool(int, int)> &progress,
+                QString *error) {
+                return Pic::Inpaint::expand(working, next, fill, progress, error);
+            },
+            &seconds);
+        if (result.isNull())
+            return;
+        working = result;
+        shown = previewOf(working);
+        total += next;
+        status->setText(QStringLiteral("Grown to %1 × %2 in %3 s. Expand again for more, or "
+                                       "OK to keep it.")
+                            .arg(working.width())
+                            .arg(working.height())
+                            .arg(seconds, 0, 'f', 1));
+        refresh();
+    });
+
+    if (dialog.exec() != QDialog::Accepted || total.isNull())
+        return {};
+    if (added)
+        *added = total;
     return working;
 }
 

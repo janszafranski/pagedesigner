@@ -105,6 +105,7 @@ void MainWindow::connectPictureActions()
     wire(QStringLiteral("edit.edit-in-cutout"), [this] { editInCutout(); });
     wire(QStringLiteral("edit.edit-in-photo-filters"), [this] { editInPhotoFilters(); });
     wire(QStringLiteral("edit.magic-eraser"), [this] { magicEraser(); });
+    wire(QStringLiteral("edit.magic-expand"), [this] { magicExpand(); });
     wire(QStringLiteral("edit.edit-in-paintcanvas"), [this] { editInPaintCanvas(); });
     wire(QStringLiteral("tools.convert-to.picture"), [this] { convertToPicture(); });
 
@@ -125,6 +126,7 @@ void MainWindow::refreshPictureActions()
     enable(QStringLiteral("edit.edit-in-cutout"), picture);
     enable(QStringLiteral("edit.edit-in-photo-filters"), picture);
     enable(QStringLiteral("edit.magic-eraser"), picture);
+    enable(QStringLiteral("edit.magic-expand"), picture);
     enable(QStringLiteral("edit.edit-in-paintcanvas"), picture);
     enable(QStringLiteral("tools.convert-to.picture"), anything);
 }
@@ -449,20 +451,83 @@ void MainWindow::magicEraser()
 
 bool MainWindow::applyMagicEraser(const QString &objectId, const QImage &erased)
 {
+    return replacePicturePixels(objectId, erased, QStringLiteral("Magic Eraser"), {});
+}
+
+void MainWindow::magicExpand()
+{
+    const QString id = pictureTarget();
+    const PageObject *object = id.isEmpty() ? nullptr : m_publication->object(id);
+    if (!object)
+        return;
+    if (object->type != ObjectType::Picture || object->source.isEmpty()) {
+        showHint(object->type == ObjectType::Picture
+                     ? QStringLiteral("That frame has no picture in it yet.")
+                     : QStringLiteral("Magic Expand works on a photograph, not a placed PDF."));
+        return;
+    }
+    const QImage picture = Doc::pictureBits(m_publication, *object).image;
+    if (picture.isNull()) {
+        showHint(QStringLiteral("Could not read that picture."));
+        return;
+    }
+    const QSizeF frame = object->box.normalized().size();
+    QMargins added;
+    const QImage grown = PictureDialogs::magicExpand(
+        this, picture, frame.height() > 0 ? frame.width() / frame.height() : 0.0, &added);
+    if (grown.isNull())
+        return;
+    if (applyMagicExpand(id, grown, added))
+        showHint(QStringLiteral("Expanded. Edit ▸ Undo puts it back."));
+}
+
+bool MainWindow::applyMagicExpand(const QString &objectId, const QImage &grown,
+                                  const QMargins &added)
+{
     const PageObject *object = m_publication ? m_publication->object(objectId) : nullptr;
-    if (!object || erased.isNull())
+    const QSize was(grown.width() - added.left() - added.right(),
+                    grown.height() - added.top() - added.bottom());
+    if (!object || grown.isNull() || was.isEmpty())
+        return false;
+    // Where the picture is on the page now, and how many points one of its
+    // pixels is. The frame grows by the new strips at that scale, and the
+    // picture is placed so its old pixels land exactly where they were: what
+    // was on the page does not move, and the frame shows what was added.
+    const QRectF frame(QPointF(0, 0), object->box.normalized().size());
+    const QRectF content =
+        Pic::contentRect(frame, Doc::pictureNaturalSize(m_publication, *object), object->picture);
+    const double sx = content.width() / was.width(), sy = content.height() / was.height();
+    const QMarginsF grow(added.left() * sx, added.top() * sy, added.right() * sx,
+                         added.bottom() * sy);
+    return replacePicturePixels(objectId, grown, QStringLiteral("Magic Expand"), [&] {
+        PageObject edited = *m_publication->object(objectId);
+        edited.box = edited.box.normalized().marginsAdded(grow);
+        edited.picture = Pic::keepContent(
+            QRectF(QPointF(0, 0), edited.box.size()), Doc::pictureNaturalSize(m_publication, edited),
+            edited.picture, content.marginsAdded(grow).translated(grow.left(), grow.top()));
+        m_publication->updateObject(edited);
+    });
+}
+
+bool MainWindow::replacePicturePixels(const QString &objectId, const QImage &pixels,
+                                      const QString &undoName, const std::function<void()> &also)
+{
+    const PageObject *object = m_publication ? m_publication->object(objectId) : nullptr;
+    if (!object || pixels.isNull())
         return false;
     if (m_pictureEditDir.isEmpty())
         m_pictureEditDir = QDir::tempPath()
             + QStringLiteral("/pagedesigner-edits-%1").arg(QCoreApplication::applicationPid());
     const QString folder = m_pictureEditDir + QLatin1Char('/') + objectId;
     // A new name every time: the relink below reads the file by its path, and
-    // a second erase written over the first would be served from the decoded
+    // a second edit written over the first would be served from the decoded
     // copy of the first.
     const QString path = folder
-        + QStringLiteral("/magic-eraser-%1.png").arg(QDateTime::currentMSecsSinceEpoch());
-    if (!QDir().mkpath(folder) || !erased.save(path, "PNG")) {
-        showHint(QStringLiteral("Could not write the erased picture out."));
+        + QStringLiteral("/%1-%2.png")
+              .arg(undoName.toLower().replace(QLatin1Char(' '), QLatin1Char('-')))
+              .arg(QDateTime::currentMSecsSinceEpoch());
+    if (!QDir().mkpath(folder) || !pixels.save(path, "PNG")) {
+        showHint(QStringLiteral("Could not write the changed picture out."));
         return false;
     }
     // Relink and then embed, inside one begin()/commit(): the route Edit in
@@ -476,10 +541,13 @@ bool MainWindow::applyMagicEraser(const QString &objectId, const QImage &erased)
     if (!m_publication->relinkPicture(objectId, path, &error)
         || !m_publication->embedPicture(objectId)) {
         m_undo->abandon();
-        showHint(QStringLiteral("Could not put the erased picture in: %1").arg(error));
+        QFile::remove(path);
+        showHint(QStringLiteral("Could not put the changed picture in: %1").arg(error));
         return false;
     }
-    m_undo->commit(QStringLiteral("Magic Eraser"));
+    if (also)
+        also();
+    m_undo->commit(undoName);
     m_undo->breakMerge();
     QFile::remove(path);
     if (m_imagesPanel)
@@ -1338,6 +1406,8 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
         }
         if (label == QLatin1String("Magic Eraser"))
             return button([this] { magicEraser(); });
+        if (label == QLatin1String("Magic Expand"))
+            return button([this] { magicExpand(); });
         if (label == QLatin1String("Cutout"))
             return button([this] { editInCutout(); });
         if (label == QLatin1String("Photo Filters"))

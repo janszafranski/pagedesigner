@@ -3,6 +3,7 @@
 #include "../pic/QrCode.h"
 
 #include <QImage>
+#include <QMargins>
 #include <QString>
 
 class QWidget;
@@ -65,6 +66,16 @@ bool photoFilters(QWidget *parent, Doc::Publication *publication, Doc::UndoStack
  *  cancelled or nothing was erased; MainWindow::applyMagicEraser() puts it in
  *  the publication as one undo step. */
 QImage magicEraser(QWidget *parent, const QImage &picture);
+
+/** §14.48 Magic Expand (JAN-1091): make @a picture bigger past its edges,
+ *  the new strip filled in by the same model as Magic Eraser's. Grow chosen
+ *  sides by a percentage, or grow to a shape — @a frameRatio, the frame's
+ *  width over its height, is offered as one. Expand can be pressed again.
+ *
+ *  Returns the grown picture and, in @a added, how many pixels it gained on
+ *  each side; null when cancelled. MainWindow::applyMagicExpand() puts it in
+ *  and grows the frame. */
+QImage magicExpand(QWidget *parent, const QImage &picture, double frameRatio, QMargins *added);
 
 /** §14.17 QR Code Content:the seven code types, each with its own fields.
  *  @a objectId empty means "a code that has not been made yet": the settings

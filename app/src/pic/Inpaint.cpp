@@ -384,99 +384,274 @@ QVector<QRect> tiles(const QImage &mask, int side)
     return out;
 }
 
+namespace {
+
+/** Fill the holes of @a result inside @a r: the square cut out, scaled to fit
+ *  512 keeping its shape, through the model, and the answer scaled back and
+ *  laid over @a result where @a holes says. @a grow widens the model's hole
+ *  by that many model pixels and softens the rim into what was there, which
+ *  is right for an erased object's shadow; 0 lays the fill over the holes
+ *  and nowhere else, which is right for a picture being added to. */
+bool fillSquare(QImage &result, const QImage &holes, const QRect &r, const Filler &fill,
+                int grow, QString *error)
+{
+    // Down (or up) to fit 512 keeping its shape; what is left of the square
+    // is the picture's own edge pixels carried on, which the model sees as
+    // known and leaves alone.
+    const double scale = double(kSide) / std::max(r.width(), r.height());
+    const int w = std::clamp(int(std::lround(r.width() * scale)), 1, kSide);
+    const int h = std::clamp(int(std::lround(r.height() * scale)), 1, kSide);
+    const QImage crop = result.copy(r).convertToFormat(QImage::Format_RGB888);
+    const QImage small = crop.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    QImage in(kSide, kSide, QImage::Format_RGB888);
+    for (int y = 0; y < kSide; ++y) {
+        const uchar *src = small.constScanLine(std::min(y, h - 1));
+        uchar *dst = in.scanLine(y);
+        std::copy(src, src + 3 * w, dst);
+        for (int x = w; x < kSide; ++x)
+            std::copy(src + 3 * (w - 1), src + 3 * w, dst + 3 * x);
+    }
+    QImage modelHoles(kSide, kSide, QImage::Format_Grayscale8);
+    modelHoles.fill(0);
+    {
+        const QImage cut = holes.copy(r).scaled(w, h, Qt::IgnoreAspectRatio,
+                                                Qt::SmoothTransformation);
+        for (int y = 0; y < h; ++y) {
+            const uchar *src = cut.constScanLine(y);
+            uchar *dst = modelHoles.scanLine(y);
+            for (int x = 0; x < w; ++x)
+                dst[x] = src[x] ? 255 : 0;
+        }
+    }
+    dilate(modelHoles, grow);
+
+    QString why;
+    const QImage filled = fill(in, modelHoles, &why);
+    if (filled.isNull() || filled.size() != QSize(kSide, kSide)) {
+        if (error)
+            *error = why.isEmpty() ? QStringLiteral("The model gave nothing back.") : why;
+        return false;
+    }
+
+    // Back to the square's own size, and laid over the picture where the
+    // model was told to fill, softened at the rim so no seam shows.
+    const QImage back = filled.copy(0, 0, w, h)
+                            .scaled(r.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                            .convertToFormat(QImage::Format_RGB888);
+    QImage weight = modelHoles.copy(0, 0, w, h)
+                        .scaled(r.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    for (int y = 0; y < weight.height(); ++y) {
+        uchar *p = weight.scanLine(y);
+        const uchar *b = holes.constScanLine(r.top() + y) + r.left();
+        for (int x = 0; x < weight.width(); ++x)
+            p[x] = b[x] ? 255 : (grow > 0 ? p[x] : 0);
+    }
+    for (int y = 0; y < r.height(); ++y) {
+        QRgb *dst = reinterpret_cast<QRgb *>(result.scanLine(r.top() + y)) + r.left();
+        const uchar *src = back.constScanLine(y);
+        const uchar *a = weight.constScanLine(y);
+        for (int x = 0; x < r.width(); ++x) {
+            const int k = a[x];
+            if (!k)
+                continue;
+            const QRgb was = dst[x];
+            const auto mix = [k](int from, int to) { return (from * (255 - k) + to * k) / 255; };
+            dst[x] = qRgba(mix(qRed(was), src[3 * x]), mix(qGreen(was), src[3 * x + 1]),
+                           mix(qBlue(was), src[3 * x + 2]), qAlpha(was));
+        }
+    }
+    return true;
+}
+
+QImage failWith(QString *error, const QString &why)
+{
+    if (error)
+        *error = why;
+    return QImage();
+}
+
+} // namespace
+
 QImage erase(const QImage &image, const QImage &mask, const Filler &fill,
              const std::function<bool(int, int)> &progress, QString *error)
 {
-    const auto fail = [error](const QString &why) {
-        if (error)
-            *error = why;
-        return QImage();
-    };
     if (image.isNull() || mask.size() != image.size())
-        return fail(QStringLiteral("The brushwork does not match the picture."));
+        return failWith(error, QStringLiteral("The brushwork does not match the picture."));
 
     const QImage holes = binary(mask);
     const QVector<QRect> squares = tiles(holes, kSide);
     if (squares.isEmpty())
-        return fail(QStringLiteral("Brush over what you want to remove first."));
+        return failWith(error, QStringLiteral("Brush over what you want to remove first."));
 
     QImage result = image.convertToFormat(image.hasAlphaChannel() ? QImage::Format_ARGB32
                                                                   : QImage::Format_RGB32);
     for (int n = 0; n < squares.size(); ++n) {
         if (progress && !progress(n, squares.size()))
-            return fail(QStringLiteral("Cancelled."));
-        const QRect r = squares.at(n);
-
-        // Down (or up) to fit 512 keeping its shape; what is left of the
-        // square is the picture's own edge pixels carried on, which the model
-        // sees as known and leaves alone.
-        const double scale = double(kSide) / std::max(r.width(), r.height());
-        const int w = std::clamp(int(std::lround(r.width() * scale)), 1, kSide);
-        const int h = std::clamp(int(std::lround(r.height() * scale)), 1, kSide);
-        const QImage crop = result.copy(r).convertToFormat(QImage::Format_RGB888);
-        const QImage small = crop.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        QImage in(kSide, kSide, QImage::Format_RGB888);
-        for (int y = 0; y < kSide; ++y) {
-            const uchar *src = small.constScanLine(std::min(y, h - 1));
-            uchar *dst = in.scanLine(y);
-            std::copy(src, src + 3 * w, dst);
-            for (int x = w; x < kSide; ++x)
-                std::copy(src + 3 * (w - 1), src + 3 * w, dst + 3 * x);
-        }
-        QImage modelHoles(kSide, kSide, QImage::Format_Grayscale8);
-        modelHoles.fill(0);
-        {
-            const QImage cut = holes.copy(r).scaled(w, h, Qt::IgnoreAspectRatio,
-                                                    Qt::SmoothTransformation);
-            for (int y = 0; y < h; ++y) {
-                const uchar *src = cut.constScanLine(y);
-                uchar *dst = modelHoles.scanLine(y);
-                for (int x = 0; x < w; ++x)
-                    dst[x] = src[x] ? 255 : 0;
-            }
-        }
+            return failWith(error, QStringLiteral("Cancelled."));
         // A little more than was brushed, so an edge or a shadow the brush
         // only grazed goes too.
-        dilate(modelHoles, 3);
-
-        QString why;
-        const QImage filled = fill(in, modelHoles, &why);
-        if (filled.isNull() || filled.size() != QSize(kSide, kSide))
-            return fail(why.isEmpty() ? QStringLiteral("The model gave nothing back.") : why);
-
-        // Back to the square's own size, and laid over the picture where the
-        // model was told to fill, softened at the rim so no seam shows.
-        const QImage back = filled.copy(0, 0, w, h)
-                                .scaled(r.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-                                .convertToFormat(QImage::Format_RGB888);
-        QImage weight = modelHoles.copy(0, 0, w, h)
-                            .scaled(r.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        for (int y = 0; y < weight.height(); ++y) {
-            uchar *p = weight.scanLine(y);
-            const uchar *b = holes.constScanLine(r.top() + y) + r.left();
-            for (int x = 0; x < weight.width(); ++x)
-                p[x] = b[x] ? 255 : p[x];
-        }
-        for (int y = 0; y < r.height(); ++y) {
-            QRgb *dst = reinterpret_cast<QRgb *>(result.scanLine(r.top() + y)) + r.left();
-            const uchar *src = back.constScanLine(y);
-            const uchar *a = weight.constScanLine(y);
-            for (int x = 0; x < r.width(); ++x) {
-                const int k = a[x];
-                if (!k)
-                    continue;
-                const QRgb was = dst[x];
-                const auto mix = [k](int from, int to) { return (from * (255 - k) + to * k) / 255; };
-                dst[x] = qRgba(mix(qRed(was), src[3 * x]), mix(qGreen(was), src[3 * x + 1]),
-                               mix(qBlue(was), src[3 * x + 2]), qAlpha(was));
-            }
-        }
+        if (!fillSquare(result, holes, squares.at(n), fill, 3, error))
+            return QImage();
     }
     if (progress)
         progress(squares.size(), squares.size());
     if (error)
         error->clear();
     return result.convertToFormat(image.format());
+}
+
+// ------------------------------------------------------------ Magic Expand
+
+QMargins marginsForShape(const QSize &size, double ratio, Qt::Alignment anchor)
+{
+    if (size.isEmpty() || ratio <= 0)
+        return {};
+    const double now = double(size.width()) / size.height();
+    QMargins m;
+    if (ratio > now * 1.001) {
+        const int add = int(std::lround(size.height() * ratio)) - size.width();
+        const Qt::Alignment h = anchor & Qt::AlignHorizontal_Mask;
+        if (h == Qt::AlignLeft)
+            m.setRight(add);
+        else if (h == Qt::AlignRight)
+            m.setLeft(add);
+        else {
+            m.setLeft(add / 2);
+            m.setRight(add - add / 2);
+        }
+    } else if (ratio < now / 1.001) {
+        const int add = int(std::lround(size.width() / ratio)) - size.height();
+        const Qt::Alignment v = anchor & Qt::AlignVertical_Mask;
+        if (v == Qt::AlignTop)
+            m.setBottom(add);
+        else if (v == Qt::AlignBottom)
+            m.setTop(add);
+        else {
+            m.setTop(add / 2);
+            m.setBottom(add - add / 2);
+        }
+    }
+    return m;
+}
+
+QVector<ExpandTile> expandTiles(const QSize &grown, const QMargins &added, int side)
+{
+    QVector<ExpandTile> out;
+    if (grown.isEmpty())
+        return out;
+    // Squares along each new strip, its outer edge flush with the picture's,
+    // each twice as deep as the strip so the model has as much picture to
+    // go on as it has to make up, and overlapping a quarter. Each keeps only
+    // up to the middle of its overlap with the next: the model is at its
+    // worst where the hole runs into a corner of the square, and the next
+    // square does that part again with the first one's fill to go on.
+    const auto along = [&](int depth, int length, int across, auto place) {
+        if (depth <= 0)
+            return;
+        const int e = std::min(across, std::max(side, 2 * depth));
+        const int len = std::min(length, e);
+        const int n = len >= length ? 1 : 1 + int(std::ceil((length - len) / (0.75 * len)));
+        const auto at = [&](int i) {
+            return n == 1 ? 0 : int(std::lround(double(length - len) * i / (n - 1)));
+        };
+        const auto middle = [&](int i) {  // of the overlap between i and i + 1
+            return i < 0 ? 0 : i + 1 < n ? (at(i + 1) + at(i) + len) / 2 : length;
+        };
+        for (int i = 0; i < n; ++i)
+            out << ExpandTile{place(at(i), len, e),
+                              place(middle(i - 1), middle(i) - middle(i - 1), e)};
+    };
+    const int W = grown.width(), H = grown.height();
+    along(added.top(), W, H, [](int at, int len, int e) { return QRect(at, 0, len, e); });
+    along(added.bottom(), W, H, [H](int at, int len, int e) { return QRect(at, H - e, len, e); });
+    along(added.left(), H, W, [](int at, int len, int e) { return QRect(0, at, e, len); });
+    along(added.right(), H, W, [W](int at, int len, int e) { return QRect(W - e, at, e, len); });
+    return out;
+}
+
+QImage expand(const QImage &image, const QMargins &asked, const Filler &fill,
+              const std::function<bool(int, int)> &progress, QString *error)
+{
+    if (image.isNull())
+        return failWith(error, QStringLiteral("There is no picture to expand."));
+    if (asked.left() < 0 || asked.top() < 0 || asked.right() < 0 || asked.bottom() < 0
+        || asked.isNull())
+        return failWith(error, QStringLiteral("Choose a side to grow, or a shape."));
+
+    // Beyond each new strip, a band of pixels the model is told it knows:
+    // the picture's own edge, mirrored, so that the strip lies between two
+    // edges it can join rather than running out into nothing — far from
+    // anything known, the model's colours drift toward grey. The band is cut
+    // off at the end; only the strip is kept.
+    const auto band = [](int m) { return m > 0 ? std::max(16, m / 4) : 0; };
+    const QMargins added(asked.left() + band(asked.left()), asked.top() + band(asked.top()),
+                         asked.right() + band(asked.right()),
+                         asked.bottom() + band(asked.bottom()));
+    const QSize grown(image.width() + added.left() + added.right(),
+                      image.height() + added.top() + added.bottom());
+    const QRect old(QPoint(added.left(), added.top()), image.size());
+
+    // Where a pixel of the grown picture comes from along one axis: the
+    // picture, the band (the picture's edge again, going inward as the band
+    // goes outward), or -1 for the strip to be made up.
+    const auto source = [](int u, int size, int before, int after) {
+        if (u >= 0 && u < size)
+            return u;
+        if (u < 0)
+            return -u <= before ? -1 : std::min(-u - before - 1, size - 1);
+        const int t = u - size + 1;
+        return t <= after ? -1 : std::max(size - 1 - (t - after - 1), 0);
+    };
+    const QImage src = image.convertToFormat(image.hasAlphaChannel() ? QImage::Format_ARGB32
+                                                                     : QImage::Format_RGB32);
+    QImage result(grown, src.format());
+    QImage holes(grown, QImage::Format_Grayscale8);
+    for (int y = 0; y < grown.height(); ++y) {
+        const int sy = source(y - old.top(), src.height(), asked.top(), asked.bottom());
+        const QRgb *from = reinterpret_cast<const QRgb *>(
+            src.constScanLine(sy < 0 ? std::clamp(y - old.top(), 0, src.height() - 1) : sy));
+        QRgb *to = reinterpret_cast<QRgb *>(result.scanLine(y));
+        uchar *hole = holes.scanLine(y);
+        for (int x = 0; x < grown.width(); ++x) {
+            const int sx = source(x - old.left(), src.width(), asked.left(), asked.right());
+            to[x] = from[sx < 0 ? std::clamp(x - old.left(), 0, src.width() - 1) : sx];
+            hole[x] = sx < 0 || sy < 0 ? 255 : 0;
+        }
+    }
+
+    const QVector<ExpandTile> squares = expandTiles(grown, added, kSide);
+    for (int n = 0; n < squares.size(); ++n) {
+        if (progress && !progress(n, squares.size()))
+            return failWith(error, QStringLiteral("Cancelled."));
+        const ExpandTile &t = squares.at(n);
+        // A square along one strip can find its part of another strip
+        // already filled, by the square that ran along that one; the model
+        // is not asked to fill nothing.
+        bool any = false;
+        for (int y = t.square.top(); y <= t.square.bottom() && !any; ++y) {
+            const uchar *h = holes.constScanLine(y) + t.square.left();
+            any = std::any_of(h, h + t.square.width(), [](uchar v) { return v != 0; });
+        }
+        if (any && !fillSquare(result, holes, t.square, fill, 0, error))
+            return QImage();
+        // What is kept is picture now: the next square along sees it and
+        // carries on from it.
+        for (int y = t.keep.top(); y <= t.keep.bottom(); ++y)
+            std::fill_n(holes.scanLine(y) + t.keep.left(), t.keep.width(), uchar(0));
+    }
+    if (progress)
+        progress(squares.size(), squares.size());
+    if (error)
+        error->clear();
+    // The same pixels to the inch, so the picture's old part comes out the
+    // same size as it was.
+    result.setDotsPerMeterX(image.dotsPerMeterX());
+    result.setDotsPerMeterY(image.dotsPerMeterY());
+    return result
+        .copy(added.left() - asked.left(), added.top() - asked.top(),
+              image.width() + asked.left() + asked.right(),
+              image.height() + asked.top() + asked.bottom())
+        .convertToFormat(image.format());
 }
 
 // ------------------------------------------------------------------- Engine
