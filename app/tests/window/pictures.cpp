@@ -4,6 +4,7 @@
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
 
+#include <QCryptographicHash>
 #include <QDropEvent>
 #include <QFile>
 #include <QMimeData>
@@ -1141,6 +1142,159 @@ void PictureDialogRow::aPictureEditedElsewhereComesBackAsOneUndoEntry()
                                      true));
     QCOMPARE(w.undoStack()->count(), 1);
     QVERIFY(w.publication()->toJson() == unchanged);
+}
+
+// Magic Eraser (JAN-1090)
+class MagicEraserRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void magicEraserIsOnTheMenuAndTheBarAndBrushesBeforeItErases();
+    void anErasedPictureIsOneUndoEntryAndLeavesTheFileAlone();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(MagicEraserRow, "pictures/MagicEraserRow", 1365, 2);
+
+void MagicEraserRow::magicEraserIsOnTheMenuAndTheBarAndBrushesBeforeItErases()
+{
+    const QString action = QStringLiteral("edit.magic-eraser");
+    const QString path = testPicture(QStringLiteral("eraser-menu.png"), 300, 200);
+    QVERIFY(!path.isEmpty());
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY2(w.action(action), "Edit ▸ Magic Eraser… is in the specification");
+    QVERIFY(w.isImplemented(action));
+    QVERIFY2(!w.action(action)->isEnabled(), "Magic Eraser needs a picture selected");
+
+    const QString id = scene.picture(path, QRectF(100, 100, 180, 120));
+    QVERIFY(!id.isEmpty());
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    QVERIFY(w.action(action)->isEnabled());
+    QVERIFY2(w.findChild<QToolButton *>(QStringLiteral("context:Magic Eraser")),
+             "§9.17 has no Magic Eraser button");
+    QVERIFY2(w.findChild<QToolButton *>(QStringLiteral("context:Spot Repair")),
+             "Spot Repair stays beside it");
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    // Erase is nothing to do until something is brushed, and Clear takes the
+    // brushwork away again. Cancel leaves the publication as it was.
+    bool opened = false;
+    QTimer::singleShot(0, &w, [&] {
+        QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("magicEraserDialog"));
+        QVERIFY(dialog);
+        auto *erase = dialog->findChild<QPushButton *>(QStringLiteral("magicEraserErase"));
+        auto *clear = dialog->findChild<QPushButton *>(QStringLiteral("magicEraserClear"));
+        auto *again = dialog->findChild<QPushButton *>(QStringLiteral("magicEraserStartAgain"));
+        auto *status = dialog->findChild<QLabel *>(QStringLiteral("magicEraserStatus"));
+        QWidget *preview = dialog->findChild<QWidget *>(QStringLiteral("brushPreview"));
+        QVERIFY(erase && clear && again && status && preview);
+        QVERIFY2(status->text().contains(QStringLiteral("LaMa")),
+                 "the dialog says which model fills in");
+        QVERIFY(!erase->isEnabled());
+        QVERIFY(!again->isEnabled());
+        QVERIFY(QTest::qWaitForWindowExposed(dialog));
+        const QPoint centre = preview->rect().center();
+        QTest::mousePress(preview, Qt::LeftButton, {}, centre);
+        QMouseEvent move(QEvent::MouseMove, QPointF(centre + QPoint(20, 5)),
+                         preview->mapToGlobal(QPointF(centre + QPoint(20, 5))), Qt::NoButton,
+                         Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(preview, &move);
+        QTest::mouseRelease(preview, Qt::LeftButton, {}, centre + QPoint(20, 5));
+        QVERIFY2(erase->isEnabled(), "a stroke is something to erase");
+        clear->click();
+        QVERIFY(!erase->isEnabled());
+        opened = true;
+        dialog->reject();
+    });
+    w.action(action)->trigger();
+    QApplication::processEvents();
+    QVERIFY(opened);
+    QCOMPARE(w.undoStack()->count(), 0);
+    QVERIFY(w.publication()->toJson() == before);
+}
+
+void MagicEraserRow::anErasedPictureIsOneUndoEntryAndLeavesTheFileAlone()
+{
+    // Driven at applyMagicEraser(), as Edit in PAINTcanvas is driven at
+    // reimportEditedPicture(): the dialog is modal and its model is 208 MB.
+    // tst_pictures fills a real hole with the real model where it is present.
+    const QString path = testPicture(QStringLiteral("eraser-linked.png"), 240, 160);
+    QVERIFY(!path.isEmpty());
+    const auto sha = [](const QString &file) {
+        QFile f(file);
+        return f.open(QIODevice::ReadOnly)
+            ? QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256)
+            : QByteArray();
+    };
+    const QByteArray original = sha(path);
+    QVERIFY(!original.isEmpty());
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString id = scene.picture(path, QRectF(100, 100, 180, 120));
+    QVERIFY(!id.isEmpty());
+    QVERIFY(!w.publication()->object(id)->picture.isEmbedded());
+    {
+        PageObject edited = *w.publication()->object(id);
+        edited.picture.zoom = 1.3;
+        edited.picture.pan = QPointF(4, -3);
+        edited.picture.filters.filters.append(Pic::Filter::make(Pic::FilterKind::Greyscale));
+        w.publication()->updateObject(edited);
+    }
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    QImage erased = Doc::pictureBits(w.publication(), *w.publication()->object(id)).image;
+    QCOMPARE(erased.size(), QSize(240, 160));
+    erased = erased.convertToFormat(QImage::Format_ARGB32);
+    for (int y = 40; y < 80; ++y)
+        for (int x = 60; x < 120; ++x)
+            erased.setPixel(x, y, qRgb(10, 200, 30));
+
+    QVERIFY(w.applyMagicEraser(id, erased));
+    QCOMPARE(w.undoStack()->count(), 1);
+    QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Magic Eraser"));
+    const PageObject *after = w.publication()->object(id);
+    QVERIFY(after);
+    QVERIFY2(after->picture.isEmbedded(), "the erased pixels travel in the publication");
+    QVERIFY2(after->source.startsWith(QStringLiteral("asset:")), qPrintable(after->source));
+    QCOMPARE(after->picture.pixelWidth, 240);
+    QCOMPARE(after->picture.pixelHeight, 160);
+    QCOMPARE(after->picture.zoom, 1.3);
+    QCOMPARE(after->picture.pan, QPointF(4, -3));
+    QCOMPARE(after->picture.filters.filters.size(), 1);
+    QCOMPARE(after->box, w.publication()->object(id)->box);
+    const QImage now = Doc::pictureBits(w.publication(), *after).image;
+    QCOMPARE(QColor(now.pixel(90, 60)), QColor(10, 200, 30));
+    QCOMPARE(QColor(now.pixel(10, 10)), QColor(erased.pixel(10, 10)));
+    QVERIFY2(sha(path) == original, "the linked original on disk must not be written over");
+
+    const QJsonObject done = w.publication()->toJson();
+    w.undoStack()->undo();
+    QVERIFY(w.publication()->toJson() == before);
+    QVERIFY(!w.publication()->object(id)->picture.isEmbedded());
+    w.undoStack()->redo();
+    QVERIFY(w.publication()->toJson() == done);
+
+    // Saved and opened again, the erased picture is still the erased one.
+    const QString file = m_dir.filePath(QStringLiteral("erased.pagc"));
+    QString error;
+    QVERIFY2(Doc::PagcFile::write(file, w.publication(), &error), qPrintable(error));
+    MainWindow reopened;
+    reopened.show();
+    QVERIFY2(reopened.openFile(file), qPrintable(reopened.hintText()));
+    const PageObject *read = reopened.publication()->object(id);
+    QVERIFY(read);
+    const QImage back = Doc::pictureBits(reopened.publication(), *read).image;
+    QCOMPARE(QColor(back.pixel(90, 60)), QColor(10, 200, 30));
 }
 
 // Create with AI, by both routes

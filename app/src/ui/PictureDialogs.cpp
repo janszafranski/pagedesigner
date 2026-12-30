@@ -3,14 +3,19 @@
 #include "../doc/Publication.h"
 #include "../doc/UndoStack.h"
 #include "../pic/AiImage.h"
+#include "../pic/Inpaint.h"
 #include "../pic/PictureLibrary.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -25,14 +30,19 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QThread>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <atomic>
 
 namespace PictureDialogs {
 
@@ -562,6 +572,287 @@ bool cutout(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo
         return false;
     refresh();
     return commit(publication, undo, objectId, settings, QStringLiteral("Cutout"));
+}
+
+// ------------------------------------------------------ §14.47 Magic Eraser
+
+namespace {
+
+/** Run @a work on a worker thread and keep this one's events going until it
+ *  is done, showing @a dialog's progress. A filled square takes seconds on a
+ *  CPU, and a window that does not repaint for that long reads as hung. */
+void runAside(const std::function<void()> &work)
+{
+    QEventLoop loop;
+    QThread *thread = QThread::create(work);
+    QObject::connect(thread, &QThread::finished, &loop, &QEventLoop::quit);
+    thread->start();
+    loop.exec();
+    thread->wait();
+    delete thread;
+}
+
+/** The model on disk, fetching it first if this is the first use — after
+ *  saying how big it is and what its terms are. False when there is no model
+ *  to use, having said why. */
+bool haveModel(QWidget *parent)
+{
+    QString why;
+    if (!Pic::Inpaint::isSupported(&why)) {
+        QMessageBox::information(parent, QStringLiteral("Magic Eraser"), why);
+        return false;
+    }
+    if (Pic::Inpaint::isInstalled())
+        return true;
+    const Pic::Inpaint::Model &m = Pic::Inpaint::model();
+    if (QMessageBox::question(
+            parent, QStringLiteral("Magic Eraser"),
+            QStringLiteral("Magic Eraser fills in what you brush over with %1, a picture "
+                           "model that runs on this computer. It is free (%2 licence) and "
+                           "needs downloading once: <b>%3 MB</b> from Hugging Face.<br><br>"
+                           "It is kept in %4 with its licence beside it, and after that "
+                           "Magic Eraser works without the internet.<br><br>Download it now?")
+                .arg(m.name, m.licence)
+                .arg(qRound(m.bytes / 1e6))
+                .arg(QDir::toNativeSeparators(Pic::Inpaint::modelDirectory())))
+        != QMessageBox::Yes)
+        return false;
+
+    QProgressDialog fetching(QStringLiteral("Downloading %1…").arg(m.name),
+                             QStringLiteral("Cancel"), 0, 1000, parent);
+    fetching.setWindowTitle(QStringLiteral("Magic Eraser"));
+    fetching.setWindowModality(Qt::WindowModal);
+    fetching.setMinimumDuration(0);
+    fetching.setValue(0);
+    QString error;
+    const bool ok = Pic::Inpaint::download(
+        [&](qint64 got, qint64 total) {
+            if (total <= 0)
+                total = m.bytes;
+            fetching.setValue(int(1000 * got / qMax<qint64>(1, total)));
+            fetching.setLabelText(QStringLiteral("Downloading %1… %2 of %3 MB")
+                                      .arg(m.name)
+                                      .arg(qRound(got / 1e6))
+                                      .arg(qRound(total / 1e6)));
+            return !fetching.wasCanceled();
+        },
+        &error);
+    fetching.close();
+    if (!ok && !fetching.wasCanceled())
+        QMessageBox::warning(parent, QStringLiteral("Magic Eraser"), error);
+    return ok;
+}
+
+} // namespace
+
+QImage magicEraser(QWidget *parent, const QImage &picture)
+{
+    if (picture.isNull())
+        return {};
+
+    // What is being erased: the picture at its own size, changed by each
+    // Erase. The preview is a copy no bigger than the screen needs, because
+    // drawing a 24-megapixel photograph on every brush dab is not interactive.
+    QImage working = picture;
+    const auto previewOf = [](const QImage &image) {
+        return image.width() > 1400 || image.height() > 1400
+            ? image.scaled(1400, 1400, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+            : image;
+    };
+    QImage shown = previewOf(working);
+    bool erased = false;
+
+    Pic::Mask brushwork;
+    brushwork.emptyIsEverywhere = false;
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("magicEraserDialog"));
+    dialog.setWindowTitle(QStringLiteral("Magic Eraser"));
+    dialog.resize(900, 600);
+    auto *layout = new QHBoxLayout(&dialog);
+
+    auto *preview = new BrushPreview(shown, &dialog);
+    layout->addWidget(preview, 1);
+
+    auto *side = new QVBoxLayout;
+    layout->addLayout(side);
+
+    auto *intro = new QLabel(QStringLiteral("Brush over what you want gone, then Erase. "
+                                            "It is filled in from what is round it."),
+                             &dialog);
+    intro->setWordWrap(true);
+    intro->setMaximumWidth(240);
+    side->addWidget(intro);
+
+    auto *brushes = new QGroupBox(QStringLiteral("Brush"), &dialog);
+    auto *brushLayout = new QVBoxLayout(brushes);
+    auto *size = new QSlider(Qt::Horizontal, brushes);
+    size->setObjectName(QStringLiteral("magicEraserBrushSize"));
+    size->setRange(1, 40);
+    size->setValue(5);
+    size->setToolTip(QStringLiteral("How wide the brush is"));
+    brushLayout->addWidget(new QLabel(QStringLiteral("Size"), brushes));
+    brushLayout->addWidget(size);
+    auto *rubOut = new QCheckBox(QStringLiteral("Rub out brushwork"), brushes);
+    rubOut->setObjectName(QStringLiteral("magicEraserRubOut"));
+    rubOut->setToolTip(QStringLiteral("Take back part of what you brushed"));
+    brushLayout->addWidget(rubOut);
+    auto *clear = new QPushButton(QStringLiteral("Clear the brushwork"), brushes);
+    clear->setObjectName(QStringLiteral("magicEraserClear"));
+    brushLayout->addWidget(clear);
+    side->addWidget(brushes);
+
+    auto *erase = new QPushButton(QStringLiteral("Erase"), &dialog);
+    erase->setObjectName(QStringLiteral("magicEraserErase"));
+    erase->setToolTip(QStringLiteral("Fill in what you brushed over"));
+    erase->setEnabled(false);
+    side->addWidget(erase);
+
+    auto *again = new QPushButton(QStringLiteral("Start Again"), &dialog);
+    again->setObjectName(QStringLiteral("magicEraserStartAgain"));
+    again->setToolTip(QStringLiteral("Put the picture back as it was when this opened"));
+    again->setEnabled(false);
+    side->addWidget(again);
+
+    auto *status = new QLabel(&dialog);
+    status->setObjectName(QStringLiteral("magicEraserStatus"));
+    status->setWordWrap(true);
+    status->setMaximumWidth(240);
+    const Pic::Inpaint::Model &m = Pic::Inpaint::model();
+    status->setText(QStringLiteral("%1 (%2), on this computer. %3")
+                        .arg(m.name, m.licence,
+                             Pic::Inpaint::isInstalled()
+                                 ? QStringLiteral("Ready.")
+                                 : QStringLiteral("Downloaded on first Erase (%1 MB).")
+                                       .arg(qRound(m.bytes / 1e6))));
+    side->addWidget(status);
+    side->addStretch();
+
+    auto *buttons = okCancel(&dialog);
+    buttons->button(QDialogButtonBox::Ok)->setEnabled(false);
+    side->addWidget(buttons);
+
+    // The brushwork shows as a red wash over the picture, which is what it is:
+    // the part about to be replaced.
+    const auto refresh = [&] {
+        QImage view = shown.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        if (!brushwork.strokes.isEmpty()) {
+            const QImage wash = brushwork.rasterise(view.size());
+            QImage red(view.size(), QImage::Format_ARGB32_Premultiplied);
+            red.fill(QColor(230, 40, 40));
+            red.setAlphaChannel(wash);
+            QPainter p(&view);
+            p.setOpacity(0.55);
+            p.drawImage(0, 0, red);
+        }
+        preview->setPreview(view);
+        erase->setEnabled(!brushwork.strokes.isEmpty());
+        again->setEnabled(erased);
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(erased);
+    };
+    const auto armBrush = [&] { preview->setBrush(size->value() / 200.0, !rubOut->isChecked()); };
+    preview->setTarget(&brushwork);
+    preview->onStroke = refresh;
+    armBrush();
+    refresh();
+
+    QObject::connect(size, &QSlider::valueChanged, &dialog, armBrush);
+    QObject::connect(rubOut, &QCheckBox::toggled, &dialog, armBrush);
+    QObject::connect(clear, &QPushButton::clicked, &dialog, [&] {
+        brushwork.strokes.clear();
+        refresh();
+    });
+    QObject::connect(again, &QPushButton::clicked, &dialog, [&] {
+        working = picture;
+        shown = previewOf(working);
+        erased = false;
+        brushwork.strokes.clear();
+        status->setText(QStringLiteral("Back as it was."));
+        refresh();
+    });
+
+    // One model for as long as the dialog is open: loading it is the slow part
+    // of the first Erase, and the second should not pay for it again.
+    Pic::Inpaint::Engine engine;
+    QObject::connect(erase, &QPushButton::clicked, &dialog, [&] {
+        if (brushwork.strokes.isEmpty() || !haveModel(&dialog))
+            return;
+        const QImage holes = brushwork.rasterise(working.size());
+
+        QProgressDialog busy(QStringLiteral("Loading %1…").arg(m.name),
+                             QStringLiteral("Cancel"), 0, 0, &dialog);
+        busy.setWindowTitle(QStringLiteral("Magic Eraser"));
+        busy.setWindowModality(Qt::WindowModal);
+        busy.setMinimumDuration(0);
+        busy.show();
+        QApplication::processEvents();
+
+        QString error;
+        if (!engine.isLoaded()) {
+            bool loaded = false;
+            runAside([&] { loaded = engine.load(Pic::Inpaint::modelPath(), &error); });
+            if (!loaded) {
+                busy.close();
+                QMessageBox::warning(&dialog, QStringLiteral("Magic Eraser"), error);
+                return;
+            }
+        }
+        if (busy.wasCanceled())
+            return;
+
+        std::atomic<int> done{0}, total{0};
+        std::atomic<bool> stop{false};
+        QObject::connect(&busy, &QProgressDialog::canceled, &dialog, [&] {
+            stop = true;
+            engine.cancel();
+        });
+        QTimer tick;
+        QObject::connect(&tick, &QTimer::timeout, &busy, [&] {
+            if (total > 0) {
+                busy.setMaximum(total);
+                busy.setValue(done);
+                busy.setLabelText(total == 1 ? QStringLiteral("Filling in…")
+                                             : QStringLiteral("Filling in, part %1 of %2…")
+                                                   .arg(qMin(done + 1, int(total)))
+                                                   .arg(int(total)));
+            }
+        });
+        tick.start(100);
+        QElapsedTimer clock;
+        clock.start();
+        QImage result;
+        runAside([&] {
+            result = Pic::Inpaint::erase(
+                working, holes,
+                [&engine](const QImage &image, const QImage &mask, QString *why) {
+                    return engine.fill(image, mask, why);
+                },
+                [&](int n, int of) {
+                    done = n;
+                    total = of;
+                    return !stop;
+                },
+                &error);
+        });
+        tick.stop();
+        busy.close();
+        if (result.isNull()) {
+            if (!stop)
+                QMessageBox::warning(&dialog, QStringLiteral("Magic Eraser"), error);
+            return;
+        }
+        working = result;
+        shown = previewOf(working);
+        erased = true;
+        brushwork.strokes.clear();
+        status->setText(QStringLiteral("Filled in %1 s. Brush again for more, or OK to keep it.")
+                            .arg(clock.elapsed() / 1000.0, 0, 'f', 1));
+        refresh();
+    });
+
+    if (dialog.exec() != QDialog::Accepted || !erased)
+        return {};
+    return working;
 }
 
 // ----------------------------------------------------- §14.16 Photo Filters

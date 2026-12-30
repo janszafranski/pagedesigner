@@ -297,6 +297,7 @@
   {"name": "pic-auto-contrast", "category": "pic", "label": "Auto Contrast", "hint": "Stretch the picture's tones so the darkest goes black and the lightest white."},
   {"name": "pic-red-eye", "category": "pic", "label": "Red-eye", "hint": "Take the red out of the eyes."},
   {"name": "pic-spot-repair", "category": "pic", "label": "Spot Repair", "hint": "Paint out a blemish."},
+  {"name": "pic-magic-eraser", "category": "pic", "label": "Magic Eraser", "hint": "Brush over something in the photo and have it filled in."},
   {"name": "pic-autoflow-pictures", "category": "pic", "label": "AutoFlow Pictures", "hint": "Fill a run of empty frames with pictures in order."},
   {"name": "pic-save-as-frame-shape", "category": "pic", "label": "Save as Frame Shape", "hint": "Keep this outline as a reusable picture-frame shape."},
   {"name": "pic-export-as-picture", "category": "pic", "label": "Export as Picture", "hint": "Write the selection out as a PNG, JPEG or SVG."},

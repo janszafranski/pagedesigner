@@ -23,6 +23,7 @@ rather than failing to build.
 | **LittleCMS 2** | MIT | dynamic, **optional** | ICC colour management. A build without it uses the textbook conversions and **says so**. |
 | **jxrlib** | BSD-2-Clause | dynamic, **optional** | decoding JPEG XR (`.wdp`), which is what Serif's own PagePlus publications keep their bitmaps in — 232 of them across Jan's archive. A build without it places those pictures as empty frames and names the package. |
 | **qpdf** (libqpdf) | Apache-2.0 | dynamic, **optional** | a password on a published PDF (JAN-1088): AES-256, the PDF 2.0 security handler, revision 6. A build without it greys out the Publish PDF dialog's Security tab and names the package. |
+| **ONNX Runtime** | MIT | opened at run time, **optional** | runs Magic Eraser's model (JAN-1090). Only its headers are used to build; the library is opened when Magic Eraser first needs it, so a machine without it starts as before and Magic Eraser names the package. |
 
 **No dictionary is shipped.** `docs/STACK.md` settles that: Hunspell
 dictionaries are mostly LGPL/MPL and shipping them means shipping their
@@ -30,6 +31,17 @@ licences, so the application reads whatever the distribution provides and names
 the directories it looked in when there is nothing there.
 
 **No ICC profile is shipped**, for the same reason.
+
+**No model is shipped.** Magic Eraser's model, LaMa (Suvorov et al.,
+`advimman/lama`, Apache-2.0) in Carve's ONNX port (`Carve/LaMa-ONNX`,
+Apache-2.0, `lama_fp32.onnx`, 208 MB), is downloaded on the first Erase after
+the dialog has said how big it is. The URL is pinned to a commit and the file
+to a SHA-256, and LaMa's licence text is written beside it as `LICENSE.txt`,
+with a `SOURCE.txt` saying where it came from, in the application's data folder
+under `models/lama/`. MI-GAN was the first choice and is not used: its authors'
+README (Picsart-AI-Research/MI-GAN, revised 28 December 2026) says the MIT
+licence covers their code only and that the weights, in any format, are for
+"research or evaluation purposes only".
 
 **No ink book is shipped.** A spot colour is defined by the user or read out of
 a file; Pantone's and the other libraries' values are not ours to

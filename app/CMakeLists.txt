@@ -191,6 +191,8 @@ set(APP_SOURCES
     src/pic/Brush.h
     src/pic/ImageStore.cpp
     src/pic/ImageStore.h
+    src/pic/Inpaint.cpp
+    src/pic/Inpaint.h
     src/pic/JaiRender.cpp
     src/pic/JaiRender.h
     src/pic/JxrDecode.cpp
@@ -432,6 +434,21 @@ else()
     message(STATUS "PDF passwords: libqpdf not found, a PDF cannot be given a password\n"
                    "   Arch/CachyOS:  sudo pacman -S --needed qpdf\n"
                    "   Debian/Ubuntu: sudo apt install libqpdf-dev")
+endif()
+
+# ------------------------------------------------------------- onnxruntime
+# Magic Eraser's model (JAN-1090) runs on ONNX Runtime (MIT). Only the headers
+# are needed to build: the library is opened at run time (Pic::Inpaint), so a
+# machine without it still starts the application, and Magic Eraser names the
+# package rather than the program failing to load.
+find_path(ONNXRUNTIME_INCLUDE_DIR onnxruntime_cxx_api.h PATH_SUFFIXES onnxruntime)
+if(ONNXRUNTIME_INCLUDE_DIR)
+    message(STATUS "Magic Eraser: ONNX Runtime headers at ${ONNXRUNTIME_INCLUDE_DIR}")
+    target_include_directories(pagedesigner-core PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
+    target_compile_definitions(pagedesigner-core PRIVATE PAGEDESIGNER_HAVE_ONNXRUNTIME)
+else()
+    message(STATUS "Magic Eraser: ONNX Runtime not found, the model cannot run\n"
+                   "   Arch/CachyOS:  sudo pacman -S --needed onnxruntime-cpu")
 endif()
 
 # ----------------------------------------------------------------- qt dbus
