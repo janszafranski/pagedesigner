@@ -15,6 +15,10 @@ truth; the JSON is a build output and is never hand-edited.
 > collection and a person moving between them should not be made to re-learn how
 > a spin box looks. Everything in §3.9 (press furniture) and §5.3 (regions) is
 > this application's own, because a press sheet is not a drawing.
+>
+> The glass table (§3.11) is written to be **taken across to GRAPHICartist
+> unchanged** — the same token names, the same solidities — and is this
+> application's alone until it is (JAN-1123, Stage 7).
 
 ---
 
@@ -26,11 +30,29 @@ truth; the JSON is a build output and is never hand-edited.
    input controls, each holding one line of 14px text. We are explicitly not
    following touch-target guidance here; `P9` adds a Comfortable density mode
    that scales every metric token by 1.15.
-2. **Two tones, no gradients.** Chrome is flat. Surfaces are told apart by tone;
-   *regions* are told apart by a flat seam (`--border-hard`, §3.5), which is a
-   band and not an outline, and which is a tone like everything else here — the
-   darkest the scheme has, not a literal black. No bevels, no inner glows, no
-   fake glass, and no control outlined at rest.
+2. **Flat in solid mode, glass in glass mode; the page is paper in both.**
+   The interface has two modes and this rule is different in each.
+
+   - **Solid mode** is the default, and it is the look every picture of the
+     window is taken in. Chrome is flat. Surfaces are told apart by tone;
+     *regions* are told apart by a flat seam (`--border-hard`, §3.5), which is
+     a band and not an outline, and which is a tone like everything else here —
+     the darkest the scheme has, not a literal black. No bevels, no inner
+     glows, no gradients, nothing see-through, and no control outlined at rest.
+   - **Glass mode** makes the chrome see-through so the desktop frosts what is
+     behind the window (§3.11). It is the same flat tones at less than full
+     solidity, and nothing more: still no bevels, no inner glows, no
+     gradients, and no control outlined at rest. **The application never
+     paints frost of its own** — no blurred copy of the wallpaper, no noise, no
+     highlight band along an edge. The desktop does the frosting or there is
+     no glass (JAN-1124, Route A).
+   - **The page is solid paper in both modes**, and so is everything that is
+     part of the publication — pictures, guides, frames, the text on the page.
+     See rule 4.
+
+   The **seam under the menu bar is the same solid band in both modes.** There
+   is **no line under the horizontal icon bar** in glass mode: the icon bar
+   meets what is below it by tone only (§3.11).
 
    This used to end *"One elevation shadow for floating things (flyouts,
    floating panels, popups)"*, and there is no such shadow and never was: a Qt
@@ -521,6 +543,95 @@ colour it is showing.
 | `--mark-out-of-gamut` | `--warn` | a corner flag when RGB is outside the output profile |
 | `--mark-registration` | `#1b2026` | the registration-colour ring |
 | `--mark-overprint` | `#7a52c4` | the overprint marker |
+
+### 3.11 Glass
+
+Glass mode (§1 rule 2) makes the window see-through and lets the desktop frost
+what is behind it. Jan chose that route on 30 December 2026 (JAN-1124, Route A),
+and it decides what a glass token can mean: the application does not paint frost
+and cannot ask for more of it in one place than another. All it can choose,
+region by region, is **a tint and how solid that tint is painted**.
+
+- **Tint** is the colour a region is painted in glass mode. It is always the
+  surface that region already wears in solid mode, named as a token so it
+  resolves per theme and follows the live desktop scheme the same way (§3.4).
+  Glass mode is therefore the solid look with the desktop showing through it,
+  never a second palette.
+- **Light** and **Dark** are the **solidity** in each theme: the fraction of the
+  tint that is painted, from `0` (nothing — all desktop) to `1` (fully solid —
+  today's look). A solidity is a fraction and not a percentage so that it can
+  be multiplied straight into an alpha.
+
+| Token | Tint | Light | Dark | Region |
+| --- | --- | --- | --- | --- |
+| `--glass-menubar` | `--surface-chrome` | `0.62` | `0.62` | the menu bar |
+| `--glass-toolbar` | `--surface-toolbar` | `0.62` | `0.62` | the horizontal icon bars, the context toolbar included |
+| `--glass-tools` | `--surface-toolbar` | `0.62` | `0.62` | the Tools rail down the left edge |
+| `--glass-panel` | `--surface-panel` | `0.62` | `0.62` | Studio panel bodies |
+| `--glass-ruler` | `--surface-toolbar` | `0.62` | `0.62` | the horizontal and vertical rulers |
+| `--glass-hint` | `--surface-toolbar` | `0.62` | `0.62` | the hint line |
+| `--glass-status` | `--surface-chrome` | `0.62` | `0.62` | the status bar |
+| `--glass-field` | `--surface-field` | `0.80` | `0.80` | input boxes and lists inside a panel |
+| `--glass-desk` | `--pasteboard` | `0.78` | `0.78` | the area around the page |
+| `--glass-edge` | `--border-hard` | `1` | `1` | the window's own edge, a `--hairline` round it |
+
+**These are starting values, not the floor.** 0.62 for the menu bar, the icon
+bars and the panels and 0.78 for the desk are what the trial ran on Jan's own
+wallpaper (JAN-1124). The rulers, the hint line and the status bar start where
+the bars beside them do. Stage 4 replaces every number here with a floor
+computed from the readability rules (§8) against the wallpaper actually behind
+the window, so none of them should be tuned by eye in the meantime.
+
+**"Frosted more heavily" around the page means "more solid".** The plan asks for
+the desk to be frosted more heavily than the chrome, so that the publication
+stays the subject. Under Route A the desktop frosts the whole window by one
+amount and the application cannot ask for more of it in one place. What it
+*can* do is let less of the frosted desktop through, so the desk is the one
+region with a higher solidity than the chrome round it (`--glass-desk` 0.78
+against 0.62). Its tint is `--pasteboard`, so the page edge is read against the
+same tone it is read against today (§3.8).
+
+**A field is more solid than the panel it sits in.** `--glass-field` holds the
+text a person is editing, and the contents of an input box or a list have to stay
+crisp whatever the wallpaper is doing behind them. It is still glass, so a field
+on a panel reads as one more step of the same material rather than as a hole cut
+through it. 0.80 is a starting value like the rest and is above the 74% the plan
+calculates main labels need on dark glass in the worst case.
+
+**What is never glass.** The page (`--page`) and everything drawn on it — the
+publication is solid paper in both modes (§1 rules 2 and 4), so no token in this
+table may name `--page` as its tint and `tools/specgen` fails one that does.
+Menus, pop-ups, flyouts, tooltips and dialogs (`--surface-raised`) stay solid:
+the desktop does not blur pop-ups, so they would be see-through without being
+frosted. The window edge is listed at `1` because it is solid; it is in the
+table because a see-through window needs one, not because it is glass.
+
+**The seams.** The seam under the menu bar stays, solid, in glass mode exactly as
+in solid mode: it is `--border-hard` at `--seam`, and it has no glass token
+because it is not glass. **There is no line under the horizontal icon bar.** In
+glass mode the icon bar meets what is below it by tone only, and no seam,
+hairline, cap or shadow is drawn there. That has a consequence worth writing
+down before the stage that draws it: the horizontal ruler wears
+`--surface-toolbar` as the bars do, so with the cap gone the two are one tone,
+and any step that tells them apart has to come from the tint or the solidity in
+this table — never from a line. Jan's approved concept pictures
+show a thin line in that place and he has said it must not exist. In solid mode
+that edge is the `--region-cap` band of §5.3, Jan's own ask, and solid mode is
+unchanged by this section.
+
+**Shared with GRAPHICartist.** The token names, the regions and the solidities
+are written so GRAPHICartist can take this table as it stands (JAN-1123, Stage
+7): the regions are the ones both windows have, the solidities are numbers with
+no reference to anything in this application, and every tint resolves to the
+grey ramp of §3.1, which the two already share. Only the *Tint* column is
+allowed to differ there, because a tint names the surface that region wears in
+solid mode and GRAPHICartist's regions wear its own surfaces (its menu bar is its
+`--surface-sunken`, for instance).
+
+**Nothing reads these yet.** They are generated into `spec/tokens.json` as a
+`glass` object of their own, beside `colour` and not in it, so `Tokens::load`
+does not pick them up and the window looks exactly as it did before this section
+existed. Glass is off by default in the code; a later stage reads this table.
 
 ---
 

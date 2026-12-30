@@ -175,6 +175,35 @@ QJsonArray scaleTable()
     return tables.isEmpty() ? QJsonArray() : tables.first().toArray();
 }
 
+/** §3.11 of docs/DESIGN-TOKENS.md for one theme, as generated into the
+ *  compiled spec: `--glass-<region>` -> `{tint, resolved, solidity, region}`. */
+QJsonObject glassTable(const QString &theme)
+{
+    QFile f(QStringLiteral(":/spec/tokens.json"));
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(f.readAll())
+        .object()
+        .value(QStringLiteral("glass"))
+        .toObject()
+        .value(theme)
+        .toObject();
+}
+
+/** The regions §3.11 names, which is the list the plan gives (JAN-1123). */
+const QStringList glassRegions = {
+    QStringLiteral("--glass-menubar"), QStringLiteral("--glass-toolbar"),
+    QStringLiteral("--glass-tools"),   QStringLiteral("--glass-panel"),
+    QStringLiteral("--glass-ruler"),   QStringLiteral("--glass-hint"),
+    QStringLiteral("--glass-status"),  QStringLiteral("--glass-field"),
+    QStringLiteral("--glass-desk"),    QStringLiteral("--glass-edge"),
+};
+
+double solidity(const QJsonObject &table, const QString &token)
+{
+    return table.value(token).toObject().value(QStringLiteral("solidity")).toDouble(-1);
+}
+
 /** `"24px"` as 24. The spec writes its cells the way a person reads them. */
 int pxCell(const QString &cell)
 {
@@ -228,7 +257,12 @@ private slots:
     void theModeIsRememberedAcrossLaunches();
     void theColourSchemeModeIsReadAndWrittenInTheSuitesOwnSpelling();
 
-    // --- the flat guard: tone steps, and nothing but tone steps
+    // --- the flat guard, solid mode: tone steps, and nothing but tone steps.
+    // Every case in this group measures the window as it is with glass off,
+    // which is the default and the only mode any picture of it is taken in
+    // (docs/DESIGN-TOKENS.md §1 rule 2). The first case proves that is the
+    // mode they are measuring.
+    void theWindowIsSolidWhileGlassIsOff();
     void theLadderSeparates_data();
     void theLadderSeparates();
     void theLaddersBottomRungHasSomewhereToBe_data();
@@ -257,6 +291,20 @@ private slots:
     void aPillIsAsRoundAsItsBoxGoes();
     void theThreeBuildsShareOneRadiusVocabulary();
     void listsAreOneColourTheirWholeLength();
+
+    // --- glass mode: the rules §3.11 states. Stage 1 of JAN-1123 has the
+    // tokens and not the window, so these read the table; the cases that
+    // measure a see-through window join them when one exists.
+    void theGlassTableHasEveryRegion_data();
+    void theGlassTableHasEveryRegion();
+    void theGlassTintIsTheSolidSurfaceItReplaces_data();
+    void theGlassTintIsTheSolidSurfaceItReplaces();
+    void thePageIsNeverGlass();
+    void aFieldIsMoreSolidThanThePanelItSitsIn_data();
+    void aFieldIsMoreSolidThanThePanelItSitsIn();
+    void theDeskIsFrostedMoreHeavilyByBeingMoreSolid_data();
+    void theDeskIsFrostedMoreHeavilyByBeingMoreSolid();
+    void nothingReadsTheGlassTokensYet();
 
     // --- the scale: §14.26's two metrics, and whether they reach a pixel
     void theScaleTableIsWhatPxActuallyDoes();
@@ -949,7 +997,40 @@ void TestTheme::theColourSchemeModeIsReadAndWrittenInTheSuitesOwnSpelling()
     QCOMPARE(SuiteTheme::path(), m_themeFile);
 }
 
-// ------------------------------------------------------------ the flat guard
+// ------------------------------------------------- the flat guard, solid mode
+
+void TestTheme::theWindowIsSolidWhileGlassIsOff()
+{
+    // §1 rule 2: flat in solid mode, glass in glass mode. Glass is off by
+    // default in the code (JAN-1123), so the window this executable builds is
+    // the solid one and every case below is measuring the mode it says it is.
+    // If a later stage turns glass on by default, this is the case that says
+    // the flat guard has started measuring a see-through window — which is a
+    // different set of rules, kept in the glass group further down.
+    MainWindow window;
+    QVERIFY2(!window.testAttribute(Qt::WA_TranslucentBackground),
+             "the main window is see-through with glass off; the flat guard below "
+             "would be measuring glass mode against solid-mode rules");
+
+    // And every surface a glass token tints is painted fully solid in this
+    // mode, in both themes: solid mode is today's look, not glass at 1.
+    const Tokens::Theme was = Tokens::theme();
+    const auto restore = qScopeGuard([was] { Tokens::setTheme(was); });
+    for (const Tokens::Theme theme : {Tokens::Theme::Light, Tokens::Theme::Dark}) {
+        Tokens::setTheme(theme);
+        const QString which =
+            theme == Tokens::Theme::Light ? QStringLiteral("light") : QStringLiteral("dark");
+        const QJsonObject table = glassTable(which);
+        QVERIFY2(!table.isEmpty(), "spec/tokens.json has no glass table in it");
+        for (auto it = table.constBegin(); it != table.constEnd(); ++it) {
+            const QString tint = it.value().toObject().value(QStringLiteral("tint")).toString();
+            const QColor c = Tokens::colour(tint);
+            QVERIFY2(c.isValid() && c.alpha() == 255,
+                     qPrintable(QStringLiteral("%1 (%2): %3 is not a solid colour in solid mode")
+                                    .arg(it.key(), which, tint)));
+        }
+    }
+}
 
 void TestTheme::theLadderSeparates_data()
 {
@@ -2273,6 +2354,156 @@ void TestTheme::listsAreOneColourTheirWholeLength()
     QVERIFY2(!qss.contains(QStringLiteral("show-decoration-selected: 0")),
              "a list row's selection must span the row");
     Tokens::clearOverrides();
+}
+
+// ----------------------------------------------------------------- glass mode
+
+namespace {
+void addBothThemes()
+{
+    QTest::addColumn<QString>("theme");
+    QTest::newRow("light") << QStringLiteral("light");
+    QTest::newRow("dark") << QStringLiteral("dark");
+}
+} // namespace
+
+void TestTheme::theGlassTableHasEveryRegion_data()
+{
+    addBothThemes();
+}
+
+void TestTheme::theGlassTableHasEveryRegion()
+{
+    // §3.11: a tint and a solidity for every region the plan makes glass, in
+    // both themes. A region missing from one theme is a window that is glass
+    // in light and silently solid in dark, or the other way round.
+    QFETCH(QString, theme);
+    const QJsonObject table = glassTable(theme);
+    QVERIFY2(!table.isEmpty(), "spec/tokens.json has no glass table for this theme");
+    for (const QString &token : glassRegions) {
+        QVERIFY2(table.contains(token), qPrintable(token + " is not in the glass table"));
+        const double s = solidity(table, token);
+        QVERIFY2(s > 0 && s <= 1,
+                 qPrintable(QStringLiteral("%1: solidity %2 is not a fraction in (0, 1]")
+                                .arg(token)
+                                .arg(s)));
+    }
+    QCOMPARE(table.size(), glassRegions.size());
+}
+
+void TestTheme::theGlassTintIsTheSolidSurfaceItReplaces_data()
+{
+    addBothThemes();
+}
+
+void TestTheme::theGlassTintIsTheSolidSurfaceItReplaces()
+{
+    // Glass is the solid look with the desktop showing through it, never a
+    // second palette (§3.11). So every tint names a colour token the window
+    // already has, and resolves to exactly what that token is in this theme.
+    QFETCH(QString, theme);
+    const Tokens::Theme was = Tokens::theme();
+    const auto restore = qScopeGuard([was] { Tokens::setTheme(was); });
+    Tokens::clearOverrides();
+    Tokens::setTheme(theme == QLatin1String("light") ? Tokens::Theme::Light
+                                                     : Tokens::Theme::Dark);
+    const QJsonObject table = glassTable(theme);
+    for (auto it = table.constBegin(); it != table.constEnd(); ++it) {
+        const QJsonObject entry = it.value().toObject();
+        const QString tint = entry.value(QStringLiteral("tint")).toString();
+        const QColor resolved(entry.value(QStringLiteral("resolved")).toString());
+        QVERIFY2(tint.startsWith(QLatin1String("--surface-")) || tint == QLatin1String("--pasteboard")
+                     || tint == QLatin1String("--border-hard"),
+                 qPrintable(QStringLiteral("%1 is tinted %2, which is not a surface the "
+                                           "solid window wears")
+                                .arg(it.key(), tint)));
+        QVERIFY2(resolved.isValid(), qPrintable(it.key() + " has no resolved tint"));
+        QCOMPARE(resolved, Tokens::colour(tint));
+    }
+}
+
+void TestTheme::thePageIsNeverGlass()
+{
+    // §1 rules 2 and 4: the page is solid paper in both modes. `specgen` fails
+    // a glass row tinted `--page`; this is the same rule held from the side
+    // the application reads, plus the paper itself staying opaque white.
+    for (const QString &theme : {QStringLiteral("light"), QStringLiteral("dark")}) {
+        const QJsonObject table = glassTable(theme);
+        for (auto it = table.constBegin(); it != table.constEnd(); ++it)
+            QVERIFY2(it.value().toObject().value(QStringLiteral("tint")).toString()
+                         != QLatin1String("--page"),
+                     qPrintable(it.key() + " is tinted --page; the page is never glass"));
+        QVERIFY(!table.contains(QStringLiteral("--glass-page")));
+    }
+    const Tokens::Theme was = Tokens::theme();
+    const auto restore = qScopeGuard([was] { Tokens::setTheme(was); });
+    Tokens::clearOverrides();
+    for (const Tokens::Theme t : {Tokens::Theme::Light, Tokens::Theme::Dark}) {
+        Tokens::setTheme(t);
+        QCOMPARE(Tokens::colour(QStringLiteral("page")), QColor(Qt::white));
+    }
+}
+
+void TestTheme::aFieldIsMoreSolidThanThePanelItSitsIn_data()
+{
+    addBothThemes();
+}
+
+void TestTheme::aFieldIsMoreSolidThanThePanelItSitsIn()
+{
+    // §3.11: input boxes and lists inside a panel are a more solid glass than
+    // the panel, so what is typed in them stays crisp whatever the wallpaper
+    // behind them is doing.
+    QFETCH(QString, theme);
+    const QJsonObject table = glassTable(theme);
+    const double field = solidity(table, QStringLiteral("--glass-field"));
+    const double panel = solidity(table, QStringLiteral("--glass-panel"));
+    QVERIFY2(field > panel,
+             qPrintable(QStringLiteral("--glass-field %1 is not more solid than "
+                                       "--glass-panel %2")
+                            .arg(field)
+                            .arg(panel)));
+}
+
+void TestTheme::theDeskIsFrostedMoreHeavilyByBeingMoreSolid_data()
+{
+    addBothThemes();
+}
+
+void TestTheme::theDeskIsFrostedMoreHeavilyByBeingMoreSolid()
+{
+    // The plan's "frosted more heavily" round the page. Under Route A the
+    // desktop frosts the whole window by one amount, so the only way the desk
+    // can be more frosted than the chrome is to let less of the desktop
+    // through: a higher solidity than every chrome region (§3.11). The field
+    // and the window edge are not chrome regions and are left out.
+    QFETCH(QString, theme);
+    const QJsonObject table = glassTable(theme);
+    const double desk = solidity(table, QStringLiteral("--glass-desk"));
+    for (const QString &region :
+         {QStringLiteral("--glass-menubar"), QStringLiteral("--glass-toolbar"),
+          QStringLiteral("--glass-tools"), QStringLiteral("--glass-panel"),
+          QStringLiteral("--glass-ruler"), QStringLiteral("--glass-hint"),
+          QStringLiteral("--glass-status")}) {
+        const double s = solidity(table, region);
+        QVERIFY2(desk > s, qPrintable(QStringLiteral("--glass-desk %1 is not more solid "
+                                                     "than %2 %3")
+                                          .arg(desk)
+                                          .arg(region)
+                                          .arg(s)));
+    }
+}
+
+void TestTheme::nothingReadsTheGlassTokensYet()
+{
+    // JAN-1128, Stage 1: the tokens exist and the window is unchanged. They are
+    // generated beside `colour` and not into it, so `Tokens::load` has no entry
+    // for them and no stylesheet `@glass-…` can resolve. The stage that first
+    // paints glass replaces this case with the ones that measure it.
+    for (const QString &token : glassRegions) {
+        QVERIFY2(!Tokens::colour(token).isValid(),
+                 qPrintable(token + " has reached the colour table before any stage reads it"));
+    }
 }
 
 // ------------------------------------------------- §14.26's two metrics (JAN-456)
