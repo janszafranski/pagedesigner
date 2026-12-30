@@ -863,6 +863,7 @@
     "text.path-text.top-circle": "Run the text round the top of a circle",
     "text.shrink-text-on-overflow": "Shrink the text only where there is more than the frame holds",
     "text.spell-as-you-type": "Underline misspellings in red as the text is typed",
+    "text.translate-publication": "Make a copy of the publication with all its text in another language, by a free model run on this computer",
     "text.word-count": "Count the words, characters and paragraphs in the story",
     "tools.colour-schemes": "Switch the publication's scheme colours all at once",
     "tools.convert-to.artistic-text": "Remake the selected frame as artistic text, each line where it was",

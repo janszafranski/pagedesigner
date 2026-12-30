@@ -7,6 +7,7 @@
 #include "ui/Render.h"
 #include "text/FontCatalogue.h"
 #include "text/TextOutline.h"
+#include "text/Translate.h"
 
 #include <QInputDialog>
 #include <QSlider>
@@ -3769,6 +3770,92 @@ void LongStoryRow::aHundredPageBookFlowsAndReopensIdentically()
             QCOMPARE(after.at(i)->baseline, before.at(i).second);
         }
     }
+}
+
+// §14.51 Translate Publication (JAN-1095)
+class TranslatePublicationRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void translatePublicationOpensATranslatedCopy();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(TranslatePublicationRow, "text/TranslatePublicationRow", 785, 1);
+
+void TranslatePublicationRow::translatePublicationOpensATranslatedCopy()
+{
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    Publication *original = w.publication();
+    const QString frame = original->addTextFrame(QRectF(60, 60, 300, 100));
+    Text::Story story = *original->storyForFrame(frame);
+    story.insert(story.begin(), QStringLiteral("The house is small."));
+    original->setStory(story);
+    original->setModified(false);
+    const QJsonObject before = original->toJson();
+
+    QAction *translate = w.action(QStringLiteral("text.translate-publication"));
+    QVERIFY(translate);
+    QVERIFY(translate->isEnabled());
+    QCOMPARE(translate->text(), QStringLiteral("Translate Publication…"));
+
+    // The dialog: from the publication's own language, into German, and a
+    // line saying what will happen. Cancel changes nothing.
+    const auto answer = [&](bool go) {
+        auto *dialog = qobject_cast<QDialog *>(
+            QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        QCOMPARE(dialog->objectName(), QStringLiteral("dialog:translate-publication"));
+        auto *from = dialog->findChild<QComboBox *>(QStringLiteral("translate.from"));
+        auto *into = dialog->findChild<QComboBox *>(QStringLiteral("translate.to"));
+        QVERIFY(from && into);
+        QCOMPARE(from->currentData().toString(), QStringLiteral("en"));
+        into->setCurrentIndex(into->findData(QStringLiteral("de")));
+        QCOMPARE(into->currentText(), QStringLiteral("German"));
+        auto *about = dialog->findChild<QLabel *>(QStringLiteral("translate.about"));
+        QVERIFY(about);
+        QVERIFY2(about->text().startsWith(QStringLiteral("1 sentence will be translated")),
+                 qPrintable(about->text()));
+        QVERIFY(about->text().contains(QStringLiteral("this publication is not changed")));
+        if (go)
+            dialog->accept();
+        else
+            dialog->reject();
+    };
+    const QWidgetList tops = QApplication::topLevelWidgets();
+    const QSet<QWidget *> windowsBefore(tops.cbegin(), tops.cend());
+    QTimer::singleShot(0, &w, [&] { answer(false); });
+    translate->trigger();
+    QApplication::processEvents();
+    QCOMPARE(original->toJson(), before);
+    QVERIFY(!original->isModified());
+
+    namespace Tr = Text::Translate;
+    if (!Tr::isInstalled(*Tr::pair(QStringLiteral("en"), QStringLiteral("de"))))
+        QSKIP("the English-German model is not downloaded; point "
+              "PAGEDESIGNER_TRANSLATE_MODELS at a folder holding en-de/ to translate too");
+
+    // Translate: a copy in a new window, in German, and the original as it was.
+    QTimer::singleShot(0, &w, [&] { answer(true); });
+    translate->trigger();
+    QApplication::processEvents();
+    QCOMPARE(original->toJson(), before);
+    MainWindow *copyWindow = nullptr;
+    for (QWidget *top : QApplication::topLevelWidgets())
+        if (!windowsBefore.contains(top))
+            if (auto *mw = qobject_cast<MainWindow *>(top))
+                copyWindow = mw;
+    QVERIFY2(copyWindow, "no window opened for the copy");
+    QScopedPointer<MainWindow> closeCopy(copyWindow);
+    Publication *copy = copyWindow->publication();
+    QVERIFY(copy != original);
+    QVERIFY2(copy->name().endsWith(QStringLiteral("(German)")), qPrintable(copy->name()));
+    QVERIFY(copy->filePath().isEmpty());
+    QCOMPARE(copy->storyForFrame(frame)->plainText(), QStringLiteral("Das Haus ist klein."));
+    QCOMPARE(copy->storyForFrame(frame)->paragraphs.first().formatAt(0).language,
+             std::optional<QString>(QStringLiteral("de_DE")));
 }
 
 #include "text.moc"

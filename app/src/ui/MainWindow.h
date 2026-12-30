@@ -931,6 +931,11 @@ private:
     /** File ▸ Resize Publication (§14.44, JAN-1082): this publication at
      *  another size, or a copy of it at that size in a new window. */
     void resizePublicationDialog();
+    /** Text ▸ Translate Publication… (§14.51, JAN-1095): a copy of this
+     *  publication with every story, note, table cell and alt text in
+     *  another language, in a new window, and the frames whose text no
+     *  longer fits listed. */
+    void translatePublicationDialog();
     void addRecent(const QString &path);
     void rebuildRecentMenu();
 

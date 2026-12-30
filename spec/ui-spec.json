@@ -2140,6 +2140,12 @@
           "shortcut": null
         },
         {
+          "kind": "item",
+          "label": "Translate Publication…",
+          "id": "translate-publication",
+          "shortcut": null
+        },
+        {
           "kind": "sep"
         },
         {
@@ -14453,10 +14459,17 @@
       "openedFrom": "§9.17, Edit menu",
       "phase": "M",
       "shape": "click on something in a photograph, or drag a box round it, and its outline is found (JAN-1093): the picture with everything but the object dimmed and the object's edge drawn round it, the clicks as green + and red − dots and the box dashed. A plain click or drag starts again; **Shift**-click adds a part it missed, **Alt**-click or right-click takes away a part it should leave, Shift-drag adds a box to the clicks. **Smaller** and **Bigger** step between the model's readings of one click (a part of it, a bigger part, the whole thing), smallest first; it starts on the biggest reading the model is nearly as sure of as its best (within 5 points), so a click on a face takes the person but not the ground round them, and a line says which size of how many and how sure. Specks of less than 2 % of the object, away from it, are dropped. **Lift Out** makes the object a picture of its own: a copy of the picture holding only the object, transparent round it, just above the photograph and exactly where the object was, with its frame closed in round the object when the photograph has no turn, shear, flip, shape, crop outline or filters (what the old frame hid stays hidden); the hole it leaves in the photograph is filled by §14.47's model under a progress bar with Cancel. One undo step, \"Magic Grab\", and the new object is selected. **Use as Cutout** keeps only the object in this picture instead: §14.15's Cutout in its *Keep the object Magic Grab found* mode, the outline kept in the publication so Cutout's keep and discard brushes adjust it after; one undo step, \"Cutout\". The model is MobileSAM (Apache-2.0, 44.7 MB in two files, the official weights in ONNX, pinned and checksummed), downloaded once after saying so and kept in the data folder under `models/mobilesam/` with its licence beside it, run on this computer's CPU: it reads the picture once as the dialog opens (about a second) and each click after that takes about a tenth of a second. Both pictures are embedded and a linked original on disk is not written over. Without ONNX Runtime the dialog says so and names the package"
+    },
+    {
+      "section": "14.51",
+      "window": "Translate Publication",
+      "openedFrom": "Text menu",
+      "phase": "M",
+      "shape": "every story of the publication in another language, in a copy (JAN-1095): **From** (to start with, the language most of the words are marked with) and **Into** (the last one chosen, German the first time), the languages a model exists for, and a line saying how many sentences will be translated, that the translation opens as a copy in a new window and this publication is not changed, whether the pair goes through English, and what has to be downloaded first. **Translate** fetches the model if this is its first use, after saying its size and licence, and translates every sentence under a progress bar with Cancel. Every story and its footnotes and endnotes, every table cell that is typed rather than calculated, and every alt text is translated; paragraph styles and formatting are kept, each translated sentence takes the character formatting most of the sentence had (a bold word inside a sentence is not kept as bold), and the words are marked with the new language so spelling and hyphenation follow. Anchored objects, note marks, tabs and breaks stay between the sentences they were between, and words with no letters in them — numbers, prices, dates — are left as they were. The copy is named after the original with the language after it, has no file until it is saved, and runs the autofit again; a hint says what was translated, and when a frame's text no longer fits a window lists each one (page and first words), double-click to go to it. The models are Opus-MT (University of Helsinki, Apache-2.0, some also CC-BY-4.0) as int8 ONNX files, about 107 MB per language pair, pinned and checksummed, kept in the data folder under `models/opus-mt/` with the licence the original package declares beside each, and run on this computer's CPU; no text leaves the computer. A pair with no model of its own goes through English. Without ONNX Runtime the dialog says so and names the package"
     }
   ],
   "counts": {
-    "menuItems": 327,
+    "menuItems": 328,
     "contextToolbars": 40,
     "contextControls": 479,
     "toolsRailSlots": 19,

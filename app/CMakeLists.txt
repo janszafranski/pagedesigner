@@ -121,6 +121,7 @@ set(APP_SOURCES
     src/doc/Arrange.cpp
     src/doc/PictureGrid.cpp
     src/doc/Resize.cpp
+    src/doc/Translation.cpp
     src/doc/Colours.cpp
     src/doc/Content.cpp
     src/doc/Curve.cpp
@@ -243,6 +244,8 @@ set(APP_SOURCES
     src/text/TextOutline.h
     src/text/TextStyles.cpp
     src/text/TextStyles.h
+    src/text/Translate.cpp
+    src/text/Translate.h
     src/ui/CanvasColour.cpp
     src/ui/CanvasContent.cpp
     src/ui/CanvasPictures.cpp
@@ -314,6 +317,8 @@ set(APP_SOURCES
     src/ui/Paint.h
     src/ui/TextDialogs.cpp
     src/ui/TextDialogs.h
+    src/ui/TranslateDialog.cpp
+    src/ui/TranslateDialog.h
     src/ui/TextPanels.cpp
     src/ui/TextPanels.h
     src/ui/ToolFlyout.cpp

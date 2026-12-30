@@ -23,7 +23,7 @@ rather than failing to build.
 | **LittleCMS 2** | MIT | dynamic, **optional** | ICC colour management. A build without it uses the textbook conversions and **says so**. |
 | **jxrlib** | BSD-2-Clause | dynamic, **optional** | decoding JPEG XR (`.wdp`), which is what Serif's own PagePlus publications keep their bitmaps in — 232 of them across Jan's archive. A build without it places those pictures as empty frames and names the package. |
 | **qpdf** (libqpdf) | Apache-2.0 | dynamic, **optional** | a password on a published PDF (JAN-1088): AES-256, the PDF 2.0 security handler, revision 6. A build without it greys out the Publish PDF dialog's Security tab and names the package. |
-| **ONNX Runtime** | MIT | opened at run time, **optional** | runs Magic Eraser's and Magic Expand's model, Upscale's and Magic Grab's (JAN-1090, JAN-1091, JAN-1092, JAN-1093). Only its headers are used to build; the library is opened when Magic Eraser first needs it, so a machine without it starts as before and Magic Eraser names the package. |
+| **ONNX Runtime** | MIT | opened at run time, **optional** | runs Magic Eraser's and Magic Expand's model, Upscale's, Magic Grab's and Translate Publication's (JAN-1090, JAN-1091, JAN-1092, JAN-1093, JAN-1095). Only its headers are used to build; the library is opened when Magic Eraser first needs it, so a machine without it starts as before and Magic Eraser names the package. |
 
 **No dictionary is shipped.** `docs/STACK.md` settles that: Hunspell
 dictionaries are mostly LGPL/MPL and shipping them means shipping their
@@ -65,6 +65,21 @@ taken on trust (JAN-1093): every weight of the checkpoint is in them — byte fo
 byte, or transposed where ONNX keeps a matrix the other way round, or (for the
 27 convolutions with a batch norm after them) folded into the convolution to
 within 1.5 × 10⁻⁵ — except the ImageNet classifier head that SAM never uses.
+
+Translate Publication's models are **Opus-MT** (Jörg Tiedemann and Santhosh
+Thottingal, University of Helsinki, `Helsinki-NLP/opus-mt-<from>-<to>`), one per
+direction of a language pair, about 107 MB each. Every one declares Apache-2.0
+on its model card; `en-de`, `ru-en` and `zh-en` declare CC-BY-4.0 as well and
+carry LICENSE files of their own. They are downloaded on first use of a pair,
+after saying its size and licence, into `models/opus-mt/<from>-<to>/`, with that
+pair's LICENSE (its own file at the original's pinned commit, or the Apache-2.0
+text) and a SOURCE.txt naming the original and its commit beside them. The
+files are the int8 ONNX exports at `Xenova/opus-mt-<from>-<to>`, pinned by
+commit with a SHA-256 for each (`app/src/text/Translate.cpp`). Argos
+Translate, the card's first choice, uses the same kind of Marian model in
+CTranslate2's format; CTranslate2 is not packaged for this machine's
+distribution, so these run on ONNX Runtime instead and SentencePiece's
+tokenising is written in the application. Nothing else is added.
 
 **No ink book is shipped.** A spot colour is defined by the user or read out of
 a file; Pantone's and the other libraries' values are not ours to
