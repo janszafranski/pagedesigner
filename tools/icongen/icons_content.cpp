@@ -259,6 +259,13 @@ void addContent(Table& t)
        p("a", "M3.4 8H1.2M2.4 6.8 1.2 8l1.2 1.2"),
        p("a", "M12.6 8h2.2M13.6 6.8 14.8 8l-1.2 1.2")});
 
+    // A small picture and a big one behind it, with a diagonal arrow from
+    // the corner of one to the corner of the other: the same photo, bigger.
+    I(t, "pic-upscale", "pic", "Upscale",
+      "Make the photo two or four times bigger and sharper.",
+      {r("b", 1.6, 8.4, 5.6, 5.6, 0.5), r("b", 1.6, 1.6, 12.8, 12.8, 0.5),
+       p("a", "M6.4 9.6 12 4M8.6 4H12v3.4")});
+
     I(t, "pic-autoflow-pictures", "pic", "AutoFlow Pictures",
       "Fill a run of empty frames with pictures in order.",
       {r("b", 1.6, 1.6, 5.5, 5.5, 0.5), r("b", 8.9, 1.6, 5.5, 5.5, 0.5),

@@ -23,7 +23,7 @@ rather than failing to build.
 | **LittleCMS 2** | MIT | dynamic, **optional** | ICC colour management. A build without it uses the textbook conversions and **says so**. |
 | **jxrlib** | BSD-2-Clause | dynamic, **optional** | decoding JPEG XR (`.wdp`), which is what Serif's own PagePlus publications keep their bitmaps in — 232 of them across Jan's archive. A build without it places those pictures as empty frames and names the package. |
 | **qpdf** (libqpdf) | Apache-2.0 | dynamic, **optional** | a password on a published PDF (JAN-1088): AES-256, the PDF 2.0 security handler, revision 6. A build without it greys out the Publish PDF dialog's Security tab and names the package. |
-| **ONNX Runtime** | MIT | opened at run time, **optional** | runs Magic Eraser's and Magic Expand's model (JAN-1090, JAN-1091). Only its headers are used to build; the library is opened when Magic Eraser first needs it, so a machine without it starts as before and Magic Eraser names the package. |
+| **ONNX Runtime** | MIT | opened at run time, **optional** | runs Magic Eraser's and Magic Expand's model and Upscale's (JAN-1090, JAN-1091, JAN-1092). Only its headers are used to build; the library is opened when Magic Eraser first needs it, so a machine without it starts as before and Magic Eraser names the package. |
 
 **No dictionary is shipped.** `docs/STACK.md` settles that: Hunspell
 dictionaries are mostly LGPL/MPL and shipping them means shipping their
@@ -42,6 +42,17 @@ under `models/lama/`. MI-GAN was the first choice and is not used: its authors'
 README (Picsart-AI-Research/MI-GAN, revised 28 December 2026) says the MIT
 licence covers their code only and that the weights, in any format, are for
 "research or evaluation purposes only".
+
+Upscale's model, Real-ESRGAN `realesr-general-x4v3` (Xintao Wang et al.,
+`xinntao/Real-ESRGAN`, BSD-3-Clause, 4.9 MB), is downloaded the same way on its
+first use, into `models/realesrgan/`, with Real-ESRGAN's own `LICENSE` beside it
+fetched at a pinned commit. The file is the ONNX export at
+`vlad-grig/realesr-general-x4v3-onnx` (pinned commit `0e95d93`, SHA-256
+`7b10e800…`) of the official v0.2.5.0 `realesr-general-x4v3.pth` (SHA-256
+`8dc7edb9…`). That was checked rather than taken on trust (JAN-1092): every one
+of the `.pth`'s 101 weight tensors is in the ONNX file byte for byte, and its
+output matches an independent reimplementation of the network from the `.pth`
+to within 1/255.
 
 **No ink book is shipped.** A spot colour is defined by the user or read out of
 a file; Pantone's and the other libraries' values are not ours to

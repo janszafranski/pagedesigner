@@ -106,6 +106,7 @@ void MainWindow::connectPictureActions()
     wire(QStringLiteral("edit.edit-in-photo-filters"), [this] { editInPhotoFilters(); });
     wire(QStringLiteral("edit.magic-eraser"), [this] { magicEraser(); });
     wire(QStringLiteral("edit.magic-expand"), [this] { magicExpand(); });
+    wire(QStringLiteral("edit.upscale"), [this] { upscalePicture(); });
     wire(QStringLiteral("edit.edit-in-paintcanvas"), [this] { editInPaintCanvas(); });
     wire(QStringLiteral("tools.convert-to.picture"), [this] { convertToPicture(); });
 
@@ -127,6 +128,7 @@ void MainWindow::refreshPictureActions()
     enable(QStringLiteral("edit.edit-in-photo-filters"), picture);
     enable(QStringLiteral("edit.magic-eraser"), picture);
     enable(QStringLiteral("edit.magic-expand"), picture);
+    enable(QStringLiteral("edit.upscale"), picture);
     enable(QStringLiteral("edit.edit-in-paintcanvas"), picture);
     enable(QStringLiteral("tools.convert-to.picture"), anything);
 }
@@ -505,6 +507,58 @@ bool MainWindow::applyMagicExpand(const QString &objectId, const QImage &grown,
         edited.picture = Pic::keepContent(
             QRectF(QPointF(0, 0), edited.box.size()), Doc::pictureNaturalSize(m_publication, edited),
             edited.picture, content.marginsAdded(grow).translated(grow.left(), grow.top()));
+        m_publication->updateObject(edited);
+    });
+}
+
+void MainWindow::upscalePicture()
+{
+    const QString id = pictureTarget();
+    const PageObject *object = id.isEmpty() ? nullptr : m_publication->object(id);
+    if (!object)
+        return;
+    if (object->type != ObjectType::Picture || object->source.isEmpty()) {
+        showHint(object->type == ObjectType::Picture
+                     ? QStringLiteral("That frame has no picture in it yet.")
+                     : QStringLiteral("Upscale works on a photograph, not a placed PDF."));
+        return;
+    }
+    const QImage picture = Doc::pictureBits(m_publication, *object).image;
+    if (picture.isNull()) {
+        showHint(QStringLiteral("Could not read that picture."));
+        return;
+    }
+    // How wide the whole picture is on the page, cropped part and all: that
+    // and its pixels say how sharp it is there.
+    const QRectF content =
+        Pic::contentRect(QRectF(QPointF(0, 0), object->box.normalized().size()),
+                         Doc::pictureNaturalSize(m_publication, *object), object->picture);
+    int factor = 0;
+    const QImage bigger = PictureDialogs::upscale(this, picture, content.width(), &factor);
+    if (bigger.isNull())
+        return;
+    if (applyUpscale(id, bigger))
+        showHint(QStringLiteral("Upscaled %1 ×, now %2 × %3 pixels. Edit ▸ Undo puts it back.")
+                     .arg(factor)
+                     .arg(bigger.width())
+                     .arg(bigger.height()));
+}
+
+bool MainWindow::applyUpscale(const QString &objectId, const QImage &bigger)
+{
+    const PageObject *object = m_publication ? m_publication->object(objectId) : nullptr;
+    if (!object || bigger.isNull())
+        return false;
+    // Where the whole picture is in its frame now. The new file has more
+    // pixels to the inch, but whatever resolution the old one claimed, the
+    // picture is put back exactly there: same size, same place, only sharper.
+    const QRectF frame(QPointF(0, 0), object->box.normalized().size());
+    const QRectF content =
+        Pic::contentRect(frame, Doc::pictureNaturalSize(m_publication, *object), object->picture);
+    return replacePicturePixels(objectId, bigger, QStringLiteral("Upscale"), [&] {
+        PageObject edited = *m_publication->object(objectId);
+        edited.picture = Pic::keepContent(frame, Doc::pictureNaturalSize(m_publication, edited),
+                                          edited.picture, content);
         m_publication->updateObject(edited);
     });
 }
@@ -1408,6 +1462,8 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
             return button([this] { magicEraser(); });
         if (label == QLatin1String("Magic Expand"))
             return button([this] { magicExpand(); });
+        if (label == QLatin1String("Upscale"))
+            return button([this] { upscalePicture(); });
         if (label == QLatin1String("Cutout"))
             return button([this] { editInCutout(); });
         if (label == QLatin1String("Photo Filters"))

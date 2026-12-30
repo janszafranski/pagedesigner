@@ -213,6 +213,8 @@ set(APP_SOURCES
     src/pic/SelectionMask.h
     src/pic/Texture.cpp
     src/pic/Texture.h
+    src/pic/Upscale.cpp
+    src/pic/Upscale.h
     src/text/FindReplace.cpp
     src/text/FindReplace.h
     src/text/FontCatalogue.cpp

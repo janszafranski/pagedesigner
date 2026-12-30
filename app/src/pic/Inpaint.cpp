@@ -235,8 +235,17 @@ bool isInstalled()
 
 bool download(const std::function<bool(qint64, qint64)> &progress, QString *error)
 {
-    const Model &m = model();
-    const QString folder = modelDirectory();
+    return fetchModel(model(), modelDirectory(), modelPath(),
+                      QStringLiteral("inpainting model, used by PAGEdesigner's Magic Eraser and "
+                                     "Magic Expand"),
+                      QStringLiteral("LaMa, Suvorov et al., github.com/advimman/lama"), progress,
+                      error);
+}
+
+bool fetchModel(const Model &m, const QString &folder, const QString &path, const QString &used,
+                const QString &original, const std::function<bool(qint64, qint64)> &progress,
+                QString *error)
+{
     if (!QDir().mkpath(folder)) {
         if (error)
             *error = QStringLiteral("Could not make %1.").arg(QDir::toNativeSeparators(folder));
@@ -253,7 +262,7 @@ bool download(const std::function<bool(qint64, qint64)> &progress, QString *erro
             return false;
     }
 
-    const QString part = modelPath() + QStringLiteral(".part");
+    const QString part = path + QStringLiteral(".part");
     {
         QFile file(part);
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -275,8 +284,8 @@ bool download(const std::function<bool(qint64, qint64)> &progress, QString *erro
                                     "checksum is wrong), so it was not kept.");
         return false;
     }
-    QFile::remove(modelPath());
-    if (!QFile::rename(part, modelPath())) {
+    QFile::remove(path);
+    if (!QFile::rename(part, path)) {
         QFile::remove(part);
         if (error)
             *error = QStringLiteral("Could not put the model in %1.")
@@ -292,19 +301,19 @@ bool download(const std::function<bool(qint64, qint64)> &progress, QString *erro
     QSaveFile about(folder + QStringLiteral("/SOURCE.txt"));
     if (about.open(QIODevice::WriteOnly)) {
         about.write(QStringLiteral(
-                        "%1 inpainting model, used by PAGEdesigner's Magic Eraser.\n\n"
-                        "File:     %2\n"
-                        "From:     %3\n"
-                        "About:    %4\n"
-                        "SHA-256:  %5\n"
-                        "Licence:  %6 (LICENSE.txt, from %7)\n"
-                        "Original: LaMa, Suvorov et al., github.com/advimman/lama\n"
-                        "Fetched:  %8\n\n"
-                        "Delete this folder to remove it; Magic Eraser offers to fetch it "
-                        "again.\n")
-                        .arg(m.name, m.fileName, m.url, m.homepage, m.sha256, m.licence,
-                             m.licenceUrl,
-                             QDateTime::currentDateTimeUtc().toString(Qt::ISODate))
+                        "%1 %2.\n\n"
+                        "File:     %3\n"
+                        "From:     %4\n"
+                        "About:    %5\n"
+                        "SHA-256:  %6\n"
+                        "Licence:  %7 (LICENSE.txt, from %8)\n"
+                        "Original: %9\n"
+                        "Fetched:  %10\n\n"
+                        "Delete this folder to remove it; PAGEdesigner offers to fetch it "
+                        "again the next time it is needed.\n")
+                        .arg(m.name, used, m.fileName, m.url, m.homepage, m.sha256, m.licence,
+                             m.licenceUrl, original)
+                        .arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODate))
                         .toUtf8());
         about.commit();
     }

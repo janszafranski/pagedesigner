@@ -713,6 +713,12 @@
         },
         {
           "kind": "item",
+          "label": "Upscale…",
+          "id": "upscale",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Edit in PAINTcanvas…",
           "id": "edit-in-paintcanvas",
           "shortcut": null
@@ -8082,11 +8088,27 @@
           ]
         },
         {
+          "kind": "control",
+          "n": 22,
+          "label": "Upscale",
+          "type": "btn",
+          "count": 1,
+          "zone": "C",
+          "values": null,
+          "default": null,
+          "notes": "sel, opens §14.49",
+          "selectionOnly": true,
+          "subSelectionOnly": false,
+          "icons": [
+            "pic-upscale"
+          ]
+        },
+        {
           "kind": "sep"
         },
         {
           "kind": "control",
-          "n": 22,
+          "n": 23,
           "label": "Cutout",
           "type": "btn",
           "count": 1,
@@ -8102,7 +8124,7 @@
         },
         {
           "kind": "control",
-          "n": 23,
+          "n": 24,
           "label": "Photo Filters",
           "type": "btn",
           "count": 1,
@@ -8118,7 +8140,7 @@
         },
         {
           "kind": "control",
-          "n": 24,
+          "n": 25,
           "label": "Edit in PAINTcanvas",
           "type": "btn",
           "count": 1,
@@ -8134,7 +8156,7 @@
         },
         {
           "kind": "control",
-          "n": 25,
+          "n": 26,
           "label": "Export as Picture",
           "type": "btn",
           "count": 1,
@@ -14395,13 +14417,20 @@
       "openedFrom": "§9.17, Edit menu",
       "phase": "M",
       "shape": "make a photograph bigger past its edges, the new strip made up from what is next to it (JAN-1091): grow the ticked sides (Left, Right, Top, Bottom) by a percentage, or grow to a shape (the frame's, square, 4:3, 3:2, 16:9, 3:4, 2:3, 9:16) with the picture centred; By sets how much in one press, 25% to start with and at most 50%, because the model makes up sky, wall, grass, water and texture well and does not invent new things, and a quarter at a time is what it does well. The preview shows the picture as it is with the strip about to be added hatched round it; Expand fills it and can be pressed again; Start Again and a line saying which model fills in and how long the last pass took. OK is one undo step, \"Magic Expand\": the frame grows by the new strips at the scale the picture is shown, and the picture is placed so that what was on the page stays exactly where it was. The picture's own pixels are not changed, only added to. The same model as §14.47 (LaMa, Apache-2.0, 208 MB, downloaded once after saying so), run along each new strip in overlapping squares twice as deep as the strip; the result is embedded and a linked original on disk is not written over"
+    },
+    {
+      "section": "14.49",
+      "window": "Upscale",
+      "openedFrom": "§9.17, Edit menu",
+      "phase": "M",
+      "shape": "make a photograph two or four times bigger and sharper (JAN-1092): the picture, *Now:* its pixels and how many to the inch it is at the size it is on the page, **2 × bigger** and **4 × bigger** each with the pixels and ppi it would have, a warning, and a line saying which model does it and whether it is downloaded yet; **Upscale** runs it under a progress bar with Cancel, and Cancel there leaves the dialog open. The smaller step that reaches 300 ppi is chosen to start with, else 4 ×. When the picture is already 300 ppi or more on the page the warning says it is sharp enough for print and that upscaling makes the publication bigger without making it look sharper; it can still be done. The result is at most 64 megapixels: a step that would pass that is greyed and the warning says why. The model is Real-ESRGAN `realesr-general-x4v3` (BSD-3-Clause, 4.9 MB, the official weights in ONNX, pinned and checksummed), downloaded once after saying so and kept in the data folder under `models/realesrgan/` with its licence beside it, run on this computer's CPU in 256-pixel squares with a 16-pixel margin thrown away, so memory stays flat and no seam shows; × 2 is × 4 with each square halved as it comes back. Edges, lines and faces come out crisper and noise and JPEG blocks are cleaned; fine texture comes out smoother, and the dialog says so. Alpha is scaled smoothly, not by the model. OK is one undo step, \"Upscale\": the picture stays exactly the size and place it was on the page, with more pixels in it; it is embedded and a linked original on disk is not written over. Without ONNX Runtime the dialog says so and names the package"
     }
   ],
   "counts": {
-    "menuItems": 325,
+    "menuItems": 326,
     "contextToolbars": 40,
-    "contextControls": 477,
+    "contextControls": 478,
     "toolsRailSlots": 19,
-    "iconsNamed": 426
+    "iconsNamed": 427
   }
 }
