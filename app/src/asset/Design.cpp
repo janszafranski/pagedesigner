@@ -1,5 +1,6 @@
 #include "Design.h"
 
+#include "../ui/Paint.h"
 #include "../ui/Render.h"
 
 #include <QJsonArray>
@@ -202,6 +203,12 @@ QImage preview(const Design &design, const QSize &size, bool paper, const Ink::S
         for (const Doc::PageObject &o : design.objects) {
             const double half = o.line.isSet() ? o.line.width / 2 : 0.0;
             drawn = drawn.united(o.bounds().adjusted(-half, -half, half, half));
+            // And its photo border, which by default sits wholly outside the
+            // box: cut to the box, a picture frame's border showed only the
+            // inner sliver of its design, so Double Rule, Beaded, Dotted,
+            // Scallop, Torn and Brush drew as no border at all and Film as
+            // the Plain band (JAN-1117).
+            drawn = drawn.united(Paint::borderBounds(o.border, o.bounds(), 1.0));
         }
     }
     Doc::PageSetup setup;

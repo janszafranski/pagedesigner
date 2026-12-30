@@ -8,6 +8,7 @@
 #include "asset/PagePlusPack.h"
 #include "asset/Templates.h"
 #include "UiSpec.h"
+#include "doc/ObjectStyle.h"
 #include "doc/PagcFile.h"
 #include "doc/Publication.h"
 #include "pic/ImageStore.h"
@@ -65,6 +66,7 @@ private Q_SLOTS:
     void everyCategoryHasItemsAndEveryItemAPack();
     void everyAssetResolvesToADesignOrIsAStyle();
     void anAssetIsTheSameDesignEveryTime();
+    void everyFrameAndStyleHasItsOwnPreview();
     void searchFindsByNameByPackAndByKeyword();
     void aBackgroundCoversThePageAndGoesToTheBack();
     void aBackgroundOfSeveralObjectsIsScaledAsOne();
@@ -410,6 +412,32 @@ void TestAssets::everyAssetResolvesToADesignOrIsAStyle()
     }
 }
 
+void TestAssets::everyFrameAndStyleHasItsOwnPreview()
+{
+    // JAN-1117: seven of the twelve photo borders drew exactly like a frame
+    // with no border, or like the plain band, and all 35 styles drew the same
+    // rounded rectangle. A preview that is byte-for-byte another's is an asset
+    // the user cannot tell apart from it — in the Assets panel and in the book.
+    for (Category category : {Category::PictureFrames, Category::Styles}) {
+        QHash<QByteArray, QString> seen;
+        for (const Item &item : items(category)) {
+            // Jan's own packs draw from Serif's thumbnails, not from us.
+            if (item.key.section(QLatin1Char('/'), 1).startsWith(QLatin1String("pack:")))
+                continue;
+            const QImage cell = thumbnail(item, QSize(160, 120))
+                                    .convertToFormat(QImage::Format_ARGB32);
+            QVERIFY2(!cell.isNull(), qPrintable(item.key));
+            const QByteArray bytes(reinterpret_cast<const char *>(cell.constBits()),
+                                   int(cell.sizeInBytes()));
+            const QString twin = seen.value(bytes);
+            QVERIFY2(twin.isEmpty(),
+                     qPrintable(item.key + QStringLiteral(" draws exactly like ") + twin));
+            seen.insert(bytes, item.key);
+        }
+        QVERIFY(seen.size() > 10);
+    }
+}
+
 void TestAssets::anAssetIsTheSameDesignEveryTime()
 {
     // Nothing is a resource file, so this is the property that replaces "the
@@ -593,6 +621,13 @@ void TestAssets::aStyleIsAppliedRatherThanPlaced()
     QCOMPARE(changed, QStringList{id});
     QCOMPARE(p.object(id)->objectStyle, style.payload);
     QCOMPARE(p.currentPage().objects.size(), 1);
+
+    // And it looks like the style, not only carries its name (JAN-1117): the
+    // preset is adopted into the publication and its attributes are applied.
+    const Doc::ObjectStyle *adopted = p.objectStyle(style.payload);
+    QVERIFY(adopted);
+    Doc::PageObject expected = *p.object(id);
+    QVERIFY(!adopted->applyTo(expected));
 }
 
 void TestAssets::myDesignsAreKeptOnDiskAndComeBack()
