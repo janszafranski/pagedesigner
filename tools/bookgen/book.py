@@ -7,7 +7,7 @@ The book is three things in one PDF, sized for Lulu's A5 paperback:
      Quick Start in front of it, and the How To chapter illustrated with the
      How To panel's own pictures (assets/howto/*-light.png);
   2. a resource section — every design template, theme, graphic, background,
-     picture frame and gallery design, four to six to a page, drawn by
+     picture frame, gallery design and picture grid, four to six to a page, drawn by
      `bookgen` with the application's own renderer, and a specimen page for
      each bundled typeface;
   3. a table of contents at the front and an index at the back.
@@ -25,7 +25,9 @@ import datetime as _dt
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 from PIL import Image as PILImage
@@ -35,6 +37,11 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 
 NOTO = "/usr/share/fonts/noto"
+# DejaVu Sans has all three symbols; Noto Sans Math has the two arrows.
+SYMBOL_FACES = ["/usr/share/fonts/TTF/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                f"{NOTO}/NotoSansMath-Regular.ttf"]
+SYMBOLS = "▸→☕"
 
 
 def register_fonts():
@@ -58,6 +65,15 @@ def register_fonts():
     pdfmetrics.registerFont(TTFont("Mono-Bold", f"{NOTO}/NotoSansMono-Bold.ttf"))
     addMapping("Mono", 0, 0, "Mono")
     addMapping("Mono", 1, 0, "Mono-Bold")
+    # Noto Serif and Noto Sans have no ▸, → or ☕, and a glyph a face lacks
+    # prints as nothing at all: "View ▸ Workspace" came out as "View  Workspace"
+    # in the first edition, 783 times. `symbols()` sets those in this face.
+    for path in SYMBOL_FACES:
+        if os.path.exists(path):
+            pdfmetrics.registerFont(TTFont("Sym", path))
+            break
+    else:
+        sys.exit("book.py: no face with ▸ in it; looked for " + ", ".join(SYMBOL_FACES))
 
 
 # Before platypus is imported: the canvas and the paragraph styles take their
@@ -73,19 +89,52 @@ from reportlab.lib.pagesizes import A5  # noqa: E402
 from reportlab.lib.styles import ParagraphStyle  # noqa: E402
 from reportlab.lib.units import mm  # noqa: E402
 from reportlab.platypus import (BaseDocTemplate, Flowable, Frame, Image, KeepTogether,  # noqa: E402
-                                PageBreak, PageTemplate, Paragraph, Spacer, Table,
+                                PageBreak, PageTemplate, Spacer, Table,
                                 TableStyle)
+from reportlab.platypus import Paragraph as _Paragraph  # noqa: E402
+from reportlab.platypus import tableofcontents as _toc_module  # noqa: E402
 from reportlab.platypus.tableofcontents import SimpleIndex, TableOfContents  # noqa: E402
+
+
+def symbols(markup):
+    """@a markup with each of SYMBOLS set in the symbols face. Only the text is
+    touched: a tag's attributes — an index entry's term — are left as they
+    are, because markup inside an attribute is not markup."""
+    if not markup or not any(c in markup for c in SYMBOLS):
+        return markup
+    parts = re.split(r"(<[^>]*>)", markup)
+    for i in range(0, len(parts), 2):
+        parts[i] = re.sub(f"([{SYMBOLS}]+)", r'<font face="Sym">\1</font>', parts[i])
+    return "".join(parts)
+
+
+class Paragraph(_Paragraph):
+    """Every paragraph in the book, so that no route to the page — the guide's
+    HTML, a How To step, a caption, a contents or index line — can print a
+    symbol in a face that has not got it."""
+
+    def __init__(self, text, *args, **kw):
+        super().__init__(symbols(text) if isinstance(text, str) else text, *args, **kw)
+
+
+# The contents and the index make their own paragraphs.
+_toc_module.Paragraph = Paragraph
 
 # ----------------------------------------------------------------- page geometry
 PAGE_W, PAGE_H = A5  # 148 × 210 mm — a book, not a sheet of paper
-# Lulu asks for at least 0.5 in (12.7 mm) of safety inside the trim and more at
-# the spine of a perfect-bound book; these are inside that, with the running
-# foot in the bottom margin.
+# Lulu's Book Creation Guide asks for at least 0.5 in (12.7 mm) of safety
+# inside the trim for everything, page numbers included, and recommends a
+# total inside margin of 1 in (25 mm) for a perfect-bound book of 151 to 400
+# pages, which this is. The running foot is in the bottom margin, so it is
+# the foot and not the text that has to clear the 12.7 mm: FOOT_Y is its
+# baseline. The first edition had the inside margin at 19 mm and the foot at
+# 11 mm, inside the safety area on every page.
+SAFETY = 12.7 * mm
 MARGIN_TOP = 16 * mm
-MARGIN_BOTTOM = 18 * mm
-MARGIN_INNER = 19 * mm
+MARGIN_BOTTOM = 20 * mm
+MARGIN_INNER = 25 * mm
 MARGIN_OUTER = 14 * mm
+FOOT_Y = 13.5 * mm
 FRAME_W = PAGE_W - MARGIN_INNER - MARGIN_OUTER
 FRAME_H = PAGE_H - MARGIN_TOP - MARGIN_BOTTOM
 
@@ -145,7 +194,8 @@ def make_styles(accent):
     s["step"] = ParagraphStyle("step", parent=s["body"], leftIndent=14, bulletIndent=1,
                                spaceAfter=3)
     s["note"] = ParagraphStyle("note", parent=s["body"], fontSize=9, leading=12.5,
-                               backColor=SHADE, borderPadding=(5, 7, 5, 7), leftIndent=4,
+                               backColor=SHADE, borderPadding=(5, 7, 5, 7), leftIndent=7,
+                               rightIndent=7,   # the shade's padding stays in the frame
                                spaceBefore=6, spaceAfter=10)
     s["part"] = ParagraphStyle("part", fontName="Sans-Bold", fontSize=24, leading=29,
                                textColor=INK, spaceAfter=8)
@@ -212,11 +262,37 @@ def fit(w, h, box_w, box_h):
     return w * s, h * s
 
 
+_FLAT_DIR = None
+_FLAT = {}
+
+
+def flat(path):
+    """@a path, or a copy of it on white if the picture has transparency.
+    Lulu asks for transparency to be flattened, and a PNG with an alpha
+    channel goes into the PDF with a soft mask, which is transparency. Every
+    picture in the book sits on the white of the page, so white is right."""
+    global _FLAT_DIR
+    if path in _FLAT:
+        return _FLAT[path]
+    out = path
+    with PILImage.open(path) as im:
+        if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
+            rgba = im.convert("RGBA")
+            white = PILImage.new("RGBA", rgba.size, (255, 255, 255, 255))
+            white.alpha_composite(rgba)
+            if _FLAT_DIR is None:
+                _FLAT_DIR = tempfile.mkdtemp(prefix="bookgen-flat-")
+            out = os.path.join(_FLAT_DIR, f"{len(_FLAT):04d}.png")
+            white.convert("RGB").save(out)
+    _FLAT[path] = out
+    return out
+
+
 def image_flowable(path, box_w, box_h):
     with PILImage.open(path) as im:
         w, h = im.size
     fw, fh = fit(w, h, box_w, box_h)
-    return Image(path, width=fw, height=fh, mask="auto")
+    return Image(flat(path), width=fw, height=fh)
 
 
 class Swatches(Flowable):
@@ -239,6 +315,28 @@ class Swatches(Flowable):
             self.canv.setFillColor(colors.HexColor(hx))
             self.canv.setStrokeColor(RULE)
             self.canv.roundRect(i * (w + gap), 0, w, self.height, 1.2 * mm, stroke=1, fill=1)
+
+
+class GridDiagram(Flowable):
+    """One of Insert ▸ Picture Grid's layouts: its cells as the dialog's list
+    draws them, grey on white, at the places `bookgen` was given for them."""
+
+    def __init__(self, cells, width, height):
+        super().__init__()
+        self.cells = cells
+        self.width = width
+        self.height = height
+        self.hAlign = "CENTER"
+
+    def wrap(self, aw, ah):
+        return self.width, self.height
+
+    def draw(self):
+        self.canv.setFillColor(colors.HexColor("#9aa4b1"))
+        for x, y, w, h in self.cells:
+            # The catalogue measures down from the top; the page measures up.
+            self.canv.rect(x * self.width, (1 - y - h) * self.height, w * self.width,
+                           h * self.height, stroke=0, fill=1)
 
 
 class RectoBreak(Flowable):
@@ -355,7 +453,7 @@ class BookDoc(BaseDocTemplate):
         right = PAGE_W - (MARGIN_OUTER if odd else MARGIN_INNER)
         canv.setStrokeColor(RULE)
         canv.setLineWidth(0.5)
-        y = MARGIN_BOTTOM - 7 * mm
+        y = FOOT_Y
         canv.line(left, y + 4 * mm, right, y + 4 * mm)
         canv.setFont("Sans", 8.5)
         canv.setFillColor(MUTED)
@@ -404,6 +502,9 @@ def html_table(tag, styles, avail):
             st = styles["cellhead"] if td.name == "th" else styles["cell"]
             cells.append(Paragraph(inline(td, styles) or " ", st))
         rows.append(cells)
+    # The generated guide has rows with nothing in them but a dash (six in the
+    # Tools table at 5d8286f); on paper that is a ruled gap.
+    rows = [r for r in rows if any(c.getPlainText().strip(" —") for c in r)]
     if not rows:
         return []
     ncols = max(len(r) for r in rows)
@@ -420,6 +521,21 @@ def html_table(tag, styles, avail):
     widths = [max(avail * l / total, 16 * mm) for l in lengths]
     scale = avail / sum(widths)
     widths = [w * scale for w in widths]
+    # No column narrower than its longest word, or the word is broken in two
+    # ("Hyperli / nk"); the room comes from the widest column.
+    floors = [8.0] * ncols
+    for r in rows:
+        for i, c in enumerate(r):
+            for word in c.getPlainText().split():
+                floors[i] = max(floors[i], pdfmetrics.stringWidth(word, c.style.fontName,
+                                                                   c.style.fontSize) + 9)
+    if sum(floors) <= avail:
+        for i in range(ncols):
+            short = floors[i] - widths[i]
+            if short > 0:
+                widest = max(range(ncols), key=lambda k: widths[k] - floors[k])
+                widths[i] += short
+                widths[widest] -= short
     t = Table(rows, colWidths=widths, repeatRows=1 if rows[0] and tag.find("th") else 0)
     t.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -662,7 +778,7 @@ def build(repo, catalogue_dir, out_path, version=None):
                         # Screen pixels at roughly 150 dpi on the page, capped.
                         fw, fh = fit(w, h, min(FRAME_W, w * 72 / 150), 72 * mm)
                         block.append(Spacer(1, 2 * mm))
-                        block.append(Image(path, width=fw, height=fh))
+                        block.append(Image(flat(path), width=fw, height=fh))
                         block.append(Paragraph(f"Step {n + 1}", styles["figcap"]))
                 story.append(KeepTogether(block[:2]))
                 story.extend(block[2:])
@@ -801,6 +917,30 @@ def build(repo, catalogue_dir, out_path, version=None):
                                   index_terms=[g["name"], ("Gallery", g["name"])]))
     grid(story, styles, cells)
 
+    # Picture grids: the layouts Insert ▸ Picture Grid offers. A catalogue made
+    # by an older bookgen has none, and the book is then built without them.
+    if cat.get("pictureGrids"):
+        chapter_no += 1
+        chapter(story, styles, chapter_no, "Picture grids and collages")
+        layouts = cat["pictureGrids"]
+        story.append(Paragraph(
+            f"The {len(layouts)} layouts in <b>Insert ▸ Picture Grid</b>: the plain grid, "
+            f"which can be any number of rows and columns up to twelve each, and "
+            f"{len(layouts) - 1} collages. A grid arrives as a group of empty picture "
+            "frames with a gap between them; drop a photograph onto a cell and it fills "
+            "the cell and is cropped to it. Each grey box here is one picture.",
+            styles["body"]))
+        story.append(Spacer(1, 4 * mm))
+        cells = []
+        for g in layouts:
+            dw, dh = fit(4, 3, cell_w - 14 * mm, img_h)
+            n = g["pictures"]
+            cells.append([GridDiagram(g["cells"], dw, dh), Spacer(1, 2 * mm),
+                          Paragraph(idx("Picture grids", g["name"]) + esc(g["name"]),
+                                    styles["caption"]),
+                          Paragraph(f"{n} pictures", styles["captionsub"])])
+        grid(story, styles, cells)
+
     # Fonts: a specimen page for each family, the pangram at several sizes.
     chapter_no += 1
     chapter(story, styles, chapter_no, "Bundled typefaces")
@@ -853,13 +993,17 @@ def build(repo, catalogue_dir, out_path, version=None):
             if len(weights) > 1:
                 story.append(Paragraph(esc(weight).upper(), styles["fontweight"]))
             for size in sizes:
+                # A script face's capitals overhang the left edge of their own
+                # box, by 6 pt at these sizes; the indent keeps them in the frame.
                 st = ParagraphStyle(f"{face}-{size}", fontName=face, fontSize=size,
-                                    leading=size * 1.2, textColor=INK, spaceAfter=size * 0.35)
+                                    leading=size * 1.2, textColor=INK, spaceAfter=size * 0.35,
+                                    leftIndent=3 * mm, rightIndent=3 * mm)
                 story.append(Paragraph(esc(sample), st))
             st = ParagraphStyle(f"{face}-cs", fontName=face,
                                 fontSize=13 if len(weights) == 1 else 11,
                                 leading=17 if len(weights) == 1 else 14.5, textColor=INK,
-                                spaceBefore=3, spaceAfter=4)
+                                spaceBefore=3, spaceAfter=4,
+                                leftIndent=3 * mm, rightIndent=3 * mm)
             story.append(Paragraph(charset, st))
 
     # What is not here.
@@ -873,6 +1017,11 @@ def build(repo, catalogue_dir, out_path, version=None):
         "<b>My Designs and My Templates.</b> Whatever you have added with <i>Add to My "
         "Designs</i>, <b>File ▸ Save as Template</b> or <b>File ▸ Import Templates</b> "
         "is yours and lives in your data folder (see the chapter on files and preferences).",
+        "<b>Brand Kits.</b> A Brand Kit is your own colours, your three fonts and your "
+        "logos, made in <b>Format ▸ Brand Kit</b> and kept on your machine so that they "
+        "are the same in every publication. Its colours are a palette in the Swatches "
+        "panel and its logos and fonts are the Assets tab's Brand Kit category. The "
+        "application ships no kit of its own, so there is none to show here.",
         "<b>PagePlus packs and templates.</b> If you own Serif PagePlus or WebPlus and "
         "its asset packs or template pack are on the machine, the Assets tab and the "
         "Startup Assistant offer them beside the application's own. They are read from "
@@ -893,6 +1042,8 @@ def build(repo, catalogue_dir, out_path, version=None):
 
     doc = BookDoc(out_path, title)
     doc.multiBuild(story, canvasmaker=index.getCanvasMaker())
+    if _FLAT_DIR:
+        shutil.rmtree(_FLAT_DIR, ignore_errors=True)
     return {"fonts": registered, "fontFiles": len(font_files), "version": version,
             "red": red}
 
