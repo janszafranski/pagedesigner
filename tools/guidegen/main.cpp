@@ -508,6 +508,18 @@ void theWindow(Guide &g)
         "minute for an ordinary photo. The picture stays the same size on the page, one Undo "
         "takes it back, and the photo file is left as it was."));
     g.prose(QStringLiteral(
+        "To take something out of a photograph — a person, a cup, a dog — select the photo "
+        "and press <b>Magic Grab</b> on the picture bar, or choose <b>Edit ▸ Magic "
+        "Grab…</b>. Click on the thing, or drag a box round it, and its outline is drawn. "
+        "<b>Shift</b>-click on a part it missed, <b>Alt</b>-click on a part it should leave, "
+        "and use <b>Smaller</b> or <b>Bigger</b> if it took a face when you wanted the whole "
+        "person, or the other way round. <b>Lift Out</b> makes it a picture of its own, in "
+        "the same place, ready to drag somewhere else, and fills in the hole it leaves. "
+        "<b>Use as Cutout</b> keeps only the thing in the photo instead, and Cutout's brushes "
+        "can tidy the edge after. It is done on this computer by a free model, a second to "
+        "look at the photo and a moment for each click. One Undo takes it back, and the "
+        "photo file is left as it was."));
+    g.prose(QStringLiteral(
         "To crop a picture, select it with the Pointer, hold <b>Shift</b> and drag one "
         "of its eight handles. That edge of what shows moves in or out and the picture "
         "itself stays where it is. A drag without Shift resizes, as before. While Shift "

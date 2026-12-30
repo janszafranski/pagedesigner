@@ -719,6 +719,12 @@
         },
         {
           "kind": "item",
+          "label": "Magic Grab…",
+          "id": "magic-grab",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Edit in PAINTcanvas…",
           "id": "edit-in-paintcanvas",
           "shortcut": null
@@ -8104,11 +8110,27 @@
           ]
         },
         {
+          "kind": "control",
+          "n": 23,
+          "label": "Magic Grab",
+          "type": "btn",
+          "count": 1,
+          "zone": "C",
+          "values": null,
+          "default": null,
+          "notes": "sel, opens §14.50",
+          "selectionOnly": true,
+          "subSelectionOnly": false,
+          "icons": [
+            "pic-magic-grab"
+          ]
+        },
+        {
           "kind": "sep"
         },
         {
           "kind": "control",
-          "n": 23,
+          "n": 24,
           "label": "Cutout",
           "type": "btn",
           "count": 1,
@@ -8124,7 +8146,7 @@
         },
         {
           "kind": "control",
-          "n": 24,
+          "n": 25,
           "label": "Photo Filters",
           "type": "btn",
           "count": 1,
@@ -8140,7 +8162,7 @@
         },
         {
           "kind": "control",
-          "n": 25,
+          "n": 26,
           "label": "Edit in PAINTcanvas",
           "type": "btn",
           "count": 1,
@@ -8156,7 +8178,7 @@
         },
         {
           "kind": "control",
-          "n": 26,
+          "n": 27,
           "label": "Export as Picture",
           "type": "btn",
           "count": 1,
@@ -14178,7 +14200,7 @@
       "window": "Cutout",
       "openedFrom": "§9.17, Edit menu",
       "phase": "P5",
-      "shape": "keep and discard brushes, uniform-background removal, feather, matte, background colour"
+      "shape": "keep and discard brushes, uniform-background removal, feather, matte, background colour; once §14.50 Magic Grab has found an object, a fourth way, *Keep the object Magic Grab found*, keeps that object's outline, which the brushes then add to and take away from"
     },
     {
       "section": "14.16",
@@ -14424,13 +14446,20 @@
       "openedFrom": "§9.17, Edit menu",
       "phase": "M",
       "shape": "make a photograph two or four times bigger and sharper (JAN-1092): the picture, *Now:* its pixels and how many to the inch it is at the size it is on the page, **2 × bigger** and **4 × bigger** each with the pixels and ppi it would have, a warning, and a line saying which model does it and whether it is downloaded yet; **Upscale** runs it under a progress bar with Cancel, and Cancel there leaves the dialog open. The smaller step that reaches 300 ppi is chosen to start with, else 4 ×. When the picture is already 300 ppi or more on the page the warning says it is sharp enough for print and that upscaling makes the publication bigger without making it look sharper; it can still be done. The result is at most 64 megapixels: a step that would pass that is greyed and the warning says why. The model is Real-ESRGAN `realesr-general-x4v3` (BSD-3-Clause, 4.9 MB, the official weights in ONNX, pinned and checksummed), downloaded once after saying so and kept in the data folder under `models/realesrgan/` with its licence beside it, run on this computer's CPU in 256-pixel squares with a 16-pixel margin thrown away, so memory stays flat and no seam shows; × 2 is × 4 with each square halved as it comes back. Edges, lines and faces come out crisper and noise and JPEG blocks are cleaned; fine texture comes out smoother, and the dialog says so. Alpha is scaled smoothly, not by the model. OK is one undo step, \"Upscale\": the picture stays exactly the size and place it was on the page, with more pixels in it; it is embedded and a linked original on disk is not written over. Without ONNX Runtime the dialog says so and names the package"
+    },
+    {
+      "section": "14.50",
+      "window": "Magic Grab",
+      "openedFrom": "§9.17, Edit menu",
+      "phase": "M",
+      "shape": "click on something in a photograph, or drag a box round it, and its outline is found (JAN-1093): the picture with everything but the object dimmed and the object's edge drawn round it, the clicks as green + and red − dots and the box dashed. A plain click or drag starts again; **Shift**-click adds a part it missed, **Alt**-click or right-click takes away a part it should leave, Shift-drag adds a box to the clicks. **Smaller** and **Bigger** step between the model's readings of one click (a part of it, a bigger part, the whole thing), smallest first; it starts on the biggest reading the model is nearly as sure of as its best (within 5 points), so a click on a face takes the person but not the ground round them, and a line says which size of how many and how sure. Specks of less than 2 % of the object, away from it, are dropped. **Lift Out** makes the object a picture of its own: a copy of the picture holding only the object, transparent round it, just above the photograph and exactly where the object was, with its frame closed in round the object when the photograph has no turn, shear, flip, shape, crop outline or filters (what the old frame hid stays hidden); the hole it leaves in the photograph is filled by §14.47's model under a progress bar with Cancel. One undo step, \"Magic Grab\", and the new object is selected. **Use as Cutout** keeps only the object in this picture instead: §14.15's Cutout in its *Keep the object Magic Grab found* mode, the outline kept in the publication so Cutout's keep and discard brushes adjust it after; one undo step, \"Cutout\". The model is MobileSAM (Apache-2.0, 44.7 MB in two files, the official weights in ONNX, pinned and checksummed), downloaded once after saying so and kept in the data folder under `models/mobilesam/` with its licence beside it, run on this computer's CPU: it reads the picture once as the dialog opens (about a second) and each click after that takes about a tenth of a second. Both pictures are embedded and a linked original on disk is not written over. Without ONNX Runtime the dialog says so and names the package"
     }
   ],
   "counts": {
-    "menuItems": 326,
+    "menuItems": 327,
     "contextToolbars": 40,
-    "contextControls": 478,
+    "contextControls": 479,
     "toolsRailSlots": 19,
-    "iconsNamed": 427
+    "iconsNamed": 428
   }
 }

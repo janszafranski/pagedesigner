@@ -5,6 +5,8 @@
 #include "../pic/AiImage.h"
 #include "../pic/Inpaint.h"
 #include "../pic/PictureLibrary.h"
+#include "../pic/Segment.h"
+#include "../pic/SelectionMask.h"
 #include "../pic/Upscale.h"
 
 #include <QApplication>
@@ -30,6 +32,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
@@ -44,6 +47,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 
@@ -477,6 +481,11 @@ bool cutout(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo
     mode->addItem(QStringLiteral("Remove the background round the edges"),
                   int(Pic::CutoutMode::ConnectedToEdge));
     mode->addItem(QStringLiteral("Keep and discard by brush"), int(Pic::CutoutMode::Brushed));
+    // Only once Magic Grab has found an object: without its outline there is
+    // nothing for this mode to keep (JAN-1093).
+    if (!cut.keep.coverage.isEmpty())
+        mode->addItem(QStringLiteral("Keep the object Magic Grab found"),
+                      int(Pic::CutoutMode::Object));
     mode->setCurrentIndex(mode->findData(int(cut.mode)));
     side->addWidget(new QLabel(QStringLiteral("How"), &dialog));
     side->addWidget(mode);
@@ -928,6 +937,400 @@ QImage magicEraser(QWidget *parent, const QImage &picture)
     if (dialog.exec() != QDialog::Accepted || !erased)
         return {};
     return working;
+}
+
+// ------------------------------------------------------- §14.50 Magic Grab
+
+namespace {
+
+/** The picture, the object found so far, and the clicks and box that found
+ *  it. A click says "this"; a drag draws a box round it. Shift adds to what
+ *  has been said, Alt (or the right button) says "not this". */
+class GrabPreview : public QWidget
+{
+public:
+    GrabPreview(const QImage &shown, const QSize &picture, QWidget *parent)
+        : QWidget(parent)
+        , m_shown(shown)
+        , m_picture(picture)
+    {
+        setMinimumSize(420, 320);
+        setObjectName(QStringLiteral("magicGrabPreview"));
+        setCursor(Qt::CrossCursor);
+        setMouseTracking(false);
+    }
+
+    Pic::Segment::Prompt prompt;
+    /** Told after every click or box. */
+    std::function<void()> onPrompt;
+
+    /** The object, at any scale (it is fitted to the picture), or null. */
+    void setMask(const QImage &mask)
+    {
+        m_outline = QPainterPath();
+        m_wash = QImage();
+        if (!mask.isNull()) {
+            m_outline = Pic::maskOutline(mask);
+            m_scale = QSizeF(double(m_shown.width()) / mask.width(),
+                             double(m_shown.height()) / mask.height());
+            // Everything that is not the object, dimmed: what is left bright
+            // is what will be lifted out.
+            const QImage fitted = mask.scaled(m_shown.size(), Qt::IgnoreAspectRatio,
+                                              Qt::SmoothTransformation)
+                                      .convertToFormat(QImage::Format_Grayscale8);
+            m_wash = QImage(m_shown.size(), QImage::Format_ARGB32_Premultiplied);
+            for (int y = 0; y < fitted.height(); ++y) {
+                const uchar *in = fitted.constScanLine(y);
+                QRgb *out = reinterpret_cast<QRgb *>(m_wash.scanLine(y));
+                for (int x = 0; x < fitted.width(); ++x)
+                    out[x] = qPremultiply(qRgba(16, 24, 32, (255 - in[x]) * 150 / 255));
+            }
+        }
+        update();
+    }
+
+    /** Act as a click at @a at, in picture pixels (the tests). */
+    void click(const QPointF &at, Qt::KeyboardModifiers modifiers)
+    {
+        if (modifiers & Qt::AltModifier) {
+            if (prompt.isEmpty())
+                return;
+            prompt.remove << at;
+        } else if (modifiers & Qt::ShiftModifier) {
+            prompt.add << at;
+        } else {
+            prompt = {};
+            prompt.add << at;
+        }
+        if (onPrompt)
+            onPrompt();
+    }
+    /** Act as a box dragged from @a a to @a b, in picture pixels. */
+    void drag(const QPointF &a, const QPointF &b, Qt::KeyboardModifiers modifiers)
+    {
+        if (!(modifiers & Qt::ShiftModifier))
+            prompt = {};
+        prompt.box = QRectF(a, b).normalized();
+        if (onPrompt)
+            onPrompt();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(), QColor(0xf2, 0xf4, 0xf6));
+        m_drawn = fitted();
+        p.drawImage(m_drawn, m_shown);
+        if (!m_wash.isNull())
+            p.drawImage(m_drawn, m_wash);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const double k = m_drawn.width() / m_shown.width();
+        if (!m_outline.isEmpty()) {
+            QTransform t;
+            t.translate(m_drawn.left(), m_drawn.top());
+            t.scale(m_scale.width() * k, m_scale.height() * k);
+            const QPainterPath edge = t.map(m_outline);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(Qt::white, 3));
+            p.drawPath(edge);
+            p.setPen(QPen(QColor(0x1e, 0x88, 0xe5), 1.5));
+            p.drawPath(edge);
+        }
+        const auto toWidget = [this](const QPointF &at) {
+            return QPointF(m_drawn.left() + at.x() / m_picture.width() * m_drawn.width(),
+                           m_drawn.top() + at.y() / m_picture.height() * m_drawn.height());
+        };
+        if (!prompt.box.isEmpty() || m_dragging) {
+            const QRectF box = m_dragging ? QRectF(m_from, m_to).normalized()
+                                          : QRectF(toWidget(prompt.box.topLeft()),
+                                                   toWidget(prompt.box.bottomRight()));
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(Qt::white, 1.5, Qt::DashLine));
+            p.drawRect(box);
+        }
+        const auto dot = [&](const QPointF &at, const QColor &colour, bool plus) {
+            const QPointF c = toWidget(at);
+            p.setPen(QPen(Qt::white, 2));
+            p.setBrush(colour);
+            p.drawEllipse(c, 7, 7);
+            p.setPen(QPen(Qt::white, 2));
+            p.drawLine(c - QPointF(3.5, 0), c + QPointF(3.5, 0));
+            if (plus)
+                p.drawLine(c - QPointF(0, 3.5), c + QPointF(0, 3.5));
+        };
+        for (const QPointF &at : prompt.add)
+            dot(at, QColor(0x2e, 0x7d, 0x32), true);
+        for (const QPointF &at : prompt.remove)
+            dot(at, QColor(0xc6, 0x28, 0x28), false);
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        m_from = m_to = event->position();
+        m_pressed = true;
+        m_dragging = false;
+    }
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (!m_pressed)
+            return;
+        m_to = event->position();
+        m_dragging = m_dragging || (m_to - m_from).manhattanLength() > 6;
+        if (m_dragging)
+            update();
+    }
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (!m_pressed)
+            return;
+        m_pressed = false;
+        Qt::KeyboardModifiers modifiers = event->modifiers();
+        if (event->button() == Qt::RightButton)
+            modifiers |= Qt::AltModifier;
+        if (m_dragging) {
+            m_dragging = false;
+            const QRectF box = QRectF(toPicture(m_from), toPicture(m_to)).normalized()
+                & QRectF(QPointF(0, 0), QSizeF(m_picture));
+            if (box.width() >= 2 && box.height() >= 2)
+                drag(box.topLeft(), box.bottomRight(), modifiers);
+            else
+                update();
+            return;
+        }
+        const QPointF at = toPicture(event->position());
+        if (QRectF(QPointF(0, 0), QSizeF(m_picture)).contains(at))
+            click(at, modifiers);
+    }
+
+private:
+    QRectF fitted() const
+    {
+        QSizeF scaled(m_shown.size());
+        scaled.scale(rect().size(), Qt::KeepAspectRatio);
+        QRectF out(QPointF(0, 0), scaled);
+        out.moveCenter(QRectF(rect()).center());
+        return out;
+    }
+    QPointF toPicture(const QPointF &at) const
+    {
+        const QRectF drawn = fitted();
+        return QPointF((at.x() - drawn.left()) / drawn.width() * m_picture.width(),
+                       (at.y() - drawn.top()) / drawn.height() * m_picture.height());
+    }
+
+    QImage m_shown;
+    QSize m_picture;
+    QImage m_wash;
+    QPainterPath m_outline;
+    QSizeF m_scale{1, 1};
+    QRectF m_drawn;
+    QPointF m_from, m_to;
+    bool m_pressed = false;
+    bool m_dragging = false;
+};
+
+ModelFiles mobileSam()
+{
+    return {Pic::Segment::model(), &Pic::Segment::isInstalled, &Pic::Segment::modelDirectory,
+            &Pic::Segment::download, QStringLiteral("Magic Grab works")};
+}
+
+} // namespace
+
+Grab magicGrab(QWidget *parent, const QImage &picture)
+{
+    if (picture.isNull())
+        return {};
+    const QString title = QStringLiteral("Magic Grab");
+
+    // The model reads the picture once, before the dialog opens: about a
+    // second, and every click after it is a tenth of that.
+    Pic::Segment::Engine engine;
+    const QImage seen = runModel(
+        parent, title, QStringLiteral("Magic Grab finds the object you click on"), mobileSam(),
+        false,
+        [&](QString *error) {
+            return engine.load(Pic::Segment::encoderPath(), Pic::Segment::decoderPath(), error);
+        },
+        [&] { engine.cancel(); }, QStringLiteral("Looking at the picture"),
+        [&](const std::function<bool(int, int)> &progress, QString *error) {
+            progress(0, 1);
+            if (!engine.see(picture, error))
+                return QImage();
+            QImage done(1, 1, QImage::Format_Grayscale8);
+            done.fill(255);
+            return done;
+        },
+        nullptr);
+    if (seen.isNull())
+        return {};
+
+    const QImage shown = picture.width() > 1400 || picture.height() > 1400
+        ? picture.scaled(1400, 1400, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+        : picture;
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("magicGrabDialog"));
+    dialog.setWindowTitle(title);
+    dialog.resize(940, 620);
+    auto *layout = new QHBoxLayout(&dialog);
+    auto *preview = new GrabPreview(shown, picture.size(), &dialog);
+    layout->addWidget(preview, 1);
+    auto *side = new QVBoxLayout;
+    layout->addLayout(side);
+
+    auto *intro = new QLabel(
+        QStringLiteral("Click on the thing you want, or drag a box round it.<br><br>"
+                       "<b>Shift</b>-click to add a part it missed, <b>Alt</b>-click (or "
+                       "right-click) on a part it should leave."),
+        &dialog);
+    intro->setWordWrap(true);
+    intro->setMaximumWidth(250);
+    side->addWidget(intro);
+
+    auto *sizes = new QHBoxLayout;
+    auto *smaller = new QPushButton(QStringLiteral("Smaller"), &dialog);
+    smaller->setObjectName(QStringLiteral("magicGrabSmaller"));
+    smaller->setToolTip(QStringLiteral("Take only a part of it — a face rather than the person"));
+    auto *bigger = new QPushButton(QStringLiteral("Bigger"), &dialog);
+    bigger->setObjectName(QStringLiteral("magicGrabBigger"));
+    bigger->setToolTip(QStringLiteral("Take more of it — the person rather than the face"));
+    sizes->addWidget(smaller);
+    sizes->addWidget(bigger);
+    side->addLayout(sizes);
+
+    auto *again = new QPushButton(QStringLiteral("Start Again"), &dialog);
+    again->setObjectName(QStringLiteral("magicGrabStartAgain"));
+    again->setToolTip(QStringLiteral("Forget the clicks and the box"));
+    side->addWidget(again);
+
+    auto *status = new QLabel(&dialog);
+    status->setObjectName(QStringLiteral("magicGrabStatus"));
+    status->setWordWrap(true);
+    status->setMaximumWidth(250);
+    side->addWidget(status);
+
+    auto *fill = new QLabel(QStringLiteral("<b>Lift Out</b> makes it a picture of its own, in "
+                                           "the same place, and fills the hole it leaves with "
+                                           "Magic Eraser. <b>Use as Cutout</b> keeps only it in "
+                                           "this picture instead."),
+                            &dialog);
+    fill->setWordWrap(true);
+    fill->setMaximumWidth(250);
+    side->addWidget(fill);
+
+    const Pic::Inpaint::Model &m = Pic::Segment::model();
+    auto *about = new QLabel(QStringLiteral("%1 (%2), on this computer.").arg(m.name, m.licence),
+                             &dialog);
+    about->setObjectName(QStringLiteral("magicGrabModel"));
+    about->setWordWrap(true);
+    about->setMaximumWidth(250);
+    side->addWidget(about);
+    side->addStretch();
+
+    auto *buttons = new QDialogButtonBox(&dialog);
+    auto *lift = buttons->addButton(QStringLiteral("Lift Out"), QDialogButtonBox::AcceptRole);
+    lift->setObjectName(QStringLiteral("magicGrabLiftOut"));
+    auto *asCutout = buttons->addButton(QStringLiteral("Use as Cutout"),
+                                        QDialogButtonBox::ActionRole);
+    asCutout->setObjectName(QStringLiteral("magicGrabCutout"));
+    buttons->addButton(QDialogButtonBox::Cancel);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    side->addWidget(buttons);
+
+    QVector<Pic::Segment::Candidate> answers;
+    QVector<int> choices;
+    int chosen = -1;
+    QImage mask;  // the chosen answer, specks gone, at the encoder's scale
+    const auto show = [&] {
+        mask = chosen >= 0 ? Pic::Segment::withoutSpecks(answers.at(choices.at(chosen)).mask)
+                           : QImage();
+        preview->setMask(mask);
+        smaller->setEnabled(chosen > 0);
+        bigger->setEnabled(chosen >= 0 && chosen + 1 < choices.size());
+        lift->setEnabled(!mask.isNull());
+        asCutout->setEnabled(!mask.isNull());
+        again->setEnabled(!preview->prompt.isEmpty());
+        if (preview->prompt.isEmpty())
+            status->setText(QStringLiteral("Ready."));
+        else if (mask.isNull())
+            status->setText(QStringLiteral("Nothing found there. Try clicking nearer its middle, "
+                                           "or drag a box round it."));
+        else
+            status->setText(QStringLiteral("Size %1 of %2; the model is %3 % sure of it.")
+                                .arg(chosen + 1)
+                                .arg(choices.size())
+                                .arg(qRound(100 * std::clamp(
+                                                answers.at(choices.at(chosen)).score, 0.f, 1.f))));
+    };
+    preview->onPrompt = [&] {
+        QString error;
+        answers = engine.answers(preview->prompt, &error);
+        choices = Pic::Segment::offered(answers, preview->prompt, &chosen);
+        if (choices.isEmpty())
+            chosen = -1;
+        if (!error.isEmpty())
+            status->setText(error);
+        show();
+        if (!error.isEmpty())
+            status->setText(error);
+    };
+    QObject::connect(smaller, &QPushButton::clicked, &dialog, [&] {
+        if (chosen > 0) {
+            --chosen;
+            show();
+        }
+    });
+    QObject::connect(bigger, &QPushButton::clicked, &dialog, [&] {
+        if (chosen + 1 < choices.size()) {
+            ++chosen;
+            show();
+        }
+    });
+    QObject::connect(again, &QPushButton::clicked, &dialog, [&] {
+        preview->prompt = {};
+        answers.clear();
+        choices.clear();
+        chosen = -1;
+        show();
+    });
+    show();
+
+    Grab result;
+    Pic::Inpaint::Engine lama;
+    QObject::connect(asCutout, &QPushButton::clicked, &dialog, [&] {
+        if (mask.isNull())
+            return;
+        result.kind = Grab::Cutout;
+        result.mask = Pic::Segment::toPicture(mask, picture.size());
+        dialog.accept();
+    });
+    QObject::connect(lift, &QPushButton::clicked, &dialog, [&] {
+        if (mask.isNull())
+            return;
+        const QImage full = Pic::Segment::toPicture(mask, picture.size());
+        const QImage holes = Pic::Segment::hole(full);
+        const QImage filled = runLama(
+            &dialog, title, QStringLiteral("Magic Grab fills the hole an object leaves"), lama,
+            [&](const Pic::Inpaint::Filler &filler, const std::function<bool(int, int)> &progress,
+                QString *error) {
+                return Pic::Inpaint::erase(picture, holes, filler, progress, error);
+            },
+            nullptr);
+        if (filled.isNull())
+            return;
+        result.kind = Grab::LiftOut;
+        result.mask = full;
+        result.piece = Pic::Segment::liftOut(picture, full);
+        result.filled = filled;
+        dialog.accept();
+    });
+    // Lift Out is the AcceptRole button, but it accepts itself once the hole
+    // is filled; the box's own accepted() is not wired.
+    if (dialog.exec() != QDialog::Accepted)
+        return {};
+    return result;
 }
 
 // ----------------------------------------------------- §14.48 Magic Expand

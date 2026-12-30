@@ -107,6 +107,7 @@ void MainWindow::connectPictureActions()
     wire(QStringLiteral("edit.magic-eraser"), [this] { magicEraser(); });
     wire(QStringLiteral("edit.magic-expand"), [this] { magicExpand(); });
     wire(QStringLiteral("edit.upscale"), [this] { upscalePicture(); });
+    wire(QStringLiteral("edit.magic-grab"), [this] { magicGrab(); });
     wire(QStringLiteral("edit.edit-in-paintcanvas"), [this] { editInPaintCanvas(); });
     wire(QStringLiteral("tools.convert-to.picture"), [this] { convertToPicture(); });
 
@@ -129,6 +130,7 @@ void MainWindow::refreshPictureActions()
     enable(QStringLiteral("edit.magic-eraser"), picture);
     enable(QStringLiteral("edit.magic-expand"), picture);
     enable(QStringLiteral("edit.upscale"), picture);
+    enable(QStringLiteral("edit.magic-grab"), picture);
     enable(QStringLiteral("edit.edit-in-paintcanvas"), picture);
     enable(QStringLiteral("tools.convert-to.picture"), anything);
 }
@@ -563,12 +565,164 @@ bool MainWindow::applyUpscale(const QString &objectId, const QImage &bigger)
     });
 }
 
-bool MainWindow::replacePicturePixels(const QString &objectId, const QImage &pixels,
-                                      const QString &undoName, const std::function<void()> &also)
+void MainWindow::magicGrab()
+{
+    const QString id = pictureTarget();
+    const PageObject *object = id.isEmpty() ? nullptr : m_publication->object(id);
+    if (!object)
+        return;
+    if (object->type != ObjectType::Picture || object->source.isEmpty()) {
+        showHint(object->type == ObjectType::Picture
+                     ? QStringLiteral("That frame has no picture in it yet.")
+                     : QStringLiteral("Magic Grab works on a photograph, not a placed PDF."));
+        return;
+    }
+    const QImage picture = Doc::pictureBits(m_publication, *object).image;
+    if (picture.isNull()) {
+        showHint(QStringLiteral("Could not read that picture."));
+        return;
+    }
+    const PictureDialogs::Grab grab = PictureDialogs::magicGrab(this, picture);
+    if (grab.kind == PictureDialogs::Grab::LiftOut) {
+        if (applyMagicGrab(id, grab.piece, grab.filled))
+            showHint(QStringLiteral("Lifted out as a picture of its own, and the hole filled in. "
+                                    "Drag it where you want it; Edit ▸ Undo puts it back."));
+    } else if (grab.kind == PictureDialogs::Grab::Cutout) {
+        if (applyGrabCutout(id, grab.mask))
+            showHint(QStringLiteral("Cut out. Cutout's keep and discard brushes adjust it; "
+                                    "Edit ▸ Undo puts it back."));
+    }
+}
+
+namespace {
+
+/** The smallest rectangle holding every pixel of @a image that is not fully
+ *  transparent. */
+QRect opaqueBounds(const QImage &image)
+{
+    const QImage argb = image.convertToFormat(QImage::Format_ARGB32);
+    int left = argb.width(), top = argb.height(), right = -1, bottom = -1;
+    for (int y = 0; y < argb.height(); ++y) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(argb.constScanLine(y));
+        for (int x = 0; x < argb.width(); ++x)
+            if (qAlpha(line[x])) {
+                left = qMin(left, x);
+                right = qMax(right, x);
+                top = qMin(top, y);
+                bottom = qMax(bottom, y);
+            }
+    }
+    return right < 0 ? QRect() : QRect(QPoint(left, top), QPoint(right, bottom));
+}
+
+} // namespace
+
+bool MainWindow::applyMagicGrab(const QString &objectId, const QImage &piece,
+                                const QImage &filled, QString *liftedId)
 {
     const PageObject *object = m_publication ? m_publication->object(objectId) : nullptr;
-    if (!object || pixels.isNull())
+    if (!object || piece.isNull() || filled.isNull() || piece.size() != filled.size())
         return false;
+    const PageObject before = *object;
+
+    // The lifted object is a copy of the picture — same frame, same turn,
+    // same filters — holding only the object, so it lies exactly where it
+    // was whatever has been done to the frame. When nothing has been done
+    // to it but a pan and a zoom, the copy's frame is also closed in round
+    // the object, so it is an object to drag about and not a frame the size
+    // of the photograph; what the old frame hid stays hidden.
+    const bool plain = before.transform().isIdentity() && before.shapeId.isEmpty()
+        && before.clip.isEmpty() && !before.mesh.isOn() && before.picture.isUntouched();
+    QImage lifted = piece;
+    QRectF liftedBox;
+    if (plain) {
+        const QRectF frame(QPointF(0, 0), before.box.normalized().size());
+        const QRectF content =
+            Pic::contentRect(frame, Doc::pictureNaturalSize(m_publication, before), before.picture);
+        const double sx = content.width() / piece.width(), sy = content.height() / piece.height();
+        const QRect shown = QRectF(-content.left() / sx, -content.top() / sy, frame.width() / sx,
+                                   frame.height() / sy)
+                                .toAlignedRect();
+        const QRect keep = opaqueBounds(piece) & shown & piece.rect();
+        if (keep.isEmpty()) {
+            showHint(QStringLiteral("That object is outside the part of the picture the frame "
+                                    "shows."));
+            return false;
+        }
+        lifted = piece.copy(keep);
+        liftedBox = QRectF(before.box.normalized().topLeft() + content.topLeft()
+                               + QPointF(keep.left() * sx, keep.top() * sy),
+                           QSizeF(keep.width() * sx, keep.height() * sy));
+    }
+
+    QString error;
+    m_undo->begin();
+    const QStringList copies = m_publication->duplicateObjects({objectId}, QPointF());
+    if (copies.size() != 1 || !putPicturePixels(objectId, filled, QStringLiteral("Magic Grab"), &error)
+        || !putPicturePixels(copies.first(), lifted, QStringLiteral("Magic Grab"), &error)) {
+        m_undo->abandon();
+        showHint(error.isEmpty() ? QStringLiteral("Could not lift it out.") : error);
+        return false;
+    }
+    PageObject grabbed = *m_publication->object(copies.first());
+    // Not a cell of the grid the photograph may be in: it is on its way out
+    // of it.
+    grabbed.gridCell = QRect();
+    if (plain) {
+        grabbed.box = liftedBox;
+        const QRectF frame(QPointF(0, 0), liftedBox.size());
+        grabbed.picture = Pic::keepContent(frame, Doc::pictureNaturalSize(m_publication, grabbed),
+                                           grabbed.picture, frame);
+    }
+    m_publication->updateObject(grabbed);
+    // Just above the photograph it came out of, not on top of the page.
+    const QVector<PageObject> &objects = m_publication->objects();
+    for (int i = 0; i < objects.size(); ++i)
+        if (objects.at(i).id == objectId) {
+            m_publication->reorderObject(grabbed.id, i + 1);
+            break;
+        }
+    m_undo->commit(QStringLiteral("Magic Grab"));
+    m_undo->breakMerge();
+    if (m_imagesPanel)
+        m_imagesPanel->refresh();
+    m_canvas->setSelection({grabbed.id});
+    refreshContextToolbar();
+    if (liftedId)
+        *liftedId = grabbed.id;
+    return true;
+}
+
+bool MainWindow::applyGrabCutout(const QString &objectId, const QImage &mask)
+{
+    const PageObject *object = m_publication ? m_publication->object(objectId) : nullptr;
+    if (!object || mask.isNull())
+        return false;
+    PageObject edited = *object;
+    Pic::Cutout &cut = edited.picture.cutout;
+    cut.mode = Pic::CutoutMode::Object;
+    cut.keep = Pic::Mask();
+    cut.keep.emptyIsEverywhere = false;
+    cut.discard = Pic::Mask();
+    cut.discard.emptyIsEverywhere = false;
+    // Kept as a PNG in the publication, scaled to whatever size the picture
+    // is drawn at, as a filter's selection is. 2048 pixels along the longer
+    // side keeps the edge crisp at print size without a megabyte of mask.
+    cut.keep.setCoverage(mask.width() > 2048 || mask.height() > 2048
+                             ? mask.scaled(2048, 2048, Qt::KeepAspectRatio,
+                                           Qt::SmoothTransformation)
+                             : mask);
+    m_undo->begin();
+    m_publication->updateObject(edited);
+    m_undo->commit(QStringLiteral("Cutout"));
+    m_undo->breakMerge();
+    refreshContextToolbar();
+    return true;
+}
+
+bool MainWindow::putPicturePixels(const QString &objectId, const QImage &pixels,
+                                  const QString &undoName, QString *error)
+{
     if (m_pictureEditDir.isEmpty())
         m_pictureEditDir = QDir::tempPath()
             + QStringLiteral("/pagedesigner-edits-%1").arg(QCoreApplication::applicationPid());
@@ -581,29 +735,40 @@ bool MainWindow::replacePicturePixels(const QString &objectId, const QImage &pix
               .arg(undoName.toLower().replace(QLatin1Char(' '), QLatin1Char('-')))
               .arg(QDateTime::currentMSecsSinceEpoch());
     if (!QDir().mkpath(folder) || !pixels.save(path, "PNG")) {
-        showHint(QStringLiteral("Could not write the changed picture out."));
+        *error = QStringLiteral("Could not write the changed picture out.");
         return false;
     }
-    // Relink and then embed, inside one begin()/commit(): the route Edit in
-    // PAINTcanvas takes back in (reimportEditedPicture), and for its reasons —
-    // relinking keeps the pan, zoom, crop and filters, and embedding as a new
-    // asset keeps the content-addressed cache honest. Always embedded, even
-    // when the picture was linked, because the original file is Jan's and
-    // this must not write over it.
+    // Relink and then embed: the route Edit in PAINTcanvas takes back in
+    // (reimportEditedPicture), and for its reasons — relinking keeps the pan,
+    // zoom, crop and filters, and embedding as a new asset keeps the
+    // content-addressed cache honest. Always embedded, even when the picture
+    // was linked, because the original file is Jan's and this must not write
+    // over it.
+    const bool ok = m_publication->relinkPicture(objectId, path, error)
+        && m_publication->embedPicture(objectId);
+    QFile::remove(path);
+    if (!ok)
+        *error = QStringLiteral("Could not put the changed picture in: %1").arg(*error);
+    return ok;
+}
+
+bool MainWindow::replacePicturePixels(const QString &objectId, const QImage &pixels,
+                                      const QString &undoName, const std::function<void()> &also)
+{
+    const PageObject *object = m_publication ? m_publication->object(objectId) : nullptr;
+    if (!object || pixels.isNull())
+        return false;
     QString error;
     m_undo->begin();
-    if (!m_publication->relinkPicture(objectId, path, &error)
-        || !m_publication->embedPicture(objectId)) {
+    if (!putPicturePixels(objectId, pixels, undoName, &error)) {
         m_undo->abandon();
-        QFile::remove(path);
-        showHint(QStringLiteral("Could not put the changed picture in: %1").arg(error));
+        showHint(error);
         return false;
     }
     if (also)
         also();
     m_undo->commit(undoName);
     m_undo->breakMerge();
-    QFile::remove(path);
     if (m_imagesPanel)
         m_imagesPanel->refresh();
     refreshContextToolbar();
@@ -1464,6 +1629,8 @@ bool MainWindow::wirePictureControl(const QString &rowId, const QString &label, 
             return button([this] { magicExpand(); });
         if (label == QLatin1String("Upscale"))
             return button([this] { upscalePicture(); });
+        if (label == QLatin1String("Magic Grab"))
+            return button([this] { magicGrab(); });
         if (label == QLatin1String("Cutout"))
             return button([this] { editInCutout(); });
         if (label == QLatin1String("Photo Filters"))

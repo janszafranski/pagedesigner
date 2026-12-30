@@ -475,11 +475,19 @@ private:
     /** Edit ▸ Upscale…, and §9.17's button (JAN-1092): make the selected
      *  picture two or four times bigger and sharper, §14.49. */
     void upscalePicture();
+    /** Edit ▸ Magic Grab…, and §9.17's button (JAN-1093): click on something
+     *  in the selected picture to lift it out as a picture of its own, or to
+     *  keep only it as a cutout, §14.50. */
+    void magicGrab();
     /** The shared half of Magic Eraser and Magic Expand: @a pixels in place of
      *  @a objectId's picture, embedded, with @a also run inside the same undo
      *  entry @a undoName. */
     bool replacePicturePixels(const QString &objectId, const QImage &pixels,
                               const QString &undoName, const std::function<void()> &also);
+    /** replacePicturePixels() without the undo entry, for a caller that is
+     *  already inside one: false with @a error said when it could not. */
+    bool putPicturePixels(const QString &objectId, const QImage &pixels, const QString &undoName,
+                          QString *error);
     /** Edit ▸ Edit in PAINTcanvas…, and §9.17's button: hand the selected
      *  picture to the editor §14.26 names and take the saved result back.
      *
@@ -773,6 +781,20 @@ public:
      *  it was on the page, with more pixels in it. Embedded, as Magic
      *  Eraser's is. */
     bool applyUpscale(const QString &objectId, const QImage &bigger);
+    /** Magic Grab's Lift Out, as one "Magic Grab" undo entry: @a objectId's
+     *  pixels become @a filled (the object gone, the hole filled in), and a
+     *  copy of the picture holding only @a piece (the object, transparent
+     *  round it, at the picture's own size) goes just above it, exactly
+     *  where the object was. When the picture has no turn, shear, flip,
+     *  shape, crop outline or filters, the copy's frame is closed in round the
+     *  object (and what the old frame hid stays hidden). Both are embedded.
+     *  The copy is selected, and its id is put in @a liftedId. */
+    bool applyMagicGrab(const QString &objectId, const QImage &piece, const QImage &filled,
+                        QString *liftedId = nullptr);
+    /** Magic Grab's Use as Cutout, as one "Cutout" undo entry: @a mask (the
+     *  picture's own size, 255 for the object) becomes the picture's cutout,
+     *  in Cutout's Object mode, so Cutout's brushes can adjust it after. */
+    bool applyGrabCutout(const QString &objectId, const QImage &mask);
 
     /** A workspace layout: apply one, and take the current arrangement as
      *  one. Public because the test drives them. */

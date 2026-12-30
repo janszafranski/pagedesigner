@@ -36,6 +36,10 @@ enum class CutoutMode {
     /** Seeded: the keep and discard brushes decide, and every other pixel goes
      *  with whichever seed colour it is nearer. */
     Brushed,
+    /** An object Magic Grab found (JAN-1093): `keep` starts from its
+     *  outline, as a coverage map, and everything else goes. The keep brush
+     *  adds to it and the discard brush takes away, as in the other modes. */
+    Object,
 };
 
 QString cutoutModeToken(CutoutMode mode);

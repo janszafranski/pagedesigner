@@ -300,6 +300,7 @@
   {"name": "pic-magic-eraser", "category": "pic", "label": "Magic Eraser", "hint": "Brush over something in the photo and have it filled in."},
   {"name": "pic-magic-expand", "category": "pic", "label": "Magic Expand", "hint": "Make the photo bigger past its edges, the new strip filled in."},
   {"name": "pic-upscale", "category": "pic", "label": "Upscale", "hint": "Make the photo two or four times bigger and sharper."},
+  {"name": "pic-magic-grab", "category": "pic", "label": "Magic Grab", "hint": "Click on something in the photo to lift it out as a picture of its own."},
   {"name": "pic-autoflow-pictures", "category": "pic", "label": "AutoFlow Pictures", "hint": "Fill a run of empty frames with pictures in order."},
   {"name": "pic-save-as-frame-shape", "category": "pic", "label": "Save as Frame Shape", "hint": "Keep this outline as a reusable picture-frame shape."},
   {"name": "pic-export-as-picture", "category": "pic", "label": "Export as Picture", "hint": "Write the selection out as a PNG, JPEG or SVG."},
