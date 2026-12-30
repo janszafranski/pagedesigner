@@ -1253,6 +1253,7 @@ How To panel and the User Guide as well as here.
 - [x] A new shape is never the desktop theme's colour; Format ▸ Fill has a Colour row with Choose… ([JAN-1107](/JAN/issues/JAN-1107))
 - [x] **Turn knob** on a stalk above the selection, soft snap on the quarters, Shift for 15° steps, Ctrl-drag the centre block to move the pivot ([JAN-1103](/JAN/issues/JAN-1103), replaced by [JAN-1112](/JAN/issues/JAN-1112)); all eight handles resize
 - [x] **Layers panel** opens under Colour, with eye/lock/printer columns, drag to restack and Move to ([JAN-1104](/JAN/issues/JAN-1104)); **Flatten Layers** and **Flatten All** with Ctrl/Shift multi-select ([JAN-1108](/JAN/issues/JAN-1108)); each object listed under its layer ([JAN-1045](/JAN/issues/JAN-1045))
+- [x] **Text ▸ Translate Publication…**: every story, note, table cell and alt text in another language, in a copy, styles kept and the frames that no longer fit listed, by Opus-MT run on this computer ([JAN-1095](/JAN/issues/JAN-1095))
 - [x] **File ▸ Resize Publication…** ([JAN-1082](/JAN/issues/JAN-1082)); **Insert ▸ Picture Grid…** and dragging picture files in from a file manager ([JAN-1083](/JAN/issues/JAN-1083))
 - [x] **Arrange ▸ Tidy Up** ([JAN-1084](/JAN/issues/JAN-1084)); **Arrange ▸ Lock Position** ([JAN-1085](/JAN/issues/JAN-1085)); **Format ▸ Brand Kit…** ([JAN-1086](/JAN/issues/JAN-1086))
 - [x] **Alt text**, accessibility checks in Preflight and tagged PDF ([JAN-1087](/JAN/issues/JAN-1087)); a password on an exported PDF ([JAN-1088](/JAN/issues/JAN-1088))

@@ -40,6 +40,8 @@
 #include "StoryEditor.h"
 #include "StudioDock.h"
 #include "ToolFlyout.h"
+#include "TranslateDialog.h"
+#include "../text/Translate.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -6005,6 +6007,7 @@ void MainWindow::connectTextActions()
     });
     wire(QStringLiteral("text.hyphenation"), [this] { TextDialogs::hyphenation(this, m_canvas); });
     wire(QStringLiteral("text.word-count"), [this] { TextDialogs::wordCount(this, m_canvas); });
+    wire(QStringLiteral("text.translate-publication"), [this] { translatePublicationDialog(); });
     wire(QStringLiteral("text.fill-with-placeholder-text"),
          [this] { fillWithPlaceholderText(); });
     wire(QStringLiteral("text.edit-story"), [this] { editStory(); });
@@ -7173,6 +7176,106 @@ void MainWindow::resizePublicationDialog()
     target->adopt(copy);
     target->show();
     target->showHint(said(r) + QStringLiteral(" This is a copy; the original is unchanged."));
+}
+
+void MainWindow::translatePublicationDialog()
+{
+    if (!m_publication)
+        return;
+    const TranslateDialog::Outcome outcome = TranslateDialog::run(this, *m_publication);
+    if (!outcome.ok)
+        return;
+
+    // A copy in a window of its own, as Resize Publication's copy is: the
+    // whole publication through its JSON, with no file yet, so Ctrl+S there
+    // asks where and the original cannot be written over.
+    auto *target = new MainWindow();
+    target->setAttribute(Qt::WA_DeleteOnClose);
+    target->resize(size());
+    auto *copy = new Doc::Publication(target);
+    QString error;
+    if (!copy->loadJson(m_publication->toJson(), &error)) {
+        delete target;
+        showHint(QStringLiteral("Could not copy the publication: %1").arg(error));
+        return;
+    }
+    const QString language = Text::Translate::languageName(outcome.to);
+    const QString base = m_publication->filePath().isEmpty()
+        ? m_publication->name()
+        : QFileInfo(m_publication->filePath()).completeBaseName();
+    copy->setName(QStringLiteral("%1 (%2)").arg(base, language));
+    copy->setFilePath(QString());
+    const Doc::Publication::TranslateResult r =
+        copy->translateText(outcome.done, Text::Translate::localeFor(outcome.to));
+    copy->setModified(true);
+    target->adopt(copy);
+    target->show();
+
+    QStringList parts;
+    parts << QStringLiteral("%1 stor%2").arg(r.stories).arg(r.stories == 1 ? "y" : "ies");
+    if (r.cells > 0)
+        parts << QStringLiteral("%1 table cell%2").arg(r.cells).arg(r.cells == 1 ? "" : "s");
+    if (r.altTexts > 0)
+        parts << QStringLiteral("%1 alt text%2").arg(r.altTexts).arg(r.altTexts == 1 ? "" : "s");
+    QString said = QStringLiteral("Translated into %1 in %2 s: %3. This is a copy; the original "
+                                  "is unchanged.")
+                       .arg(language)
+                       .arg(qRound(outcome.seconds))
+                       .arg(parts.join(QStringLiteral(", ")));
+    if (r.overflowing.isEmpty()) {
+        target->showHint(said + QStringLiteral(" Every frame still fits."));
+        return;
+    }
+    target->showHint(said);
+
+    // The frames whose words no longer fit, each a double-click away — a
+    // translation is seldom the length of what it replaces.
+    auto *dialog = new QDialog(target);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setObjectName(QStringLiteral("dialog:translate-overflow"));
+    dialog->setWindowTitle(QStringLiteral("Translate Publication"));
+    auto *layout = new QVBoxLayout(dialog);
+    auto *heading = new QLabel(
+        QStringLiteral("The text in %1 frame%2 no longer fits now it is in %3. Double-click one "
+                       "to go to it; make the frame bigger, link it on, or use Autofit.%4")
+            .arg(r.overflowing.size())
+            .arg(r.overflowing.size() == 1 ? QString() : QStringLiteral("s"))
+            .arg(language)
+            .arg(r.mixed > 0 ? QStringLiteral(" %1 sentence%2 had more than one formatting "
+                                              "inside it and now takes the one most of it had.")
+                                   .arg(r.mixed)
+                                   .arg(r.mixed == 1 ? QString() : QStringLiteral("s"))
+                             : QString()),
+        dialog);
+    heading->setWordWrap(true);
+    layout->addWidget(heading);
+    auto *list = new QListWidget(dialog);
+    list->setObjectName(QStringLiteral("translate.overflowing"));
+    for (const auto &o : r.overflowing) {
+        QString where;
+        if (o.page >= 0) {
+            where = QStringLiteral("Page %1").arg(copy->pageNumberText(o.page));
+        } else {
+            const Doc::Master *m = copy->master(o.masterId);
+            where = m ? m->name : QStringLiteral("A master page");
+        }
+        QString words;
+        if (const Text::Story *story = copy->storyForFrame(o.objectId))
+            words = story->plainText().simplified().left(48);
+        auto *item = new QListWidgetItem(QStringLiteral("%1: “%2…”").arg(where, words), list);
+        item->setData(Qt::UserRole, o.objectId);
+        item->setData(Qt::UserRole + 1, o.page);
+    }
+    connect(list, &QListWidget::itemDoubleClicked, target, [target](QListWidgetItem *item) {
+        target->goToObject(item->data(Qt::UserRole).toString(),
+                           item->data(Qt::UserRole + 1).toInt());
+    });
+    layout->addWidget(list);
+    auto *close = new QDialogButtonBox(QDialogButtonBox::Close, dialog);
+    connect(close, &QDialogButtonBox::rejected, dialog, &QDialog::close);
+    layout->addWidget(close);
+    dialog->resize(460, 300);
+    dialog->show();
 }
 
 // ------------------------------------------------------- masters and fields

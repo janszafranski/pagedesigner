@@ -784,6 +784,36 @@ public:
      *  One change; the caller wraps it in undo. */
     ResizeResult resizePublication(const QSizeF &size, const QString &stockId = {});
 
+    /** What `translateText()` did, for the dialog that reports it. */
+    struct TranslateResult
+    {
+        int stories = 0;   ///< stories (and their notes) with words changed
+        int cells = 0;     ///< table cells
+        int altTexts = 0;  ///< objects' alt text
+        /** Sentences whose formatting changed inside them, which now take
+         *  the formatting most of the sentence had. */
+        int mixed = 0;
+        /** A text frame whose story overflows now and did not before: the
+         *  last frame of its chain, and where it is. */
+        struct Overflow
+        {
+            QString objectId;
+            int page = -1;     ///< zero-based, or -1 on a master
+            QString masterId;  ///< when on a master
+        };
+        QVector<Overflow> overflowing;
+    };
+    /** Text ▸ Translate Publication (JAN-1095): every sentence of every
+     *  story and its notes, every table cell typed rather than calculated,
+     *  and every alt text, each once — what translateText() will look up. */
+    QStringList sentencesToTranslate() const;
+    /** Put each of those sentences into another language: @a done maps each
+     *  to its translation, and a sentence it lacks is left as it was. Styles
+     *  and formatting are kept; translated words are marked @a locale, so
+     *  spelling and hyphenation follow them. One change, made on a copy of
+     *  the publication by the caller. */
+    TranslateResult translateText(const QHash<QString, QString> &done, const QString &locale);
+
     int pageCount() const { return m_pages.size(); }
     const QVector<Page> &pages() const { return m_pages; }
     const Page &page(int index) const;

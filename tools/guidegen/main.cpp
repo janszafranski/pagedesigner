@@ -631,6 +631,16 @@ void theWindow(Guide &g)
         "top one; <b>Flatten All</b> merges every layer of the page. Both are also on "
         "the panel's right-click menu, keep every object where it was on the page, and "
         "ask first when a hidden, locked or not-printed layer would be merged."));
+    g.prose(QStringLiteral(
+        "To make the publication in another language, choose <b>Text ▸ Translate "
+        "Publication…</b>, pick the language it is in and the one you want, and press "
+        "<b>Translate</b>. A copy opens in a new window with every story, footnote, "
+        "table cell and alt text translated and the styles kept; your publication is "
+        "not changed. If a frame's text no longer fits, a list says which, and a "
+        "double-click goes to it. It is done on this computer by a free model, about 107 "
+        "MB to download the first time you use a pair of languages; no text leaves the "
+        "computer. Read the result through before it goes out: a model's translation "
+        "is a good first draft, not a translator's."));
 }
 
 void theMenus(Guide &g)

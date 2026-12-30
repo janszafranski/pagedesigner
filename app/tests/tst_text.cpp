@@ -15,6 +15,7 @@
 #include "text/TextLayout.h"
 #include "text/TextOutline.h"
 #include "text/TextStyles.h"
+#include "text/Translate.h"
 
 #include <QElapsedTimer>
 #include <QFontDatabase>
@@ -23,6 +24,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -45,6 +47,13 @@ class TestText : public QObject
 
 private Q_SLOTS:
     void initTestCase();
+
+    // --- Text ▸ Translate Publication (JAN-1095) ---
+    void translateKnowsItsModelsAndGoesThroughEnglish();
+    void translateCutsParagraphsIntoSentencesAndKeepsTheRest();
+    void translateKeepsStylesAndMarksTheLanguage();
+    void translatePublicationReachesNotesCellsAndAltTextAndListsOverflow();
+    void translateWithTheRealModel();
 
     // --- the story, held apart from its frames ---
     void aStoryIsParagraphsAndRuns();
@@ -3109,6 +3118,194 @@ void TestText::whichFeaturesAFontOffersDoesNotDependOnTheSizeThatAsked()
     // Left as the rest of the suite found it, rather than holding answers this
     // test measured mid-sweep.
     forgetFeaturesOffered();
+}
+
+
+// ------------------------------------------------ Translate Publication
+
+void TestText::translateKnowsItsModelsAndGoesThroughEnglish()
+{
+    namespace Tr = Text::Translate;
+    const Tr::Pair *ende = Tr::pair(QStringLiteral("en"), QStringLiteral("de"));
+    QVERIFY(ende);
+    QCOMPARE(ende->repository(), QStringLiteral("Xenova/opus-mt-en-de"));
+    QCOMPARE(ende->files.size(), 5);
+    // About 107 MB a pair, as the dialog says.
+    QVERIFY(ende->bytes() > 100'000'000 && ende->bytes() < 140'000'000);
+    QVERIFY(ende->licence.contains(QStringLiteral("Apache-2.0")));
+    QVERIFY(ende->licenceUrl().contains(ende->originalCommit));
+
+    // Every file of every pair is pinned by a whole SHA-256 and a size.
+    const QRegularExpression hex(QStringLiteral("^[0-9a-f]{64}$"));
+    for (const Tr::Language &l : Tr::languages())
+        for (const QString &to : Tr::targets(l.code))
+            for (const Tr::Pair *p : Tr::route(l.code, to))
+                for (const Tr::File &f : p->files) {
+                    QVERIFY2(hex.match(f.sha256).hasMatch(), qPrintable(p->repository()));
+                    QVERIFY(f.bytes > 0);
+                }
+
+    // Direct where there is a model, through English where there is not, and
+    // not at all from a language into itself.
+    QCOMPARE(Tr::route(QStringLiteral("de"), QStringLiteral("fr")).size(), 1);
+    const auto viaEnglish = Tr::route(QStringLiteral("pl"), QStringLiteral("de"));
+    QCOMPARE(viaEnglish.size(), 2);
+    QCOMPARE(viaEnglish.at(0)->to, QStringLiteral("en"));
+    QCOMPARE(viaEnglish.at(1)->from, QStringLiteral("en"));
+    QVERIFY(Tr::route(QStringLiteral("en"), QStringLiteral("en")).isEmpty());
+    QVERIFY(Tr::targets(QStringLiteral("pl")).contains(QStringLiteral("fr")));
+    // English is offered first.
+    QCOMPARE(Tr::languages().first().code, QStringLiteral("en"));
+    QCOMPARE(Tr::languageName(QStringLiteral("de")), QStringLiteral("German"));
+    QCOMPARE(Tr::codeOf(QStringLiteral("en_GB")), QStringLiteral("en"));
+    QCOMPARE(Tr::localeFor(QStringLiteral("de")), QStringLiteral("de_DE"));
+    // A many-language model is told which one to write.
+    QCOMPARE(Tr::pair(QStringLiteral("en"), QStringLiteral("zh"))->prefix,
+             QStringLiteral(">>cmn_Hans<<"));
+}
+
+void TestText::translateCutsParagraphsIntoSentencesAndKeepsTheRest()
+{
+    namespace Tr = Text::Translate;
+    Paragraph p;
+    p.text = QStringLiteral("Hello there. How are you?\tPrice: £25") + objectReplacement()
+        + QStringLiteral("Good bye") + lineBreak() + QStringLiteral("2026") + softHyphen();
+    p.runs.append(Run{int(p.text.size()), CharFormat()});
+    Paragraph again;
+    again.text = QStringLiteral("Hello there.");
+    again.runs.append(Run{int(again.text.size()), CharFormat()});
+    const QStringList s = Tr::sentencesOf({p, again});
+    // Each sentence once, the space round it left out, and nothing with no
+    // letters in it — a year is the same year in German.
+    QCOMPARE(s, (QStringList{QStringLiteral("Hello there."), QStringLiteral("How are you?"),
+                             QStringLiteral("Price: £25"), QStringLiteral("Good bye")}));
+}
+
+void TestText::translateKeepsStylesAndMarksTheLanguage()
+{
+    namespace Tr = Text::Translate;
+    CharFormat bold;
+    bold.bold = true;
+    CharFormat anchor;
+    anchor.anchoredObject = QStringLiteral("pic");
+
+    Paragraph p;
+    p.style = QStringLiteral("Heading 1");
+    p.format.spaceBefore = 12;
+    // "Big sale" bold over most of the first sentence, then a picture
+    // anchored between the two sentences.
+    p.text = QStringLiteral("Big sale now. ") + objectReplacement() + QStringLiteral("Come in.");
+    p.runs = {Run{8, bold}, Run{6, CharFormat()}, Run{1, anchor}, Run{8, CharFormat()}};
+    p.normalise();
+
+    const QHash<QString, QString> done{
+        {QStringLiteral("Big sale now."), QStringLiteral("Großer Ausverkauf jetzt.")},
+        {QStringLiteral("Come in."), QStringLiteral("Komm herein.")}};
+    int mixed = 0;
+    const QVector<Paragraph> out =
+        Tr::translated({p}, done, QStringLiteral("de_DE"), &mixed);
+    QCOMPARE(out.size(), 1);
+    const Paragraph &q = out.first();
+    QCOMPARE(q.text, QStringLiteral("Großer Ausverkauf jetzt. ") + objectReplacement()
+                         + QStringLiteral("Komm herein."));
+    QCOMPARE(q.style, p.style);
+    QVERIFY(q.format == p.format);
+    // The first sentence was mostly bold, so all of its translation is; the
+    // anchor keeps its own run, and the words are marked German.
+    const CharFormat first = q.formatAt(0);
+    QCOMPARE(first.bold, std::optional<bool>(true));
+    QCOMPARE(first.language, std::optional<QString>(QStringLiteral("de_DE")));
+    const int at = q.text.indexOf(objectReplacement());
+    QCOMPARE(q.formatAt(at).anchoredObject, anchor.anchoredObject);
+    QVERIFY(!q.formatAt(at + 1).bold.value_or(false));
+    QCOMPARE(q.formatAt(at + 1).language, std::optional<QString>(QStringLiteral("de_DE")));
+    QCOMPARE(mixed, 1);
+
+    // A sentence with no translation is left exactly as it was.
+    const QVector<Paragraph> kept = Tr::translated({p}, {}, QStringLiteral("de_DE"));
+    QCOMPARE(kept.first().text, p.text);
+    QCOMPARE(kept.first().formatAt(0).bold, std::optional<bool>(true));
+    QVERIFY(!kept.first().formatAt(0).language.has_value());
+}
+
+void TestText::translatePublicationReachesNotesCellsAndAltTextAndListsOverflow()
+{
+    QScopedPointer<Doc::Publication> p(Doc::Publication::createDefault());
+    // One frame that fits its words with room to spare, and one that only
+    // just fits: the translation is longer, so only the second overflows.
+    const QString roomy = p->addTextFrame(QRectF(10, 10, 300, 200));
+    const QString tight = p->addTextFrame(QRectF(10, 300, 60, 20));
+    for (const QString &frame : {roomy, tight}) {
+        Story s = *p->storyForFrame(frame);
+        s.insert(s.begin(), QStringLiteral("Hi."));
+        p->setStory(s);
+    }
+    QVERIFY(!p->storyOverflows(p->storyIdForFrame(tight)));
+    {
+        Story s = *p->storyForFrame(roomy);
+        Note note;
+        note.paragraphs.append(Paragraph());
+        note.paragraphs.first().text = QStringLiteral("See below.");
+        note.paragraphs.first().runs.append(Run{10, CharFormat()});
+        s.insertNote(s.end(), note);
+        p->setStory(s);
+    }
+    Doc::PageObject table;
+    table.type = Doc::ObjectType::Table;
+    table.box = QRectF(10, 400, 200, 40);
+    table.table = Content::Table::plain(1, 2);
+    table.table.mutableCell(0, 0)->setText(QStringLiteral("Name"));
+    table.table.mutableCell(0, 1)->setText(QStringLiteral("12"));
+    table.altText = QStringLiteral("A list of names.");
+    const QString tableId = p->addObject(table);
+
+    const QStringList sentences = p->sentencesToTranslate();
+    for (const char *s : {"Hi.", "See below.", "Name", "A list of names."})
+        QVERIFY2(sentences.contains(QString::fromLatin1(s)), s);
+    QVERIFY(!sentences.contains(QStringLiteral("12")));
+
+    const QHash<QString, QString> done{
+        {QStringLiteral("Hi."), QStringLiteral("Guten Tag, meine Damen und Herren.")},
+        {QStringLiteral("See below."), QStringLiteral("Siehe unten.")},
+        {QStringLiteral("Name"), QStringLiteral("Vorname")},
+        {QStringLiteral("A list of names."), QStringLiteral("Eine Namensliste.")}};
+    const Doc::Publication::TranslateResult r = p->translateText(done, QStringLiteral("de_DE"));
+    QCOMPARE(r.stories, 2);
+    QCOMPARE(r.cells, 1);
+    QCOMPARE(r.altTexts, 1);
+    QVERIFY(p->storyForFrame(roomy)->plainText().startsWith(QStringLiteral("Guten Tag")));
+    QCOMPARE(p->storyForFrame(roomy)->notes.first().paragraphs.first().text,
+             QStringLiteral("Siehe unten."));
+    QCOMPARE(p->object(tableId)->table.cell(0, 0).text(), QStringLiteral("Vorname"));
+    QCOMPARE(p->object(tableId)->table.cell(0, 1).text(), QStringLiteral("12"));
+    QCOMPARE(p->object(tableId)->altText, QStringLiteral("Eine Namensliste."));
+    QCOMPARE(r.overflowing.size(), 1);
+    QCOMPARE(r.overflowing.first().objectId, tight);
+    QCOMPARE(r.overflowing.first().page, 0);
+}
+
+void TestText::translateWithTheRealModel()
+{
+    namespace Tr = Text::Translate;
+    QString why;
+    const Tr::Pair *ende = Tr::pair(QStringLiteral("en"), QStringLiteral("de"));
+    if (!Tr::isInstalled(*ende))
+        QSKIP("the English-German model is not downloaded; point PAGEDESIGNER_TRANSLATE_MODELS "
+              "at a folder holding en-de/ to run this");
+
+    // SentencePiece's cut, as the Python library makes it for this model.
+    Tr::Tokeniser t;
+    QVERIFY2(t.load(Tr::modelDirectory(*ende) + QStringLiteral("/source.spm"),
+                    Tr::modelDirectory(*ende) + QStringLiteral("/vocab.json"), &why),
+             qPrintable(why));
+    QCOMPARE(t.encode(QStringLiteral("Hello world")).last(), 0);  // </s>
+    QCOMPARE(t.decode(t.encode(QStringLiteral("Hello,  world!"))), QStringLiteral("Hello, world!"));
+
+    Tr::Engine engine;
+    QVERIFY2(engine.load(*ende, &why), qPrintable(why));
+    const QString out = engine.translate(QStringLiteral("The house is small."), &why);
+    QVERIFY2(!out.isNull(), qPrintable(why));
+    QCOMPARE(out, QStringLiteral("Das Haus ist klein."));
 }
 
 QTEST_MAIN(TestText)
