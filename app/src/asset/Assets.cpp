@@ -17,6 +17,8 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 
+#include <optional>
+
 namespace Asset {
 
 namespace {
@@ -437,6 +439,15 @@ QVector<Item> packItems(Category category)
     return out;
 }
 
+/** The preset object style called @a name, if there is one. */
+std::optional<Doc::ObjectStyle> presetStyle(const QString &name)
+{
+    for (const Doc::ObjectStyle &style : Doc::presetObjectStyles())
+        if (style.name == name)
+            return style;
+    return std::nullopt;
+}
+
 /** True for a key that names an asset in one of Jan's packs rather than one
  *  of the application's own.
  *
@@ -804,6 +815,11 @@ Design design(const Item &item)
         o.cornerRadius = 6;
         o.fill = Ink::Fill::solid(Ink::Colour::schemeSlot(2, 0.35));
         o.line = Ink::Stroke::none();
+        // The style itself, not just its name: a name on its own is a link
+        // nothing resolves on the swatch's scratch page, so all 35 swatches
+        // drew this same rectangle (JAN-1019, JAN-1117).
+        if (const auto style = presetStyle(item.payload))
+            style->applyTo(o);
         o.objectStyle = item.payload;
         design.add(o);
         return design;
@@ -916,12 +932,25 @@ QStringList insert(Doc::Publication *publication, const Item &item, const QPoint
         // Applying, not placing. A style with nothing selected is not an
         // insertion and says so by returning nothing, which is what lets the
         // Insert button be disabled for it.
+        //
+        // As the Styles panel does it: a preset is adopted into the
+        // publication the first time it is used, so the link survives a save
+        // and Update Style reaches it, and its attributes go onto the objects.
+        // Setting the name alone, as this used to, linked the object to a
+        // style it never looked like (JAN-1117).
+        if (!publication->objectStyle(item.payload)) {
+            if (const auto style = presetStyle(item.payload))
+                publication->setObjectStyle(*style);
+        }
+        const Doc::ObjectStyle *style = publication->objectStyle(item.payload);
         QStringList changed;
         for (const QString &id : targets) {
             const Doc::PageObject *existing = publication->object(id);
             if (!existing)
                 continue;
             Doc::PageObject o = *existing;
+            if (style)
+                style->applyTo(o);
             o.objectStyle = item.payload;
             publication->updateObject(o);
             changed.append(id);
