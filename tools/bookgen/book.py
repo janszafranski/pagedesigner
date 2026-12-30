@@ -146,6 +146,7 @@ SHOT_PPI = 300
 # KDP's smallest type. The numbers on the picture of the window are set at
 # this or more, whatever size the picture prints.
 MIN_TYPE = 7.0
+GUTTER_SLACK = 0.04 * inch
 
 
 def gutter_for(pages):
@@ -158,7 +159,10 @@ def gutter_for(pages):
 
 def set_geometry(gutter_in):
     global MARGIN_INNER, FRAME_W, FRAME_H
-    MARGIN_INNER = gutter_in * inch
+    # A script face's swash and a table's rule can sit a point or two outside
+    # their frame (0.48 in was measured on a specimen page with the frame at
+    # exactly 0.5), so the frame starts GUTTER_SLACK inside KDP's minimum.
+    MARGIN_INNER = gutter_in * inch + GUTTER_SLACK
     FRAME_W = PAGE_W - MARGIN_INNER - MARGIN_OUTER
     FRAME_H = PAGE_H - MARGIN_TOP - MARGIN_BOTTOM
 
@@ -1367,8 +1371,9 @@ def strip_for_print(path):
     import pikepdf
     with pikepdf.open(path, allow_overwriting_input=True) as pdf:
         for page in pdf.pages:
-            if "/Annots" in page:
-                del page["/Annots"]
+            for k in ("/Annots", "/Trans"):
+                if k in page:
+                    del page[k]
         for k in ("/Outlines", "/Names", "/Dests", "/PageMode", "/OpenAction"):
             if k in pdf.Root:
                 del pdf.Root[k]
