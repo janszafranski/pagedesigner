@@ -109,7 +109,11 @@ struct FilterParameter
      *  initial value. A filter whose initial value already *does* something —
      *  Auto Focus and Face Retouch start at 50 % so that adding one shows it
      *  (JAN-1094) — has to say where nothing is, or isIdentity() would call
-     *  the freshly added filter an identity and the stack would skip it. */
+     *  the freshly added filter an identity and the stack would skip it.
+     *  So do Sepia, Sharpen, Blur and the rest that start part-way up
+     *  (JAN-1118). A filter that acts at every value it can take — Posterise,
+     *  Threshold, Pixelate, Diffuse — gives a neutral outside its range, so
+     *  it is never an identity. */
     std::optional<double> neutral;
 
     double neutralValue() const { return neutral.value_or(initial); }

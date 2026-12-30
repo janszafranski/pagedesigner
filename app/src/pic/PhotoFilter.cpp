@@ -21,12 +21,26 @@ FilterParameter param(const QString &name, double minimum, double maximum, doubl
     return FilterParameter{name, minimum, maximum, initial, unit};
 }
 
+/** @a p, doing nothing at @a neutral rather than at its initial value. */
+FilterParameter withNeutral(FilterParameter p, double neutral)
+{
+    p.neutral = neutral;
+    return p;
+}
+
+/** @a p, for a filter that changes the picture at every value @a p can take —
+ *  Posterise at 16 levels still quantises, and Pixelate's smallest block is
+ *  2 px. Its neutral is below its minimum, which setValue() never lets a
+ *  value reach, so the filter is never an identity and never skipped. */
+FilterParameter actsAtEveryValue(FilterParameter p)
+{
+    return withNeutral(p, p.minimum - 1);
+}
+
 /** A strength that starts at @a initial and does nothing at 0. */
 FilterParameter strength(double initial)
 {
-    FilterParameter p = param(QStringLiteral("Strength"), 0, 1, initial, QStringLiteral("%"));
-    p.neutral = 0.0;
-    return p;
+    return withNeutral(param(QStringLiteral("Strength"), 0, 1, initial, QStringLiteral("%")), 0);
 }
 
 /** The filter table. Everything about a filter that is not its values is
@@ -70,36 +84,36 @@ QVector<FilterDefinition> buildDefinitions()
          param(QStringLiteral("Lightness"), -1, 1, 0, pc), colourise,
          param(QStringLiteral("Colourise hue"), 0, 360, 0, QStringLiteral("°"))});
     add(FilterKind::Sharpen, "sharpen", "Sharpen", FilterCategory::Adjustment,
-        {param(QStringLiteral("Amount"), 0, 1, 0.4, pc)});
+        {withNeutral(param(QStringLiteral("Amount"), 0, 1, 0.4, pc), 0)});
     add(FilterKind::Blur, "blur", "Blur", FilterCategory::Adjustment,
-        {param(QStringLiteral("Radius"), 0, 32, 4, QStringLiteral("px"))});
+        {withNeutral(param(QStringLiteral("Radius"), 0, 32, 4, QStringLiteral("px")), 0)});
     add(FilterKind::Greyscale, "greyscale", "Greyscale", FilterCategory::Adjustment, {});
     add(FilterKind::Invert, "invert", "Invert", FilterCategory::Adjustment, {});
     add(FilterKind::RedEye, "red-eye", "Red-eye", FilterCategory::Adjustment,
-        {param(QStringLiteral("Strength"), 0, 1, 0.8, pc)});
+        {withNeutral(param(QStringLiteral("Strength"), 0, 1, 0.8, pc), 0)});
     add(FilterKind::FaceRetouch, "face-retouch", "Face Retouch", FilterCategory::Adjustment,
         {strength(0.5)});
 
     add(FilterKind::Sepia, "sepia", "Sepia", FilterCategory::Effect,
-        {param(QStringLiteral("Amount"), 0, 1, 1, pc)});
+        {withNeutral(param(QStringLiteral("Amount"), 0, 1, 1, pc), 0)});
     add(FilterKind::Duotone, "duotone", "Duotone", FilterCategory::Effect,
         {param(QStringLiteral("Hue"), 0, 360, 210, QStringLiteral("°")),
-         param(QStringLiteral("Amount"), 0, 1, 1, pc)});
+         withNeutral(param(QStringLiteral("Amount"), 0, 1, 1, pc), 0)});
     add(FilterKind::Posterise, "posterise", "Posterise", FilterCategory::Effect,
-        {param(QStringLiteral("Levels"), 2, 16, 5)});
+        {actsAtEveryValue(param(QStringLiteral("Levels"), 2, 16, 5))});
     add(FilterKind::Threshold, "threshold", "Threshold", FilterCategory::Effect,
-        {param(QStringLiteral("Level"), 0, 1, 0.5)});
+        {actsAtEveryValue(param(QStringLiteral("Level"), 0, 1, 0.5))});
     add(FilterKind::Vignette, "vignette", "Vignette", FilterCategory::Effect,
-        {param(QStringLiteral("Amount"), 0, 1, 0.5, pc),
+        {withNeutral(param(QStringLiteral("Amount"), 0, 1, 0.5, pc), 0),
          param(QStringLiteral("Radius"), 0.1, 1.5, 0.8)});
     add(FilterKind::AutoFocus, "auto-focus", "Auto Focus", FilterCategory::Effect,
         {strength(0.5)});
     add(FilterKind::Pixelate, "pixelate", "Pixelate", FilterCategory::Effect,
-        {param(QStringLiteral("Size"), 2, 64, 8, QStringLiteral("px"))});
+        {actsAtEveryValue(param(QStringLiteral("Size"), 2, 64, 8, QStringLiteral("px")))});
     add(FilterKind::Emboss, "emboss", "Emboss", FilterCategory::Effect,
-        {param(QStringLiteral("Amount"), 0, 1, 0.6, pc)});
+        {withNeutral(param(QStringLiteral("Amount"), 0, 1, 0.6, pc), 0)});
     add(FilterKind::Diffuse, "diffuse", "Diffuse", FilterCategory::Effect,
-        {param(QStringLiteral("Radius"), 1, 16, 4, QStringLiteral("px"))});
+        {actsAtEveryValue(param(QStringLiteral("Radius"), 1, 16, 4, QStringLiteral("px")))});
     return out;
 }
 

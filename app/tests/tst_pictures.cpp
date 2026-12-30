@@ -1938,17 +1938,39 @@ void TestPictures::aFilterWithEveryParameterAtItsInitialValueIsAnIdentity()
         if (definition.parameters.isEmpty())
             continue;
         QCOMPARE(filter.values.size(), definition.parameters.size());
-        // Auto Focus and Face Retouch start doing something, so that adding
-        // one shows it (JAN-1094); they are the identity at their neutral.
+        // Sepia, Sharpen, Auto Focus and the like start doing something, so
+        // that adding one shows it (JAN-1094, JAN-1118); they are the identity
+        // at their neutral. Posterise, Pixelate and the like act at every
+        // value, so their neutral is out of range and they never are.
         bool startsNeutral = true;
+        bool reachable = true;
         Filter neutral = filter;
         for (int i = 0; i < definition.parameters.size(); ++i) {
             const FilterParameter &p = definition.parameters.at(i);
             startsNeutral = startsNeutral && p.neutralValue() == p.initial;
+            reachable = reachable && p.neutralValue() >= p.minimum && p.neutralValue() <= p.maximum;
             neutral.setValue(i, p.neutralValue());
         }
-        QVERIFY2(filter.isIdentity() == startsNeutral, qPrintable(definition.label));
-        QVERIFY2(neutral.isIdentity(), qPrintable(definition.label));
+        QVERIFY2(filter.isIdentity() == (startsNeutral && reachable), qPrintable(definition.label));
+        QVERIFY2(neutral.isIdentity() == reachable, qPrintable(definition.label));
+        if (!reachable) {
+            for (int i = 0; i < definition.parameters.size(); ++i) {
+                const FilterParameter &p = definition.parameters.at(i);
+                for (const double v : {p.minimum, p.maximum}) {
+                    Filter at = filter;
+                    at.setValue(i, v);
+                    QVERIFY2(!at.isIdentity(), qPrintable(definition.label));
+                }
+            }
+            continue;
+        }
+        // And an identity really does leave the picture alone, or the stack
+        // skipping it would be a change.
+        QImage picture(9, 9, QImage::Format_ARGB32);
+        for (int y = 0; y < picture.height(); ++y)
+            for (int x = 0; x < picture.width(); ++x)
+                picture.setPixel(x, y, qRgba(x * 28, y * 28, (x * y * 7) % 256, 255));
+        QVERIFY2(applyFilter(picture, neutral) == picture, qPrintable(definition.label));
     }
     // Every filter has a token, a label and a round trip.
     for (const FilterDefinition &definition : filterDefinitions()) {
