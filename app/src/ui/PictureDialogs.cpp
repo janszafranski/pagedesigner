@@ -5,6 +5,7 @@
 #include "../pic/AiImage.h"
 #include "../pic/Inpaint.h"
 #include "../pic/PictureLibrary.h"
+#include "../pic/Upscale.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -29,6 +30,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPixmap>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -593,30 +595,53 @@ void runAside(const std::function<void()> &work)
     delete thread;
 }
 
+/** A model this application downloads on first use, and how. */
+struct ModelFiles
+{
+    const Pic::Inpaint::Model &model;
+    bool (*installed)();
+    QString (*directory)();
+    bool (*download)(const std::function<bool(qint64, qint64)> &, QString *);
+    QString usedBy;  ///< "Magic Eraser and Magic Expand work", "Upscale works"
+};
+
+ModelFiles lama()
+{
+    return {Pic::Inpaint::model(), &Pic::Inpaint::isInstalled, &Pic::Inpaint::modelDirectory,
+            &Pic::Inpaint::download, QStringLiteral("Magic Eraser and Magic Expand work")};
+}
+
+ModelFiles realEsrgan()
+{
+    return {Pic::Upscale::model(), &Pic::Upscale::isInstalled, &Pic::Upscale::modelDirectory,
+            &Pic::Upscale::download, QStringLiteral("Upscale works")};
+}
+
 /** The model on disk, fetching it first if this is the first use — after
  *  saying how big it is and what its terms are. @a what is the sentence
  *  saying what the model is for. False when there is no model to use, having
  *  said why. */
-bool haveModel(QWidget *parent, const QString &title, const QString &what)
+bool haveModel(QWidget *parent, const QString &title, const QString &what, const ModelFiles &files)
 {
     QString why;
     if (!Pic::Inpaint::isSupported(&why)) {
         QMessageBox::information(parent, title, why);
         return false;
     }
-    if (Pic::Inpaint::isInstalled())
+    if (files.installed())
         return true;
-    const Pic::Inpaint::Model &m = Pic::Inpaint::model();
+    const Pic::Inpaint::Model &m = files.model;
+    const double mb = m.bytes / 1e6;
     if (QMessageBox::question(
             parent, title,
             QStringLiteral("%5 with %1, a picture model that runs on this computer. It is "
                            "free (%2 licence) and needs downloading once: <b>%3 MB</b> from "
                            "Hugging Face.<br><br>It is kept in %4 with its licence beside "
-                           "it, and after that Magic Eraser and Magic Expand work without "
-                           "the internet.<br><br>Download it now?")
+                           "it, and after that %6 without the internet.<br><br>Download it "
+                           "now?")
                 .arg(m.name, m.licence)
-                .arg(qRound(m.bytes / 1e6))
-                .arg(QDir::toNativeSeparators(Pic::Inpaint::modelDirectory()), what))
+                .arg(mb < 20 ? QString::number(mb, 'f', 1) : QString::number(qRound(mb)))
+                .arg(QDir::toNativeSeparators(files.directory()), what, files.usedBy))
         != QMessageBox::Yes)
         return false;
 
@@ -627,15 +652,15 @@ bool haveModel(QWidget *parent, const QString &title, const QString &what)
     fetching.setMinimumDuration(0);
     fetching.setValue(0);
     QString error;
-    const bool ok = Pic::Inpaint::download(
+    const bool ok = files.download(
         [&](qint64 got, qint64 total) {
             if (total <= 0)
                 total = m.bytes;
             fetching.setValue(int(1000 * got / qMax<qint64>(1, total)));
             fetching.setLabelText(QStringLiteral("Downloading %1… %2 of %3 MB")
                                       .arg(m.name)
-                                      .arg(qRound(got / 1e6))
-                                      .arg(qRound(total / 1e6)));
+                                      .arg(got / 1e6, 0, 'f', 1)
+                                      .arg(total / 1e6, 0, 'f', 1));
             return !fetching.wasCanceled();
         },
         &error);
@@ -645,21 +670,25 @@ bool haveModel(QWidget *parent, const QString &title, const QString &what)
     return ok;
 }
 
-using ModelWork = std::function<QImage(const Pic::Inpaint::Filler &,
-                                       const std::function<bool(int, int)> &, QString *)>;
+/** What runModel() runs on the worker thread: told "part n of m" before each
+ *  part, and stopped when that returns false. */
+using ModelWork =
+    std::function<QImage(const std::function<bool(int, int)> &progress, QString *error)>;
 
-/** Fetch the model if need be, load it into @a engine if it is not, and run
- *  @a work on a worker thread under a progress dialog with Cancel. The
- *  result, or null having said why (or because Cancel was pressed);
- *  @a seconds is how long the work took. */
+/** Fetch the model if need be, @a load it if @a loaded says it is not yet, and
+ *  run @a work on a worker thread under a progress dialog whose Cancel calls
+ *  @a cancel. @a doing is the progress line ("Filling in"). The result, or
+ *  null having said why (or because Cancel was pressed); @a seconds is how
+ *  long the work took. */
 QImage runModel(QWidget *dialog, const QString &title, const QString &what,
-                Pic::Inpaint::Engine &engine, const ModelWork &work, double *seconds)
+                const ModelFiles &files, bool loaded, const std::function<bool(QString *)> &load,
+                const std::function<void()> &cancel, const QString &doing, const ModelWork &work,
+                double *seconds)
 {
-    if (!haveModel(dialog, title, what))
+    if (!haveModel(dialog, title, what, files))
         return {};
-    const Pic::Inpaint::Model &m = Pic::Inpaint::model();
-    QProgressDialog busy(QStringLiteral("Loading %1…").arg(m.name), QStringLiteral("Cancel"), 0,
-                         0, dialog);
+    QProgressDialog busy(QStringLiteral("Loading %1…").arg(files.model.name),
+                         QStringLiteral("Cancel"), 0, 0, dialog);
     busy.setWindowTitle(title);
     busy.setWindowModality(Qt::WindowModal);
     busy.setMinimumDuration(0);
@@ -667,10 +696,10 @@ QImage runModel(QWidget *dialog, const QString &title, const QString &what,
     QApplication::processEvents();
 
     QString error;
-    if (!engine.isLoaded()) {
-        bool loaded = false;
-        runAside([&] { loaded = engine.load(Pic::Inpaint::modelPath(), &error); });
-        if (!loaded) {
+    if (!loaded) {
+        bool ok = false;
+        runAside([&] { ok = load(&error); });
+        if (!ok) {
             busy.close();
             QMessageBox::warning(dialog, title, error);
             return {};
@@ -683,15 +712,16 @@ QImage runModel(QWidget *dialog, const QString &title, const QString &what,
     std::atomic<bool> stop{false};
     QObject::connect(&busy, &QProgressDialog::canceled, dialog, [&] {
         stop = true;
-        engine.cancel();
+        cancel();
     });
     QTimer tick;
     QObject::connect(&tick, &QTimer::timeout, &busy, [&] {
         if (total > 0) {
             busy.setMaximum(total);
             busy.setValue(done);
-            busy.setLabelText(total == 1 ? QStringLiteral("Filling in…")
-                                         : QStringLiteral("Filling in, part %1 of %2…")
+            busy.setLabelText(total == 1 ? QStringLiteral("%1…").arg(doing)
+                                         : QStringLiteral("%1, part %2 of %3…")
+                                               .arg(doing)
                                                .arg(qMin(done + 1, int(total)))
                                                .arg(int(total)));
         }
@@ -702,9 +732,6 @@ QImage runModel(QWidget *dialog, const QString &title, const QString &what,
     QImage result;
     runAside([&] {
         result = work(
-            [&engine](const QImage &image, const QImage &mask, QString *why) {
-                return engine.fill(image, mask, why);
-            },
             [&](int n, int of) {
                 done = n;
                 total = of;
@@ -719,6 +746,28 @@ QImage runModel(QWidget *dialog, const QString &title, const QString &what,
     if (result.isNull() && !stop)
         QMessageBox::warning(dialog, title, error);
     return result;
+}
+
+/** runModel() for Magic Eraser and Magic Expand: LaMa, in @a engine, each
+ *  square through Engine::fill(). */
+QImage runLama(QWidget *dialog, const QString &title, const QString &what,
+               Pic::Inpaint::Engine &engine,
+               const std::function<QImage(const Pic::Inpaint::Filler &,
+                                          const std::function<bool(int, int)> &, QString *)> &work,
+               double *seconds)
+{
+    return runModel(
+        dialog, title, what, lama(), engine.isLoaded(),
+        [&](QString *error) { return engine.load(Pic::Inpaint::modelPath(), error); },
+        [&] { engine.cancel(); }, QStringLiteral("Filling in"),
+        [&](const std::function<bool(int, int)> &progress, QString *error) {
+            return work(
+                [&engine](const QImage &image, const QImage &mask, QString *why) {
+                    return engine.fill(image, mask, why);
+                },
+                progress, error);
+        },
+        seconds);
 }
 
 } // namespace
@@ -857,7 +906,7 @@ QImage magicEraser(QWidget *parent, const QImage &picture)
             return;
         const QImage holes = brushwork.rasterise(working.size());
         double seconds = 0;
-        const QImage result = runModel(
+        const QImage result = runLama(
             &dialog, QStringLiteral("Magic Eraser"),
             QStringLiteral("Magic Eraser fills in what you brush over"), engine,
             [&](const Pic::Inpaint::Filler &fill, const std::function<bool(int, int)> &progress,
@@ -1074,7 +1123,7 @@ QImage magicExpand(QWidget *parent, const QImage &picture, double frameRatio, QM
         if (next.isNull())
             return;
         double seconds = 0;
-        const QImage result = runModel(
+        const QImage result = runLama(
             &dialog, QStringLiteral("Magic Expand"),
             QStringLiteral("Magic Expand makes up the new strip"), engine,
             [&](const Pic::Inpaint::Filler &fill, const std::function<bool(int, int)> &progress,
@@ -1100,6 +1149,144 @@ QImage magicExpand(QWidget *parent, const QImage &picture, double frameRatio, QM
     if (added)
         *added = total;
     return working;
+}
+
+// ----------------------------------------------------------- §14.49 Upscale
+
+QImage upscale(QWidget *parent, const QImage &picture, double shownWidth, int *factor)
+{
+    if (picture.isNull())
+        return {};
+    // Pixels to the inch at the size it is on the page; 0 when not known.
+    const double ppi = shownWidth > 0 ? picture.width() / (shownWidth / 72.0) : 0;
+    const auto fits = [&](int k) {
+        return qint64(picture.width()) * picture.height() * k * k <= Pic::Upscale::kMostPixels;
+    };
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("upscaleDialog"));
+    dialog.setWindowTitle(QStringLiteral("Upscale"));
+    auto *layout = new QVBoxLayout(&dialog);
+
+    auto *intro = new QLabel(
+        QStringLiteral("Make the picture two or four times bigger and sharper, for a photo "
+                       "that looks soft or blocky at the size it is on the page. Edges, lines "
+                       "and faces come out crisper and JPEG blocks and noise are cleaned up. "
+                       "Fine texture such as grass or fabric comes out smoother, and it will "
+                       "not invent detail that is not there."),
+        &dialog);
+    intro->setWordWrap(true);
+    intro->setMaximumWidth(420);
+    layout->addWidget(intro);
+
+    auto *preview = new QLabel(&dialog);
+    preview->setAlignment(Qt::AlignCenter);
+    preview->setPixmap(QPixmap::fromImage(
+        picture.width() > 400 || picture.height() > 260
+            ? picture.scaled(400, 260, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+            : picture));
+    layout->addWidget(preview);
+
+    const auto sizeText = [&](int k) {
+        QString t = QStringLiteral("%1 × %2 pixels").arg(picture.width() * k).arg(picture.height() * k);
+        if (ppi > 0)
+            t += QStringLiteral(", %1 ppi on the page").arg(qRound(ppi * k));
+        return t;
+    };
+    auto *now = new QLabel(QStringLiteral("Now: %1.").arg(sizeText(1)), &dialog);
+    now->setObjectName(QStringLiteral("upscaleNow"));
+    layout->addWidget(now);
+
+    auto *how = new QGroupBox(QStringLiteral("Make it"), &dialog);
+    auto *howLayout = new QVBoxLayout(how);
+    auto *by2 = new QRadioButton(QStringLiteral("2 × bigger: %1").arg(sizeText(2)), how);
+    by2->setObjectName(QStringLiteral("upscaleBy2"));
+    auto *by4 = new QRadioButton(QStringLiteral("4 × bigger: %1").arg(sizeText(4)), how);
+    by4->setObjectName(QStringLiteral("upscaleBy4"));
+    howLayout->addWidget(by2);
+    howLayout->addWidget(by4);
+    layout->addWidget(how);
+    by2->setEnabled(fits(2));
+    by4->setEnabled(fits(4));
+    // The smaller step that is enough for print (300 ppi), else the bigger.
+    (fits(4) && !(ppi > 0 && ppi * 2 >= 300) ? by4 : by2)->setChecked(true);
+
+    auto *warning = new QLabel(&dialog);
+    warning->setObjectName(QStringLiteral("upscaleWarning"));
+    warning->setWordWrap(true);
+    warning->setMaximumWidth(420);
+    warning->setStyleSheet(QStringLiteral("color: #b35900;"));
+    if (!fits(2))
+        warning->setText(QStringLiteral(
+            "This picture is too big to upscale here: twice as big would be more than %1 "
+            "megapixels.")
+                             .arg(Pic::Upscale::kMostPixels / 1'000'000));
+    else if (ppi >= 300)
+        warning->setText(QStringLiteral(
+            "This picture is already %1 ppi at the size it is on the page, which is sharp "
+            "enough for print. Upscaling it makes the publication bigger without making the "
+            "picture look sharper.")
+                             .arg(qRound(ppi)));
+    else if (!fits(4))
+        warning->setText(QStringLiteral("4 × would be more than %1 megapixels, so only 2 × is "
+                                        "offered for a picture this size.")
+                             .arg(Pic::Upscale::kMostPixels / 1'000'000));
+    warning->setVisible(!warning->text().isEmpty());
+    layout->addWidget(warning);
+
+    auto *status = new QLabel(&dialog);
+    status->setObjectName(QStringLiteral("upscaleStatus"));
+    status->setWordWrap(true);
+    status->setMaximumWidth(420);
+    const Pic::Inpaint::Model &m = Pic::Upscale::model();
+    status->setText(QStringLiteral("%1 (%2), on this computer. %3")
+                        .arg(m.name, m.licence,
+                             Pic::Upscale::isInstalled()
+                                 ? QStringLiteral("Ready.")
+                                 : QStringLiteral("Downloaded on first use (%1 MB).")
+                                       .arg(m.bytes / 1e6, 0, 'f', 1)));
+    layout->addWidget(status);
+
+    auto *buttons = okCancel(&dialog);
+    QPushButton *go = buttons->button(QDialogButtonBox::Ok);
+    go->setText(QStringLiteral("Upscale"));
+    go->setObjectName(QStringLiteral("upscaleGo"));
+    go->setEnabled(fits(2));
+    layout->addWidget(buttons);
+
+    // OK runs the model and closes only once there is a result; Cancel in the
+    // progress dialog leaves this one open to choose again.
+    QImage result;
+    QObject::disconnect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    Pic::Upscale::Engine engine;
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        const int k = by4->isChecked() ? 4 : 2;
+        double seconds = 0;
+        result = runModel(
+            &dialog, QStringLiteral("Upscale"),
+            QStringLiteral("Upscale makes the picture bigger and sharper"), realEsrgan(),
+            engine.isLoaded(),
+            [&](QString *error) { return engine.load(Pic::Upscale::modelPath(), error); },
+            [&] { engine.cancel(); }, QStringLiteral("Upscaling"),
+            [&](const std::function<bool(int, int)> &progress, QString *error) {
+                return Pic::Upscale::upscale(
+                    picture, k,
+                    [&engine](const QImage &image, QString *why) {
+                        return engine.enlarge(image, why);
+                    },
+                    progress, error);
+            },
+            &seconds);
+        if (result.isNull())
+            return;
+        if (factor)
+            *factor = k;
+        dialog.accept();
+    });
+
+    if (dialog.exec() != QDialog::Accepted)
+        return {};
+    return result;
 }
 
 // ----------------------------------------------------- §14.16 Photo Filters

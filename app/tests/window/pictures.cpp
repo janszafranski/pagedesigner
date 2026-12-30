@@ -1452,6 +1452,167 @@ void MagicExpandRow::anExpandedPictureGrowsItsFrameAndStaysWhereItWas()
     QVERIFY(w.publication()->toJson() == before);
 }
 
+// Upscale (JAN-1092)
+class UpscaleRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void upscaleIsOnTheMenuAndTheBarAndSaysHowSharpThePictureIs();
+    void anUpscaledPictureStaysTheSameSizeAndPlaceOnThePage();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(UpscaleRow, "pictures/UpscaleRow", 1367, 2);
+
+void UpscaleRow::upscaleIsOnTheMenuAndTheBarAndSaysHowSharpThePictureIs()
+{
+    const QString action = QStringLiteral("edit.upscale");
+    const QString path = testPicture(QStringLiteral("upscale-menu.png"), 300, 200);
+    QVERIFY(!path.isEmpty());
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    QVERIFY2(w.action(action), "Edit ▸ Upscale… is in the specification");
+    QVERIFY(w.isImplemented(action));
+    QVERIFY2(!w.action(action)->isEnabled(), "Upscale needs a picture selected");
+
+    // 300 pixels across 216 points (3 inches) is 100 ppi: soft in print.
+    const QString id = scene.picture(path, QRectF(100, 100, 216, 144));
+    QVERIFY(!id.isEmpty());
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    QVERIFY(w.action(action)->isEnabled());
+    QVERIFY2(w.findChild<QToolButton *>(QStringLiteral("context:Upscale")),
+             "§9.17 has no Upscale button");
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    const auto look = [&](const std::function<void(QDialog *)> &check) {
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            QDialog *dialog = w.findChild<QDialog *>(QStringLiteral("upscaleDialog"));
+            QVERIFY(dialog);
+            check(dialog);
+            opened = true;
+            dialog->reject();
+        });
+        w.action(action)->trigger();
+        QApplication::processEvents();
+        QVERIFY(opened);
+    };
+    look([](QDialog *dialog) {
+        auto *by2 = dialog->findChild<QRadioButton *>(QStringLiteral("upscaleBy2"));
+        auto *by4 = dialog->findChild<QRadioButton *>(QStringLiteral("upscaleBy4"));
+        auto *now = dialog->findChild<QLabel *>(QStringLiteral("upscaleNow"));
+        auto *warning = dialog->findChild<QLabel *>(QStringLiteral("upscaleWarning"));
+        auto *status = dialog->findChild<QLabel *>(QStringLiteral("upscaleStatus"));
+        auto *go = dialog->findChild<QPushButton *>(QStringLiteral("upscaleGo"));
+        QVERIFY(by2 && by4 && now && warning && status && go);
+        QVERIFY2(now->text().contains(QStringLiteral("300 × 200 pixels, 100 ppi")),
+                 qPrintable(now->text()));
+        QVERIFY2(by2->text().contains(QStringLiteral("600 × 400 pixels, 200 ppi")),
+                 qPrintable(by2->text()));
+        QVERIFY(by4->text().contains(QStringLiteral("1200 × 800 pixels, 400 ppi")));
+        // ×2 is not enough for print, so ×4 is chosen to start with.
+        QVERIFY(by4->isChecked());
+        QVERIFY2(warning->isHidden(), "a 100 ppi picture is worth upscaling");
+        QVERIFY(status->text().contains(QStringLiteral("Real-ESRGAN")));
+        QVERIFY(status->text().contains(QStringLiteral("BSD-3-Clause")));
+        QVERIFY(go->isEnabled());
+        QCOMPARE(go->text(), QStringLiteral("Upscale"));
+    });
+    QCOMPARE(w.undoStack()->count(), 0);
+    QVERIFY2(w.publication()->toJson() == before, "Cancel changes nothing");
+
+    // Shrunk to an inch across it is 300 ppi already: the dialog says so.
+    {
+        PageObject edited = *w.publication()->object(id);
+        edited.box = QRectF(100, 100, 72, 48);
+        w.publication()->updateObject(edited);
+    }
+    w.undoStack()->clear();
+    const QJsonObject small = w.publication()->toJson();
+    look([](QDialog *dialog) {
+        auto *warning = dialog->findChild<QLabel *>(QStringLiteral("upscaleWarning"));
+        auto *by2 = dialog->findChild<QRadioButton *>(QStringLiteral("upscaleBy2"));
+        QVERIFY(warning && by2);
+        QVERIFY(!warning->isHidden());
+        QVERIFY2(warning->text().contains(QStringLiteral("already 300 ppi")),
+                 qPrintable(warning->text()));
+        QVERIFY(warning->text().contains(QStringLiteral("sharp enough for print")));
+        QVERIFY2(by2->isChecked(), "the smaller step, when the picture is sharp already");
+    });
+    QCOMPARE(w.undoStack()->count(), 0);
+    QVERIFY(w.publication()->toJson() == small);
+}
+
+void UpscaleRow::anUpscaledPictureStaysTheSameSizeAndPlaceOnThePage()
+{
+    // Driven at applyUpscale(), as Magic Expand is at applyMagicExpand(): the
+    // dialog is modal. tst_pictures runs the real model where it is present.
+    const QString path = testPicture(QStringLiteral("upscale-linked.png"), 240, 160);
+    QVERIFY(!path.isEmpty());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QByteArray original = file.readAll();
+    file.close();
+
+    MainWindow w;
+    Scene scene(&w);
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString id = scene.picture(path, QRectF(100, 100, 180, 120));
+    QVERIFY(!id.isEmpty());
+    {
+        PageObject edited = *w.publication()->object(id);
+        edited.picture.zoom = 1.3;
+        edited.picture.pan = QPointF(4, -3);
+        w.publication()->updateObject(edited);
+    }
+    w.canvas()->setSelection({id});
+    QApplication::processEvents();
+    w.undoStack()->clear();
+    const QJsonObject before = w.publication()->toJson();
+
+    const auto content = [&w, &id] {
+        const PageObject *o = w.publication()->object(id);
+        return o->contentRect(Doc::pictureNaturalSize(w.publication(), *o));
+    };
+    const QRectF contentWas = content();
+    const QRectF boxWas = w.publication()->object(id)->box;
+
+    const QImage picture = Doc::pictureBits(w.publication(), *w.publication()->object(id)).image;
+    QCOMPARE(picture.size(), QSize(240, 160));
+    for (const int dpm : {0, 11811}) {  // no resolution said, and 300 dpi
+        QImage bigger = picture.scaled(960, 640).convertToFormat(QImage::Format_RGB32);
+        if (dpm) {
+            bigger.setDotsPerMeterX(dpm);
+            bigger.setDotsPerMeterY(dpm);
+        }
+        QVERIFY(w.applyUpscale(id, bigger));
+        QCOMPARE(w.undoStack()->undoText(), QStringLiteral("Upscale"));
+        const PageObject *after = w.publication()->object(id);
+        QVERIFY(after->picture.isEmbedded());
+        QCOMPARE(after->picture.pixelWidth, 960);
+        QCOMPARE(after->picture.pixelHeight, 640);
+        QCOMPARE(after->box, boxWas);
+        const QRectF now = content();
+        const auto near = [](double a, double b) { return std::abs(a - b) < 0.01; };
+        QVERIFY2(near(now.left(), contentWas.left()) && near(now.top(), contentWas.top())
+                     && near(now.width(), contentWas.width())
+                     && near(now.height(), contentWas.height()),
+                 qPrintable(QStringLiteral("%1,%2 %3x%4 was %5,%6 %7x%8")
+                                .arg(now.left()).arg(now.top()).arg(now.width())
+                                .arg(now.height()).arg(contentWas.left())
+                                .arg(contentWas.top()).arg(contentWas.width())
+                                .arg(contentWas.height())));
+        w.undoStack()->undo();
+        QVERIFY(w.publication()->toJson() == before);
+    }
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY2(file.readAll() == original, "the linked original on disk must not be written over");
+}
+
 // Create with AI, by both routes
 class CreateWithAiRow : public WindowTest
 {

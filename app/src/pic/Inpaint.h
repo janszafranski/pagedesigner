@@ -66,6 +66,15 @@ bool isInstalled();
 bool download(const std::function<bool(qint64 received, qint64 total)> &progress,
               QString *error);
 
+/** What download() does, for any model: @a m and its licence fetched into
+ *  @a folder, the model kept as @a path once its checksum is right, with
+ *  LICENSE.txt and a SOURCE.txt of @a used (what uses it) beside it. Upscale
+ *  keeps its model this way too. */
+bool fetchModel(const Model &m, const QString &folder, const QString &path, const QString &used,
+                const QString &original,
+                const std::function<bool(qint64 received, qint64 total)> &progress,
+                QString *error);
+
 /** The squares the model will be given for @a mask (any non-zero pixel is to
  *  be filled): one per separate patch of brushwork, patches close enough to
  *  share their surroundings taken together. Each is at least @a side pixels

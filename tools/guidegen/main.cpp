@@ -498,6 +498,16 @@ void theWindow(Guide &g)
         "on the page stays where it was. One Undo takes it back, and the photo file is left as "
         "it was."));
     g.prose(QStringLiteral(
+        "If a photograph looks soft or blocky at the size it is on the page, select it and "
+        "press <b>Upscale</b> on the picture bar, or choose <b>Edit ▸ Upscale…</b>. Choose "
+        "<b>2 × bigger</b> or <b>4 × bigger</b>; each says how many pixels the picture would "
+        "have and how sharp that is on the page. Edges, lines and faces come out crisper and "
+        "JPEG blocks are cleaned up, but fine texture such as grass comes out smoother, and it "
+        "will not invent detail that is not there. If the picture is already sharp enough for "
+        "print, the dialog says so. It is done on this computer by a free model, about half a "
+        "minute for an ordinary photo. The picture stays the same size on the page, one Undo "
+        "takes it back, and the photo file is left as it was."));
+    g.prose(QStringLiteral(
         "To crop a picture, select it with the Pointer, hold <b>Shift</b> and drag one "
         "of its eight handles. That edge of what shows moves in or out and the picture "
         "itself stays where it is. A drag without Shift resizes, as before. While Shift "

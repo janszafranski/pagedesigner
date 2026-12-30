@@ -472,6 +472,9 @@ private:
     /** Edit ▸ Magic Expand…, and §9.17's button (JAN-1091): make the selected
      *  picture bigger past its edges, the new strip made up, §14.48. */
     void magicExpand();
+    /** Edit ▸ Upscale…, and §9.17's button (JAN-1092): make the selected
+     *  picture two or four times bigger and sharper, §14.49. */
+    void upscalePicture();
     /** The shared half of Magic Eraser and Magic Expand: @a pixels in place of
      *  @a objectId's picture, embedded, with @a also run inside the same undo
      *  entry @a undoName. */
@@ -765,6 +768,11 @@ public:
      *  picture is shown at, and the picture is placed so that what was on the
      *  page stays exactly where it was. Embedded, as Magic Eraser's is. */
     bool applyMagicExpand(const QString &objectId, const QImage &grown, const QMargins &added);
+    /** Put @a bigger — Upscale's result — in place of @a objectId's pixels as
+     *  one "Upscale" undo entry. The picture stays exactly the size and place
+     *  it was on the page, with more pixels in it. Embedded, as Magic
+     *  Eraser's is. */
+    bool applyUpscale(const QString &objectId, const QImage &bigger);
 
     /** A workspace layout: apply one, and take the current arrangement as
      *  one. Public because the test drives them. */

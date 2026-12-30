@@ -15,6 +15,7 @@
 #include "pic/QrCode.h"
 #include "pic/Sample.h"
 #include "pic/SelectionMask.h"
+#include "pic/Upscale.h"
 
 #include <tuple>
 
@@ -84,6 +85,10 @@ private Q_SLOTS:
     void magicExpandWorksOutTheMarginsForAShape();
     void magicExpandAddsOnlyTheStripAndLeavesThePicture();
     void magicExpandCarriesASkyOnWithTheRealModel();
+
+    void upscaleTilesCoverThePictureOnceWithAMarginRound();
+    void upscaleKeepsEverySquareAndHalvesForTwo();
+    void upscaleSharpensWithTheRealModelAndShowsNoSeams();
 
     // --- the formats parity G names ---
     void everyNamedFormatIsInTheTable();
@@ -3796,6 +3801,177 @@ void TestPictures::magicExpandCarriesASkyOnWithTheRealModel()
         for (int x = 0; x < 800; x += 7)
             QCOMPARE(out.pixel(x, y), field.pixel(x, y));
     out.save(QDir::temp().filePath(QStringLiteral("pagedesigner-magic-expand-field.png")));
+}
+
+// ------------------------------------------------------------------ Upscale
+
+void TestPictures::upscaleTilesCoverThePictureOnceWithAMarginRound()
+{
+    namespace Up = Pic::Upscale;
+    const QSize size(600, 300);
+    const QVector<Up::Tile> tiles = Up::tiles(size, 256, 16);
+    QCOMPARE(tiles.size(), 3 * 2);
+    // Every pixel is kept from exactly one square, and each square is its
+    // kept part with up to 16 pixels more round it, inside the picture.
+    QImage count(size, QImage::Format_Grayscale8);
+    count.fill(0);
+    const QRect bounds(QPoint(0, 0), size);
+    for (const Up::Tile &t : tiles) {
+        QVERIFY(bounds.contains(t.square));
+        QVERIFY(t.square.contains(t.keep));
+        QCOMPARE(t.square, t.keep.adjusted(-16, -16, 16, 16) & bounds);
+        for (int y = t.keep.top(); y <= t.keep.bottom(); ++y)
+            for (int x = t.keep.left(); x <= t.keep.right(); ++x)
+                ++count.scanLine(y)[x];
+    }
+    for (int y = 0; y < size.height(); ++y)
+        for (int x = 0; x < size.width(); ++x)
+            QCOMPARE(int(count.constScanLine(y)[x]), 1);
+    QVERIFY(Up::tiles(QSize()).isEmpty());
+    QCOMPARE(Up::tiles(QSize(100, 40)).size(), 1);
+}
+
+void TestPictures::upscaleKeepsEverySquareAndHalvesForTwo()
+{
+    namespace Up = Pic::Upscale;
+    // A picture of distinct colours, with alpha, at 150 dpi.
+    QImage picture(530, 290, QImage::Format_ARGB32);
+    for (int y = 0; y < picture.height(); ++y)
+        for (int x = 0; x < picture.width(); ++x)
+            picture.setPixel(x, y, qRgba((x * 7) % 256, (y * 11) % 256, (x + y) % 256,
+                                         x < 265 ? 255 : 128));
+    picture.setDotsPerMeterX(5906);
+    picture.setDotsPerMeterY(5906);
+
+    // A stand-in model: each pixel four times over. Upscale through it must
+    // be exactly that, square edges and all.
+    int calls = 0;
+    QSize biggest;
+    const Up::Enlarger nearest = [&](const QImage &image, QString *) {
+        ++calls;
+        biggest = biggest.expandedTo(image.size());
+        return image.scaled(image.size() * 4, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+    };
+    QString error;
+    QVector<int> heard;
+    const QImage four = Up::upscale(picture, 4, nearest,
+                                    [&](int done, int) { heard << done; return true; }, &error);
+    QVERIFY2(!four.isNull(), qPrintable(error));
+    QCOMPARE(four.size(), QSize(2120, 1160));
+    QCOMPARE(calls, 3 * 2);
+    QVERIFY2(biggest.width() <= 256 + 32 && biggest.height() <= 256 + 32,
+             "the model only ever sees one square and its margin");
+    QCOMPARE(heard.size(), calls + 1);
+    QCOMPARE(heard.last(), calls);
+    QCOMPARE(four.dotsPerMeterX(), 4 * 5906);
+    QCOMPARE(four.dotsPerMeterY(), 4 * 5906);
+    for (int y = 0; y < four.height(); y += 3)
+        for (int x = 0; x < four.width(); x += 3) {
+            const QRgb was = picture.pixel(x / 4, y / 4), is = four.pixel(x, y);
+            QCOMPARE(qRed(is), qRed(was));
+            QCOMPARE(qGreen(is), qGreen(was));
+            QCOMPARE(qBlue(is), qBlue(was));
+            // Alpha is scaled smoothly, not by the model: solid stays solid
+            // and half stays half away from where the two meet.
+            if (x < 1040)
+                QCOMPARE(qAlpha(is), 255);
+            else if (x > 1080)
+                QCOMPARE(qAlpha(is), 128);
+        }
+
+    // ×2 is ×4 with each 2 × 2 averaged, which for this stand-in is each
+    // pixel twice over.
+    const QImage two = Up::upscale(picture, 2, nearest, {}, &error);
+    QVERIFY2(!two.isNull(), qPrintable(error));
+    QCOMPARE(two.size(), QSize(1060, 580));
+    QCOMPARE(two.dotsPerMeterX(), 2 * 5906);
+    for (int y = 0; y < two.height(); y += 3)
+        for (int x = 0; x < two.width(); x += 3)
+            QCOMPARE(two.pixel(x, y) & 0xffffff, picture.pixel(x / 2, y / 2) & 0xffffff);
+
+    // Only 2 and 4; not past the size limit; a cancel stops before the
+    // model; a model that fails says so.
+    QVERIFY(Up::upscale(picture, 3, nearest, {}, &error).isNull());
+    QVERIFY(!error.isEmpty());
+    QImage huge(4100, 4000, QImage::Format_RGB32);
+    calls = 0;
+    QVERIFY(Up::upscale(huge, 2, nearest, {}, &error).isNull());
+    QVERIFY2(error.contains(QStringLiteral("megapixels")), qPrintable(error));
+    QCOMPARE(calls, 0);
+    QVERIFY(Up::upscale(picture, 4, nearest, [](int, int) { return false; }, &error).isNull());
+    QCOMPARE(calls, 0);
+    QCOMPARE(error, QStringLiteral("Cancelled."));
+    const Up::Enlarger broken = [](const QImage &, QString *why) {
+        *why = QStringLiteral("broken on purpose");
+        return QImage();
+    };
+    QVERIFY(Up::upscale(picture, 4, broken, {}, &error).isNull());
+    QCOMPARE(error, QStringLiteral("broken on purpose"));
+}
+
+void TestPictures::upscaleSharpensWithTheRealModelAndShowsNoSeams()
+{
+    namespace Up = Pic::Upscale;
+    QString why;
+    if (!Pic::Inpaint::isSupported(&why))
+        QSKIP(qPrintable(QStringLiteral("no ONNX Runtime: ") + why));
+    if (!Up::isInstalled())
+        QSKIP("the Real-ESRGAN model is not downloaded; point PAGEDESIGNER_UPSCALE_MODEL at "
+              "realesr-general-x4v3.onnx to run this");
+
+    // Hard black-on-white edges, made soft by shrinking to a quarter. Brought
+    // back up by the model they are closer to the sharp original than a
+    // smooth enlargement of the same small picture is.
+    QImage sharp(640, 640, QImage::Format_RGB32);
+    sharp.fill(Qt::white);
+    {
+        QPainter p(&sharp);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(Qt::black, 6));
+        for (int i = 0; i < 9; ++i) {
+            p.drawLine(40 + i * 64, 40, 40 + i * 64, 600);
+            p.drawEllipse(QPointF(320, 320), 30.0 + i * 30, 30.0 + i * 30);
+        }
+    }
+    const QImage small =
+        sharp.scaled(160, 160, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+
+    Up::Engine engine;
+    QString error;
+    QVERIFY2(engine.load(Up::modelPath(), &error), qPrintable(error));
+    const Up::Enlarger model = [&](const QImage &image, QString *e) {
+        return engine.enlarge(image, e);
+    };
+    const QImage up = Up::upscale(small, 4, model, {}, &error);
+    QVERIFY2(!up.isNull(), qPrintable(error));
+    QCOMPARE(up.size(), sharp.size());
+    const QImage smooth =
+        small.scaled(sharp.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    const auto distance = [&](const QImage &a) {
+        double sum = 0;
+        for (int y = 0; y < sharp.height(); ++y)
+            for (int x = 0; x < sharp.width(); ++x)
+                sum += std::abs(qGray(a.pixel(x, y)) - qGray(sharp.pixel(x, y)));
+        return sum / (sharp.width() * sharp.height());
+    };
+    const double byModel = distance(up), bySmoothing = distance(smooth);
+    QVERIFY2(byModel < bySmoothing * 0.8,
+             qPrintable(QStringLiteral("model %1, smooth %2").arg(byModel).arg(bySmoothing)));
+
+    // In squares, against the whole picture in one pass: no seam.
+    const QImage tile = sharp.scaled(300, 300, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                            .convertToFormat(QImage::Format_RGB888);
+    const QImage squares = Up::upscale(tile, 4, model, {}, &error).convertToFormat(QImage::Format_RGB888);
+    const QImage whole = engine.enlarge(tile, &error);
+    QVERIFY2(!whole.isNull(), qPrintable(error));
+    int most = 0;
+    for (int y = 0; y < whole.height(); ++y) {
+        const uchar *a = squares.constScanLine(y), *b = whole.constScanLine(y);
+        for (int x = 0; x < 3 * whole.width(); ++x)
+            most = std::max(most, std::abs(a[x] - b[x]));
+    }
+    QVERIFY2(most <= 4, qPrintable(QStringLiteral("squares differ by up to %1").arg(most)));
+    up.save(QDir::temp().filePath(QStringLiteral("pagedesigner-upscale-lines.png")));
 }
 
 #include "tst_pictures.moc"

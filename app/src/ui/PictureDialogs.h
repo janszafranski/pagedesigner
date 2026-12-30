@@ -77,6 +77,15 @@ QImage magicEraser(QWidget *parent, const QImage &picture);
  *  and grows the frame. */
 QImage magicExpand(QWidget *parent, const QImage &picture, double frameRatio, QMargins *added);
 
+/** §14.49 Upscale (JAN-1092): make @a picture two or four times bigger and
+ *  sharper with Real-ESRGAN, on this computer. @a shownWidth is how wide the
+ *  whole picture is on the page, in points (0 when not known), which is what
+ *  says whether it is already sharp enough for print and warns if so.
+ *
+ *  Returns the bigger picture, @a factor saying by how much; null when
+ *  cancelled. MainWindow::applyUpscale() puts it in. */
+QImage upscale(QWidget *parent, const QImage &picture, double shownWidth, int *factor);
+
 /** §14.17 QR Code Content:the seven code types, each with its own fields.
  *  @a objectId empty means "a code that has not been made yet": the settings
  *  are edited into @a settings and nothing is written to the publication, which
