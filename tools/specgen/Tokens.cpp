@@ -6,6 +6,7 @@
 #include <cmath>
 #include <map>
 #include <regex>
+#include <set>
 
 using md::codeSpans;
 using md::dashToEmpty;
@@ -159,6 +160,58 @@ json::Value buildTokens(const md::Doc& doc, Lint& lint)
             colours.set(theme, std::move(obj));
         }
         out.set("colour", std::move(colours));
+    }
+
+    // §3.11 glass: a tint and a solidity per region and theme. Kept out of
+    // `colour` on purpose -- the app reads every entry there into its colour
+    // table, and until a stage reads glass nothing may change what it paints.
+    {
+        const char* where = "tokens \xC2\xA7" "3.11";
+        const md::Table& t = doc.table("3.11");
+        json::Value glass = json::Value::object();
+        json::Value byTheme[2] = {json::Value::object(), json::Value::object()};
+        std::set<std::string> seen;
+        for (const auto& row : t.rows) {
+            const std::string token = firstCode(t.cell(row, 0));
+            if (token.rfind("--", 0) != 0) continue;
+            if (token.rfind("--glass-", 0) != 0)
+                lint.fail(where, token + ": a glass token is named --glass-<region>");
+            if (!seen.insert(token).second) lint.fail(where, token + " is listed twice");
+            const std::string tint = firstCode(t.cell(row, 1));
+            if (tint == "--page")
+                lint.fail(where, token + ": the page is paper in both modes and is never a "
+                                         "glass tint (\xC2\xA7" "1 rule 2)");
+            for (int theme = 0; theme < 2; ++theme) {
+                const auto& src = theme == 0 ? light : dark;
+                const char* key = theme == 0 ? "light" : "dark";
+                const std::string resolved = resolve(src, tint);
+                if (tint.rfind("--", 0) != 0 || !parseHex(resolved).ok)
+                    lint.fail(where, token + ": the tint " + tint + " does not resolve to a "
+                                                                    "colour in the " + key
+                                         + " theme");
+                const std::string stated = stripCode(t.cell(row, theme == 0 ? 2 : 3));
+                double solidity = -1;
+                try {
+                    std::size_t used = 0;
+                    solidity = std::stod(stated, &used);
+                    if (used != stated.size()) solidity = -1;
+                } catch (...) {
+                }
+                if (!(solidity > 0 && solidity <= 1))
+                    lint.fail(where, token + " (" + key + "): solidity " + stated
+                                         + " is not a fraction above 0 and at most 1");
+                json::Value v = json::Value::object();
+                v.set("tint", json::Value::string(tint));
+                v.set("resolved", json::strOrNull(resolved));
+                v.set("solidity", json::Value::number(solidity));
+                v.set("region", json::strOrNull(dashToEmpty(stripCode(t.cell(row, 4)))));
+                byTheme[theme].set(token, std::move(v));
+            }
+        }
+        if (seen.empty()) lint.fail(where, "the glass table has no tokens in it");
+        glass.set("light", std::move(byTheme[0]));
+        glass.set("dark", std::move(byTheme[1]));
+        out.set("glass", std::move(glass));
     }
 
     // Everything else goes across verbatim as rows, keyed by section.
