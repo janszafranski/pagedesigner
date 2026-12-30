@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """book.py — lay out the printed PAGEdesigner book (JAN-1019).
 
-The book is three things in one PDF, sized for Lulu's A5 paperback:
+The book is three things in one PDF, sized for an Amazon KDP paperback,
+5 x 8 in (JAN-1122; the first two editions were Lulu's A5):
 
   1. the manual — the generated User Guide (docs/guide/manual.html) with the
      Quick Start in front of it, and the How To chapter illustrated with the
-     How To panel's own pictures (assets/howto/*-light.png);
+     How To panel's own pictures (assets/howto/*-light.png), and the guide's
+     numbered picture of the whole window in front of all of it, on a page of
+     its own, before anything names a part of the window;
   2. a resource section — every design template, theme, graphic, background,
      picture frame, gallery design and picture grid, four to six to a page, drawn by
      `bookgen` with the application's own renderer, and a specimen page for
@@ -21,11 +24,13 @@ typeface, so the book can be sold: nothing of Serif's, and nothing of the
 reader's own library, is in it.
 """
 import argparse
+import base64
 import datetime as _dt
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -78,16 +83,15 @@ def register_fonts():
 
 # Before platypus is imported: the canvas and the paragraph styles take their
 # default face from this at import time, and left at Helvetica it is the one
-# unembedded font in the file — which Lulu's checker rightly objects to. The
+# unembedded font in the file — which a printer's checker rightly objects to. The
 # family has to be registered and mapped first, which is why it is up here.
 register_fonts()
 rl_config.canvas_basefontname = "Book"
 
 from reportlab.lib import colors  # noqa: E402
 from reportlab.lib.enums import TA_CENTER  # noqa: E402
-from reportlab.lib.pagesizes import A5  # noqa: E402
 from reportlab.lib.styles import ParagraphStyle  # noqa: E402
-from reportlab.lib.units import mm  # noqa: E402
+from reportlab.lib.units import inch, mm  # noqa: E402
 from reportlab.platypus import (BaseDocTemplate, Flowable, Frame, Image, KeepTogether,  # noqa: E402
                                 PageBreak, PageTemplate, Spacer, Table,
                                 TableStyle)
@@ -121,22 +125,49 @@ class Paragraph(_Paragraph):
 _toc_module.Paragraph = Paragraph
 
 # ----------------------------------------------------------------- page geometry
-PAGE_W, PAGE_H = A5  # 148 × 210 mm — a book, not a sheet of paper
-# Lulu's Book Creation Guide asks for at least 0.5 in (12.7 mm) of safety
-# inside the trim for everything, page numbers included, and recommends a
-# total inside margin of 1 in (25 mm) for a perfect-bound book of 151 to 400
-# pages, which this is. The running foot is in the bottom margin, so it is
-# the foot and not the text that has to clear the 12.7 mm: FOOT_Y is its
-# baseline. The first edition had the inside margin at 19 mm and the foot at
-# 11 mm, inside the safety area on every page.
-SAFETY = 12.7 * mm
-MARGIN_TOP = 16 * mm
-MARGIN_BOTTOM = 20 * mm
-MARGIN_INNER = 25 * mm
-MARGIN_OUTER = 14 * mm
-FOOT_Y = 13.5 * mm
-FRAME_W = PAGE_W - MARGIN_INNER - MARGIN_OUTER
-FRAME_H = PAGE_H - MARGIN_TOP - MARGIN_BOTTOM
+# Amazon KDP paperback, 5 x 8 in, no bleed (JAN-1122). KDP's "Set trim size,
+# bleed, and margins" asks for an inside (gutter) margin that grows with the
+# page count — 0.375 in to 150 pages, 0.5 in to 300, 0.625 in to 500, 0.75 in
+# to 700 — and at least 0.25 in outside, top and bottom without bleed. The
+# gutter is therefore not a constant: `gutter_for(pages)` is KDP's table, and
+# main() lays the book out again if the count it gets needs a wider one.
+# Everything on the page, the running foot included, clears MIN_OUTSIDE.
+PAGE_W, PAGE_H = 5 * inch, 8 * inch
+MIN_OUTSIDE = 0.25 * inch
+MARGIN_TOP = 0.5 * inch
+MARGIN_BOTTOM = 0.74 * inch
+MARGIN_OUTER = 0.375 * inch
+FOOT_Y = 0.42 * inch
+MARGIN_INNER = FRAME_W = FRAME_H = 0     # set_geometry()
+# Screen pictures are taken at two pixels to the screen's one and printed at
+# 300 to the inch, KDP's minimum ("Format images"); a picture wider than the
+# column is fitted to it and comes out finer.
+SHOT_PPI = 300
+# KDP's smallest type. The numbers on the picture of the window are set at
+# this or more, whatever size the picture prints.
+MIN_TYPE = 7.0
+GUTTER_SLACK = 0.04 * inch
+
+
+def gutter_for(pages):
+    """KDP's minimum inside margin, in inches, for a book of @a pages."""
+    for limit, gutter in ((150, 0.375), (300, 0.5), (500, 0.625), (700, 0.75)):
+        if pages <= limit:
+            return gutter
+    return 0.875
+
+
+def set_geometry(gutter_in):
+    global MARGIN_INNER, FRAME_W, FRAME_H
+    # A script face's swash and a table's rule can sit a point or two outside
+    # their frame (0.48 in was measured on a specimen page with the frame at
+    # exactly 0.5), so the frame starts GUTTER_SLACK inside KDP's minimum.
+    MARGIN_INNER = gutter_in * inch + GUTTER_SLACK
+    FRAME_W = PAGE_W - MARGIN_INNER - MARGIN_OUTER
+    FRAME_H = PAGE_H - MARGIN_TOP - MARGIN_BOTTOM
+
+
+set_geometry(0.625)
 
 INK = colors.HexColor("#1b2026")
 MUTED = colors.HexColor("#4b5a63")
@@ -219,6 +250,10 @@ def make_styles(accent):
                                      textColor=MUTED, alignment=TA_CENTER)
     s["figcap"] = ParagraphStyle("figcap", fontName="Sans", fontSize=8, leading=10.5,
                                  textColor=MUTED, spaceBefore=2, spaceAfter=8)
+    s["keynum"] = ParagraphStyle("keynum", fontName="Sans-Bold", fontSize=9, leading=12,
+                                 textColor=accent)
+    s["keyrow"] = ParagraphStyle("keyrow", fontName="Book", fontSize=8.8, leading=11.6,
+                                 textColor=INK)
     s["cell"] = ParagraphStyle("cell", fontName="Book", fontSize=8, leading=10.5,
                                textColor=INK)
     s["cellhead"] = ParagraphStyle("cellhead", fontName="Sans-Bold", fontSize=8,
@@ -268,7 +303,7 @@ _FLAT = {}
 
 def flat(path):
     """@a path, or a copy of it on white if the picture has transparency.
-    Lulu asks for transparency to be flattened, and a PNG with an alpha
+    KDP asks for transparency to be flattened, and a PNG with an alpha
     channel goes into the PDF with a soft mask, which is transparency. Every
     picture in the book sits on the white of the page, so white is right."""
     global _FLAT_DIR
@@ -339,6 +374,183 @@ class GridDiagram(Flowable):
                            h * self.height, stroke=0, fill=1)
 
 
+def read_badges(path):
+    """Where the numbers are on the picture of the whole window: a list of
+    (number, x, y) in pixels from the top left, or None if they cannot all be
+    found and read. The application draws each as a disc in the highlight
+    colour with the number in it (HowToShots.cpp, badge()); the discs are found
+    by their colour and the numbers read with tesseract, so a retaken picture
+    needs nothing changed here."""
+    try:
+        import numpy as np
+    except ImportError:
+        return None
+    if not shutil.which("tesseract"):
+        return None
+    with PILImage.open(path) as im:
+        rgb = im.convert("RGB")
+    a = np.asarray(rgb).astype(int)
+    # The disc colour is the commonest saturated colour in solid 2-D blobs; it
+    # is taken as the colour that fills the most 40 px squares.
+    h, w = a.shape[:2]
+    k = max(16, round(w * 68 / 2560))     # a disc's diameter in this picture
+    q = (a[::2, ::2] // 4 * 4).reshape(-1, 3)
+    sat = q.max(1) - q.min(1) > 80
+    cols, counts = np.unique(q[sat], axis=0, return_counts=True)
+    for col in cols[np.argsort(counts)[::-1][:6]]:
+        m = (np.abs(a - (col + 2)).max(2) <= 6).astype(np.int32)
+        integral = np.zeros((h + 1, w + 1), np.int64)
+        integral[1:, 1:] = m.cumsum(0).cumsum(1)
+        c = integral[k:, k:] - integral[:-k, k:] - integral[k:, :-k] + integral[:-k, :-k]
+        # A disc with a number in it fills between half and nine tenths of its
+        # square; a square full of the colour is a filled shape, not a disc.
+        c[c > 0.9 * k * k] = 0
+        found = []
+        while len(found) < 40:
+            y, x = np.unravel_index(c.argmax(), c.shape)
+            if c[y, x] < 0.5 * k * k:
+                break
+            cx, cy = x + k / 2, y + k / 2
+            for _ in range(3):
+                y0, x0 = max(0, int(cy - k / 2 - 2)), max(0, int(cx - k / 2 - 2))
+                ys, xs = np.nonzero(m[y0:y0 + k + 4, x0:x0 + k + 4])
+                cx, cy = x0 + xs.mean(), y0 + ys.mean()
+            found.append((cx, cy))
+            c[max(0, y - k):y + k, max(0, x - k):x + k] = 0
+        out = _read_discs(rgb, found, k) if found else None
+        if out:
+            return out
+    return None
+
+
+def _read_discs(rgb, found, k):
+    from PIL import ImageDraw
+    out = []
+    for cx, cy in found:
+        # Only what is inside the disc: the white ring round it reads as 1s.
+        r = k * 0.43
+        box = (int(cx - r), int(cy - r), int(cx + r), int(cy + r))
+        grey = rgb.crop(box).convert("L")
+        grey = grey.resize((grey.width * 4, grey.height * 4), PILImage.LANCZOS)
+        grey = grey.point(lambda v: 0 if v > 190 else 255)        # white digits → black
+        mask = PILImage.new("L", grey.size, 0)
+        ImageDraw.Draw(mask).ellipse((0, 0, grey.width - 1, grey.height - 1), fill=255)
+        pad = PILImage.new("L", (grey.width + 80, grey.height + 80), 255)
+        pad.paste(grey, (40, 40), mask)
+        tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+        tmp.close()
+        pad.save(tmp.name)
+        votes = {}
+        try:
+            for psm in ("8", "10", "7"):
+                r = subprocess.run(["tesseract", tmp.name, "-", "--psm", psm, "-c",
+                                    "tessedit_char_whitelist=0123456789"],
+                                   capture_output=True, text=True, timeout=60)
+                digits = re.sub(r"\D", "", r.stdout)
+                if digits:
+                    votes[digits] = votes.get(digits, 0) + 1
+        finally:
+            os.unlink(tmp.name)
+        if not votes:
+            return None
+        out.append((int(max(votes, key=votes.get)), cx, cy))
+    out.sort()
+    if [n for n, _, _ in out] != list(range(1, len(out) + 1)):
+        return None
+    return out
+
+
+class WindowPlate(Flowable):
+    """The numbered picture of the whole window on a page of its own, turned
+    on its side so that it is as large as the page allows: at column width its
+    numbers would print about 4 pt high, under KDP's 7 pt. It runs from the
+    minimum outside margin to the gutter, and each number is set again, in
+    type, over the application's own, so it is MIN_TYPE or more and sharp.
+
+    The page is a left-hand one (the part opener before it is a right-hand
+    page), so the top of the picture is at the outside edge and the book is
+    turned clockwise to read it."""
+
+    def __init__(self, path, badges):
+        super().__init__()
+        self.path, self.badges = path, badges
+        with PILImage.open(path) as im:
+            self.px_w, self.px_h = im.size
+
+    def wrap(self, aw, ah):
+        self.aw, self.ah = aw, ah
+        return aw, ah - 1
+
+    def draw(self):
+        c = self.canv
+        odd = c.getPageNumber() % 2 == 1
+        frame_x = MARGIN_INNER if odd else MARGIN_OUTER
+        outside = MIN_OUTSIDE + 0.75                     # clear of it, not on it
+        x0 = (MARGIN_INNER if odd else outside) - frame_x
+        across = PAGE_W - MARGIN_INNER - outside
+        scale = min(across / self.px_h, (self.ah - 1) / self.px_w)   # points per pixel
+        length, across_used = self.px_w * scale, self.px_h * scale
+        self.ppi = 72 / scale
+        c.saveState()
+        # Against the outside edge on a left-hand page, the gutter on a right.
+        c.translate(x0 + (across_used if not odd else across), (self.ah - 1 - length) / 2)
+        c.rotate(90)
+        c.drawImage(flat(self.path), 0, 0, width=length, height=across_used)
+        c.setStrokeColor(RULE)
+        c.setLineWidth(0.75)
+        c.rect(0, 0, length, across_used, stroke=1, fill=0)
+        if self.badges:
+            size = MIN_TYPE + 1
+            radius = max(size * 0.82, self.px_w * 37 / 2560 * scale)
+            for number, px, py in self.badges:
+                x, y = px * scale, (self.px_h - py) * scale
+                c.setFillColor(colors.HexColor("#1f6fa8"))
+                c.setStrokeColor(colors.white)
+                c.setLineWidth(0.9)
+                c.circle(x, y, radius, stroke=1, fill=1)
+                c.setFillColor(colors.white)
+                c.setFont("Sans-Bold", size)
+                c.drawCentredString(x, y - size * 0.36, str(number))
+        c.restoreState()
+
+
+_PAGE_OF = {}
+
+
+class Mark(Flowable):
+    """Remembers the page it lands on, for a PageRef somewhere else."""
+
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+
+    def wrap(self, aw, ah):
+        return 0, 0
+
+    def draw(self):
+        _PAGE_OF[self.name] = self.canv.getPageNumber()
+
+
+class PageRef(Flowable):
+    """A paragraph with a Mark's page number in it — `{page}` in the text. The
+    number is the one the pass before found, which is the right one by the
+    time the contents have settled."""
+
+    def __init__(self, name, text, style):
+        super().__init__()
+        self.name, self.text, self.style = name, text, style
+
+    def wrap(self, aw, ah):
+        self.p = Paragraph(self.text.format(page=_PAGE_OF.get(self.name, "…")), self.style)
+        return self.p.wrap(aw, ah)
+
+    def draw(self):
+        self.p.drawOn(self.canv, 0, 0)
+
+    def getSpaceAfter(self):
+        return self.style.spaceAfter
+
+
 class RectoBreak(Flowable):
     """Start the next thing on a right-hand page, leaving a blank verso if
     needed — what a printed part opener expects."""
@@ -368,7 +580,7 @@ class Anchor(Flowable):
 # ---------------------------------------------------------------- the document
 class BookDoc(BaseDocTemplate):
     def __init__(self, path, title, **kw):
-        super().__init__(path, pagesize=A5, title=title, author="Jan Szafranski",
+        super().__init__(path, pagesize=(PAGE_W, PAGE_H), title=title, author="Jan Szafranski",
                          subject="just a… PAGEdesigner — manual and resource book",
                          leftMargin=MARGIN_INNER, rightMargin=MARGIN_OUTER,
                          topMargin=MARGIN_TOP, bottomMargin=MARGIN_BOTTOM, **kw)
@@ -411,12 +623,22 @@ class BookDoc(BaseDocTemplate):
         f = flowables[0]
         if isinstance(f, RectoBreak):
             flowables.pop(0)
-            if self.frame._atTop and self.page % 2 == 1:
+            # Done by putting the breaks into the story, not by breaking here:
+            # a break made here only hangs the next page's beginning, so
+            # `self.page` is still the page being left, and the first two
+            # editions tested that — which put Part One on a left-hand page and
+            # a blank in front of Part Two that sent it to one as well.
+            at_top = self.frame._atTop
+            if at_top and self.page % 2 == 1:
                 return
-            self.handle_pageBreak()
-            if self.page % 2 == 0:
+            if at_top:                          # at the top of a left-hand page
                 self.blank_pages.add(self.page)
-                self.handle_pageBreak()
+                flowables[0:0] = [Spacer(1, 1), PageBreak()]
+            elif (self.page + 1) % 2 == 1:
+                flowables.insert(0, PageBreak())
+            else:
+                self.blank_pages.add(self.page + 1)
+                flowables[0:0] = [PageBreak(), Spacer(1, 1), PageBreak()]
             return
         if isinstance(f, Anchor):
             flowables.pop(0)
@@ -425,12 +647,10 @@ class BookDoc(BaseDocTemplate):
         super().handle_flowable(flowables)
 
     def _register(self, level, text, key):
-        # A PDF outline cannot skip a level; the first heading sets the top.
-        level = min(level, self._last_level + 1)
-        self._last_level = level
-        self.canv.bookmarkPage(key)
-        self.canv.addOutlineEntry(text, key, level=level, closed=(level > 0))
-        self.notify("TOCEntry", (level, text, self.page, key))
+        # No PDF outline and no link from the contents line: KDP's submission
+        # guidelines want the interior without bookmarks or annotations. The
+        # reader of a printed book has the page number.
+        self.notify("TOCEntry", (level, text, self.page))
 
     def afterFlowable(self, flowable):
         if isinstance(flowable, Paragraph):
@@ -440,6 +660,8 @@ class BookDoc(BaseDocTemplate):
                 self._seq += 1
                 key = f"h{self._seq}-{abs(hash(text)) % 10**8}"
                 level = {"part": 0, "chapter": 1, "section": 2, "backchapter": 0}[name]
+                if name == "section" and getattr(flowable, "toc_level", None) is not None:
+                    level = flowable.toc_level
                 self._register(level, text, key)
                 if name in ("chapter", "part"):
                     self.chapter_title = text
@@ -452,7 +674,7 @@ class BookDoc(BaseDocTemplate):
         left = MARGIN_INNER if odd else MARGIN_OUTER
         right = PAGE_W - (MARGIN_OUTER if odd else MARGIN_INNER)
         canv.setStrokeColor(RULE)
-        canv.setLineWidth(0.5)
+        canv.setLineWidth(0.75)      # KDP: no line under 0.75 pt
         y = FOOT_Y
         canv.line(left, y + 4 * mm, right, y + 4 * mm)
         canv.setFont("Sans", 8.5)
@@ -539,7 +761,7 @@ def html_table(tag, styles, avail):
     t = Table(rows, colWidths=widths, repeatRows=1 if rows[0] and tag.find("th") else 0)
     t.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.75, RULE),
         ("BACKGROUND", (0, 0), (-1, 0), SHADE if tag.find("th") else colors.white),
         ("TOPPADDING", (0, 0), (-1, -1), 2.5),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5),
@@ -549,11 +771,44 @@ def html_table(tag, styles, avail):
     return [t, Spacer(1, 6)]
 
 
+_GUIDE_PICTURES = {}
+
+
+def guide_picture(img):
+    """The file for one of the guide's own pictures. The generated HTML carries
+    each as a data: URI, which is the PNG itself, pixel for pixel — so it is
+    written out and used, and there is no list of file names here to fall out
+    of step with assets/guide/."""
+    global _FLAT_DIR
+    src = img.get("src") or ""
+    if not src.startswith("data:image/png;base64,"):
+        return src if os.path.exists(src) else None
+    if src not in _GUIDE_PICTURES:
+        if _FLAT_DIR is None:
+            _FLAT_DIR = tempfile.mkdtemp(prefix="bookgen-flat-")
+        path = os.path.join(_FLAT_DIR, f"guide-{len(_GUIDE_PICTURES):02d}.png")
+        with open(path, "wb") as f:
+            f.write(base64.b64decode(src.split(",", 1)[1]))
+        _GUIDE_PICTURES[src] = path
+    return _GUIDE_PICTURES[src]
+
+
 def html_block(tag, styles, avail, index_terms=None):
     """One top-level body element of the generated guide as flowables."""
     out = []
     name = tag.name
-    if name == "p":
+    if name == "p" and "figure" in (tag.get("class") or []) and tag.find("img"):
+        img = tag.find("img")
+        path = guide_picture(img)
+        if path:
+            with PILImage.open(path) as im:
+                w, h = im.size
+            fw, fh = fit(w, h, min(avail, w * 72 / SHOT_PPI), 80 * mm)
+            alt = (img.get("alt") or "").strip()
+            fig = [Spacer(1, 2 * mm), Image(flat(path), width=fw, height=fh)]
+            fig.append(Paragraph(esc(alt), styles["figcap"]) if alt else Spacer(1, 3 * mm))
+            out.append(KeepTogether(fig))
+    elif name == "p":
         cls = tag.get("class") or []
         st = styles["lede"] if "lede" in cls else styles["body"]
         text = inline(tag, styles)
@@ -615,7 +870,7 @@ def grid(story, styles, cells, cols=2, rows=3, cell_h=None):
         ("RIGHTPADDING", (0, 0), (-1, -1), 3 * mm),
         ("TOPPADDING", (0, 0), (-1, -1), 3 * mm),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 2 * mm),
-        ("LINEBELOW", (0, 0), (-1, -2), 0.3, RULE),
+        ("LINEBELOW", (0, 0), (-1, -2), 0.75, RULE),
     ]))
     story.append(t)
 
@@ -628,7 +883,13 @@ def picture_cell(path, caption, sub, styles, cell_w, img_h, index_terms=()):
             Paragraph(esc(sub), styles["captionsub"])]
 
 
-def build(repo, catalogue_dir, out_path, version=None):
+def build(repo, catalogue_dir, out_path, version=None, gutter=0.625):
+    global _FLAT_DIR
+    set_geometry(gutter)
+    _FLAT.clear()
+    _GUIDE_PICTURES.clear()
+    _PAGE_OF.clear()
+    _FLAT_DIR = None
     register_fonts()
     banner = os.path.join(repo, "assets/brand/banner.png")
     red = banner_red(banner)
@@ -655,7 +916,7 @@ def build(repo, catalogue_dir, out_path, version=None):
     story = []
 
     # ---- title page ---------------------------------------------------------
-    story.append(Spacer(1, 32 * mm))
+    story.append(Spacer(1, 26 * mm))
     story.append(Paragraph("just a…", styles["titlesub"]))
     story.append(Paragraph("PAGEdesigner", styles["title"]))
     story.append(Spacer(1, 6 * mm))
@@ -667,15 +928,15 @@ def build(repo, catalogue_dir, out_path, version=None):
                            "topics with their pictures, and every template, theme, "
                            "graphic, frame and typeface that ships with the application.",
                            styles["titlesub"]))
-    story.append(Spacer(1, 38 * mm))
+    story.append(Spacer(1, 30 * mm))
     story.append(Paragraph(f"Version {esc(version)}", styles["titlesub"]))
     if os.path.exists(banner):
         story.append(Spacer(1, 6 * mm))
-        story.append(image_flowable(banner, 70 * mm, 24 * mm))
+        story.append(image_flowable(banner, 64 * mm, 22 * mm))
 
     # ---- colophon -----------------------------------------------------------
     story.append(PageBreak())
-    story.append(Spacer(1, FRAME_H - 100 * mm))
+    story.append(Spacer(1, FRAME_H - 112 * mm))
     for line in [
         f"<b>just a… PAGEdesigner — The Manual and Resource Book</b>, version {esc(version)}.",
         f"Published {today}. © Jan Szafranski. All rights reserved.",
@@ -691,8 +952,8 @@ def build(repo, catalogue_dir, out_path, version=None):
         "Nothing from Serif PagePlus or WebPlus — no artwork, template, pack or code — "
         "appears in this book or in the application. PagePlus is a trademark of Serif "
         "(Europe) Ltd, mentioned only to describe what the application reads.",
-        "Set in Noto Serif and Noto Sans. Laid out for A5 (148 × 210 mm) paperback "
-        "printing.",
+        "Set in Noto Serif and Noto Sans. Laid out for a 5 × 8 in (127 × 203 mm) "
+        "paperback.",
     ]:
         story.append(Paragraph(line, styles["small"]))
         story.append(Spacer(1, 3 * mm))
@@ -709,6 +970,49 @@ def build(repo, catalogue_dir, out_path, version=None):
     part(story, styles, "Part One — The Manual",
          "The Quick Start, the User Guide, and every How To topic with its pictures.")
     chapter_no = 0
+
+    # The numbered picture of the whole window, before anything names a part
+    # of it: the Quick Start does, in its first six things (JAN-1122). The
+    # picture and its key are the guide's own, from the top of "The window".
+    plate = None
+    win = manual.find("h2", id="the-window")
+    fig = win.find_next_sibling() if win else None
+    key = fig.find_next_sibling() if fig else None
+    if (fig is not None and fig.name == "p" and fig.find("img") and key is not None
+            and key.name == "ol"):
+        path = guide_picture(fig.find("img"))
+        badges = read_badges(path)
+        if badges is None:
+            print("book.py: the numbers on the picture of the window could not be read; "
+                  "it is printed with the application's own, which are under "
+                  f"{MIN_TYPE:g} pt", file=sys.stderr)
+        plate = WindowPlate(path, badges)
+        story.append(PageBreak())
+        story.append(Anchor(1, "The window at a glance", "window-at-a-glance"))
+        story.append(Mark("window"))
+        story.append(plate)
+        story.append(PageBreak())
+        story.append(Paragraph(idx("Window", "numbered picture") + "The window at a glance",
+                               styles["chapter"].clone("plainchapter2")))
+        story.append(Paragraph(
+            "The picture opposite is the whole PAGEdesigner window with a poster open "
+            "in it; turn the book to read it. Each part the book talks about has a "
+            "number, and this is what each one is called. The chapter <i>The window</i> "
+            "takes them one at a time.", styles["body"]))
+        rows = []
+        for n, li in enumerate(key.find_all("li", recursive=False), 1):
+            name = li.find("b").get_text() if li.find("b") else ""
+            rows.append([Paragraph(f"<b>{n}</b>", styles["keynum"]),
+                         Paragraph((idx(name) if name else "") + inline(li, styles),
+                                   styles["keyrow"])])
+        t = Table(rows, colWidths=[9 * mm, FRAME_W - 9 * mm])
+        t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("LINEBELOW", (0, 0), (-1, -2), 0.75, RULE),
+                               ("TOPPADDING", (0, 0), (-1, -1), 2.2),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 2.6),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                               ("RIGHTPADDING", (0, 0), (-1, -1), 2)]))
+        story.append(t)
 
     # Quick Start.
     chapter_no += 1
@@ -778,7 +1082,7 @@ def build(repo, catalogue_dir, out_path, version=None):
                         # Taken at two pixels to the screen's one (JAN-1121), so
                         # printed the size a screen pixel at 150 dpi always was,
                         # which is 300 PPI.
-                        fw, fh = fit(w, h, min(FRAME_W, w * 72 / 300), 72 * mm)
+                        fw, fh = fit(w, h, min(FRAME_W, w * 72 / SHOT_PPI), 72 * mm)
                         block.append(Spacer(1, 2 * mm))
                         block.append(Image(flat(path), width=fw, height=fh))
                         block.append(Paragraph(f"Step {n + 1}", styles["figcap"]))
@@ -787,6 +1091,13 @@ def build(repo, catalogue_dir, out_path, version=None):
                 story.append(Spacer(1, 3 * mm))
             continue
         for el in ch["els"]:
+            if plate is not None and el is fig:
+                # Not twice: at column width its numbers would be 4 pt high.
+                story.append(PageRef(
+                    "window", "The numbered picture of the whole window is on page "
+                    "<b>{page}</b>, turned on its side so that it is large enough to "
+                    "read. These are its numbers again:", styles["body"]))
+                continue
             story.extend(html_block(el, styles, FRAME_W))
 
     # ================================================== Part Two: resources
@@ -897,7 +1208,7 @@ def build(repo, catalogue_dir, out_path, version=None):
                                + esc(" · ".join(names)), styles["cell"])])
     t = Table(rows, colWidths=[30 * mm, FRAME_W - 30 * mm], repeatRows=1)
     t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
-                           ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
+                           ("LINEBELOW", (0, 0), (-1, -1), 0.75, RULE),
                            ("BACKGROUND", (0, 0), (-1, 0), SHADE),
                            ("TOPPADDING", (0, 0), (-1, -1), 3),
                            ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
@@ -1046,8 +1357,29 @@ def build(repo, catalogue_dir, out_path, version=None):
     doc.multiBuild(story, canvasmaker=index.getCanvasMaker())
     if _FLAT_DIR:
         shutil.rmtree(_FLAT_DIR, ignore_errors=True)
+    pages = strip_for_print(out_path)
     return {"fonts": registered, "fontFiles": len(font_files), "version": version,
-            "red": red}
+            "red": red, "pages": pages,
+            "platePpi": getattr(plate, "ppi", None) if plate is not None else None,
+            "badges": bool(plate is not None and plate.badges)}
+
+
+def strip_for_print(path):
+    """Take out what KDP's submission guidelines say an interior must not
+    carry — bookmarks, annotations (the index's page numbers are links) and
+    named destinations — and return the page count."""
+    import pikepdf
+    with pikepdf.open(path, allow_overwriting_input=True) as pdf:
+        for page in pdf.pages:
+            for k in ("/Annots", "/Trans"):
+                if k in page:
+                    del page[k]
+        for k in ("/Outlines", "/Names", "/Dests", "/PageMode", "/OpenAction"):
+            if k in pdf.Root:
+                del pdf.Root[k]
+        n = len(pdf.pages)
+        pdf.save(path)
+    return n
 
 
 def main():
@@ -1057,11 +1389,26 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--version", help="the version the book prints; by default the "
                     "D.Y of the catalogue's build string, e.g. 2.6 from 2.612-03")
+    ap.add_argument("--gutter", type=float, help="the inside margin in inches; by "
+                    "default KDP's minimum for the page count the book comes to")
     args = ap.parse_args()
-    r = build(os.path.abspath(args.repo), os.path.abspath(args.catalogue),
-              os.path.abspath(args.out), version=args.version)
-    print(f"{args.out}: version {r['version']}, chapter headings in {r['red']}, "
+    # The gutter depends on the page count and the page count on the gutter.
+    # Start at the widest the book could plausibly need and come down while
+    # the narrower layout still has few enough pages to be allowed it.
+    gutter = args.gutter or 0.625
+    while True:
+        r = build(os.path.abspath(args.repo), os.path.abspath(args.catalogue),
+                  os.path.abspath(args.out), version=args.version, gutter=gutter)
+        need = gutter_for(r["pages"])
+        if args.gutter or need == gutter:
+            break
+        gutter = need
+    print(f"{args.out}: version {r['version']}, {r['pages']} pages, gutter {gutter} in, "
+          f"chapter headings in {r['red']}, "
           f"{r['fonts']}/{r['fontFiles']} bundled fonts embedded")
+    if r["platePpi"]:
+        print(f"picture of the window: {r['platePpi']:.0f} PPI, numbers "
+              + ("reset in type" if r["badges"] else "as the application drew them"))
 
 
 if __name__ == "__main__":
