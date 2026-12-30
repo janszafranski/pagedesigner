@@ -883,7 +883,9 @@ namespace {
  *  the theme itself is chosen by. */
 QImage howToPicture(const QString &key, const QPalette &palette)
 {
-    return QImage(Asset::howToShotPath(key, DesktopTheme::isDark(palette.color(QPalette::Window))));
+    QImage picture(Asset::howToShotPath(key, DesktopTheme::isDark(palette.color(QPalette::Window))));
+    picture.setDevicePixelRatio(Asset::kHowToShotRatio);
+    return picture;
 }
 
 } // namespace
@@ -905,8 +907,9 @@ QDialog *HowToPanel::enlargeShot(const QString &key)
     scroll->setAlignment(Qt::AlignCenter);
     layout->addWidget(scroll);
     // As big as the picture, unless that is bigger than the screen.
-    const QSize room = screen() ? screen()->availableSize() * 0.9 : picture.size();
-    dialog->resize(picture.size().boundedTo(room) + QSize(40, 40));
+    const QSize size = picture.deviceIndependentSize().toSize();
+    const QSize room = screen() ? screen()->availableSize() * 0.9 : size;
+    dialog->resize(size.boundedTo(room) + QSize(40, 40));
     dialog->show();
     return dialog;
 }
@@ -1022,7 +1025,8 @@ void HowToPanel::showCurrent()
             // And no taller than a screenful of panel: a long dialog at full
             // width would push the next step out of sight. The click is the
             // way to see all of it.
-            const QSize fits = picture.size().boundedTo(QSize(room, 360));
+            const QSize fits =
+                picture.deviceIndependentSize().toSize().boundedTo(QSize(room, 360));
             picture = picture.scaled(fits * dpr, Qt::KeepAspectRatio, Qt::SmoothTransformation);
             picture.setDevicePixelRatio(dpr);
             const QUrl name(QStringLiteral("howto:%1").arg(shot.key));

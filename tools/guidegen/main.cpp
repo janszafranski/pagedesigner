@@ -47,6 +47,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHashSeed>
+#include <QImage>
 #include <QPageSize>
 #include <QPdfWriter>
 #include <QRegularExpression>
@@ -54,6 +55,7 @@
 #include <QTemporaryDir>
 #include <QTextDocument>
 #include <QTextStream>
+#include <QUrl>
 #include <QUuid>
 
 #include <algorithm>
@@ -164,9 +166,19 @@ const char *const kStyle = R"CSS(
   .note { background: #f6f8fa; border-left: 3px solid #2a7d6b; padding: .6em 1em;
           margin: 1em 0; }
   .toc a { text-decoration: none; }
+  .figure { text-align: center; margin: 1em 0; }
+  .figure img { max-width: 100%; height: auto; }
+  ol.parts li { font-size: .95em; }
   footer { margin-top: 3em; padding-top: 1em; border-top: 1px solid #d6dde4;
            color: #6b7680; font-size: .9em; }
 )CSS";
+
+/** The repository the guide is generated from, for the pictures under
+ *  `assets/guide/` — set once by main(). */
+QString g_root;
+/** Pictures a guide asked for that are not there: main() refuses to write
+ *  a guide with a hole in it. */
+QStringList g_missingPictures;
 
 /** A document being built: the HTML, and the table of contents it collects as
  *  it goes. */
@@ -192,15 +204,46 @@ public:
     /** Prose. The one thing here that is written rather than generated, so it
      *  takes HTML as it is. */
     void prose(const QString &html) { m_body += QStringLiteral("<p>%1</p>\n").arg(html); }
+    /** One of the pictures of the window `tools/howto-shots.sh` takes
+     *  (JAN-1121), from `assets/guide/`, written into the page itself: the
+     *  guide is one file wherever it is installed or published, so a picture
+     *  beside it would be a picture that is not there. Shown at its own
+     *  logical size, which is half its pixels, never wider than a page. */
+    void picture(const QString &file, const QString &alt)
+    {
+        const QString path = g_root + QStringLiteral("/assets/guide/") + file;
+        QFile f(path);
+        const QImage image(path);
+        if (!f.open(QIODevice::ReadOnly) || image.isNull()) {
+            g_missingPictures.append(path);
+            return;
+        }
+        constexpr int kPageWidth = 640;
+        const QSizeF logical = QSizeF(image.size()) / Asset::kHowToShotRatio;
+        const qreal scale = qMin<qreal>(1.0, kPageWidth / logical.width());
+        // line-height on the paragraph and not only in the stylesheet:
+        // QTextDocument applies the body's 1.5 to the line the picture
+        // stands in, which left half a picture's height of white under each
+        // one in the PDF.
+        m_body += QStringLiteral("<p class=\"figure\" style=\"line-height: 100%\"><img src=\"data:image/png;base64,%1\" "
+                                 "width=\"%2\" height=\"%3\" alt=\"%4\"></p>\n")
+                      .arg(QString::fromLatin1(f.readAll().toBase64()))
+                      .arg(qRound(logical.width() * scale))
+                      .arg(qRound(logical.height() * scale))
+                      .arg(escape(alt));
+    }
     void note(const QString &html)
     {
         m_body += QStringLiteral("<div class=\"note\">%1</div>\n").arg(html);
     }
-    void list(const QStringList &items, bool numbered = false)
+    void list(const QStringList &items, bool numbered = false, const QString &cls = QString())
     {
         if (items.isEmpty())
             return;
-        m_body += numbered ? QStringLiteral("<ol>\n") : QStringLiteral("<ul>\n");
+        const QString attr =
+            cls.isEmpty() ? QString() : QStringLiteral(" class=\"%1\"").arg(cls);
+        m_body += numbered ? QStringLiteral("<ol%1>\n").arg(attr)
+                           : QStringLiteral("<ul%1>\n").arg(attr);
         for (const QString &item : items)
             m_body += QStringLiteral("<li>%1</li>\n").arg(item);
         m_body += numbered ? QStringLiteral("</ol>\n") : QStringLiteral("</ul>\n");
@@ -305,6 +348,14 @@ QVector<QPair<QString, QString>> menuItems()
 void theWindow(Guide &g)
 {
     g.chapter(QStringLiteral("The window"));
+    // The whole window first, before a single part of it is named (JAN-1121,
+    // Jan: "there is no picture for them to know what an 'icon rail' is").
+    g.picture(Asset::windowShotFile(),
+              QStringLiteral("The PAGEdesigner window with a poster open, its parts numbered"));
+    QStringList parts;
+    for (const Asset::WindowPart &part : Asset::windowParts())
+        parts.append(QStringLiteral("<b>%1</b> — %2").arg(escape(part.name), escape(part.what)));
+    g.list(parts, /*numbered=*/true, QStringLiteral("parts"));
     g.prose(QStringLiteral(
         "Everything is where PagePlus put it, because that is the point: the menu "
         "bar across the top, the Standard, Attributes and Arrange toolbars under it, "
@@ -319,8 +370,26 @@ void theWindow(Guide &g)
     g.table({QStringLiteral("Region"), QStringLiteral("Size"), QStringLiteral("Notes")},
             regions);
 
-    g.section(QStringLiteral("The Tools rail"));
+    g.section(QStringLiteral("The menu bar and the toolbars"));
     g.prose(QStringLiteral(
+        "The <b>Standard toolbar</b> is the row under the menu bar: the commands "
+        "you reach for most, each also on a menu."));
+    g.picture(Asset::windowShotFile(QStringLiteral("standard-toolbar")),
+              QStringLiteral("The Standard toolbar"));
+    g.prose(QStringLiteral(
+        "The <b>context toolbar</b> under it is the one that changes. With a text "
+        "frame selected, as here, it holds the frame's columns, gutter, inset and "
+        "linking, and its position and size; with a picture, a shape, text being "
+        "typed or a different tool it holds theirs. Shown in two halves here. "
+        "<b>View ▸ Toolbars</b> turns any of the rows on and off."));
+    g.picture(Asset::windowShotFile(QStringLiteral("context-toolbar")),
+              QStringLiteral("The context toolbar, with a text frame selected"));
+
+    g.section(QStringLiteral("The Tools rail"));
+    g.picture(Asset::windowShotFile(QStringLiteral("tools-rail")),
+              QStringLiteral("The Tools rail, in two halves"));
+    g.prose(QStringLiteral(
+        "Shown above in two halves, top and bottom side by side. "
         "Each slot has a single-key shortcut, and eight of them are flyouts holding a "
         "family — the Smart Shapes slot alone holds 24. The hint bar's line for each "
         "is the third column, which is what it says when you hover."));
@@ -341,6 +410,8 @@ void theWindow(Guide &g)
             tools);
 
     g.section(QStringLiteral("The Studio"));
+    g.picture(Asset::windowShotFile(QStringLiteral("studio")),
+              QStringLiteral("A Studio group: its header, its tabs and the panel showing"));
     g.prose(QStringLiteral(
         "The property panels are in three groups down the <b>right</b> edge, each a tab "
         "strip, and the three asset browsers are a fourth group down the <b>left</b>. "
@@ -368,6 +439,20 @@ void theWindow(Guide &g)
         "They are browsers rather than property sheets and each wants 420px, which is "
         "more than the right-hand column has — so they have a column of their own, and "
         "no property panel is any narrower for it. They stay open until you close them."));
+
+    g.section(QStringLiteral("The status bar"));
+    g.picture(Asset::windowShotFile(QStringLiteral("status-bar")),
+              QStringLiteral("The status bar, in two halves"));
+    QStringList segments;
+    for (const UiSpec::StatusSegment &segment : UiSpec::statusBar())
+        segments.append(escape(segment.segment));
+    g.prose(QStringLiteral(
+        "Along the bottom of the window, shown here in two halves. From the left: %1. "
+        "The page number can be typed over to go to that page, and the dot at the "
+        "end is the preflight check — green, amber or red — which opens the "
+        "Preflight panel when clicked. The <b>hint bar</b>, the line just above it, "
+        "says what the thing under the pointer does.")
+                .arg(segments.join(QStringLiteral(", "))));
 
     g.section(QStringLiteral("The mouse wheel"));
     g.prose(QStringLiteral(
@@ -1123,8 +1208,24 @@ bool writePdf(const QString &path, const QString &html, const QString &title,
         // already. Same guide, same id; changed guide, changed id.
         writer.setDocumentId(QUuid::fromRfc4122(
             QCryptographicHash::hash(html.toUtf8(), QCryptographicHash::Md5)));
+        // The pictures are written into the HTML as `data:` URLs, which a
+        // browser shows and QTextDocument does not: each is handed to the
+        // document as a resource under a name of its own instead.
         QTextDocument document;
-        document.setHtml(html);
+        QString printed = html;
+        static const QRegularExpression inlined(
+            QStringLiteral("src=\"data:image/png;base64,([A-Za-z0-9+/=]+)\""));
+        int n = 0;
+        for (QRegularExpressionMatch m = inlined.match(printed); m.hasMatch();
+             m = inlined.match(printed, m.capturedStart() + 1)) {
+            const QString name = QStringLiteral("guide-picture-%1.png").arg(++n);
+            document.addResource(QTextDocument::ImageResource, QUrl(name),
+                                 QImage::fromData(QByteArray::fromBase64(m.captured(1).toLatin1()),
+                                                  "PNG"));
+            printed.replace(m.capturedStart(), m.capturedLength(),
+                            QStringLiteral("src=\"%1\"").arg(name));
+        }
+        document.setHtml(printed);
         // Deliberately **not** setPageSize(): a QTextDocument that has been given
         // one is already paginated and print() lays it out as-is, at whatever that
         // size was — and the device's own width is in 1200-dpi units, so the guide
@@ -1192,6 +1293,7 @@ int main(int argc, char *argv[])
         return 2;
     }
     const QString root = args.at(1);
+    g_root = root;
     // `--check-html` is `--check` without the two PDF comparisons, for a machine
     // that cannot answer them. The PDF is byte-compared, and `writePdf()` says
     // in its own doc comment that it is a pure function of the HTML, the title
@@ -1343,6 +1445,12 @@ int main(int argc, char *argv[])
         "the menus and the tool rail, so it is the keyboard this build answers to."));
     quick.table({QStringLiteral("Keys"), QStringLiteral("Command")}, shortcutRows());
     quick.prose(guideWindowKeys());
+
+    if (!g_missingPictures.isEmpty()) {
+        QTextStream(stderr) << "guidegen: missing " << g_missingPictures.join(QStringLiteral(", "))
+                            << ". Run: tools/howto-shots.sh\n";
+        return 1;
+    }
 
     const QString directory = root + QStringLiteral("/docs/guide");
     const struct

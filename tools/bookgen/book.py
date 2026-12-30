@@ -775,8 +775,10 @@ def build(repo, catalogue_dir, out_path, version=None):
                             continue
                         with PILImage.open(path) as im:
                             w, h = im.size
-                        # Screen pixels at roughly 150 dpi on the page, capped.
-                        fw, fh = fit(w, h, min(FRAME_W, w * 72 / 150), 72 * mm)
+                        # Taken at two pixels to the screen's one (JAN-1121), so
+                        # printed the size a screen pixel at 150 dpi always was,
+                        # which is 300 PPI.
+                        fw, fh = fit(w, h, min(FRAME_W, w * 72 / 300), 72 * mm)
                         block.append(Spacer(1, 2 * mm))
                         block.append(Image(flat(path), width=fw, height=fh))
                         block.append(Paragraph(f"Step {n + 1}", styles["figcap"]))

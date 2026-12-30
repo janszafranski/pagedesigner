@@ -16,6 +16,8 @@
 #include <QTabWidget>
 #include <QLabel>
 #include <QTextBrowser>
+#include <QTextDocument>
+#include <QUrl>
 
 // the left-hand Studio column
 class AssetBrowserRow : public WindowTest
@@ -674,9 +676,10 @@ private Q_SLOTS:
     void everyHowToPictureCanStillBeTaken();
     void theHowToPanelShowsAPictureUnderItsStep();
     void doItSaysWhatToSelectAndOpensTheSpotRoute();
+    void theGuidesPicturesOfTheWindowCanStillBeTaken();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(HowToRow, "assets-browser/HowToRow", 1740, 4);
+PAGEDESIGNER_WINDOW_ROW_GROUP(HowToRow, "assets-browser/HowToRow", 1740, 5);
 
 void HowToRow::theHowToPanelOnlyOffersCommandsThisBuildHas()
 {
@@ -812,6 +815,37 @@ void HowToRow::everyHowToPictureCanStillBeTaken()
     QVERIFY(!QApplication::activePopupWidget());
 }
 
+void HowToRow::theGuidesPicturesOfTheWindowCanStillBeTaken()
+{
+    // JAN-1121. The User Guide opens "The window" on a picture of it with
+    // every part numbered, and shows some parts again on their own. A part
+    // renamed away or a bar no longer shown fails here by name, rather than
+    // leaving the guide's numbers pointing at nothing.
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    if (Doc::Publication *p =
+            Asset::createFromTemplate(QStringLiteral("poster-event"), QString(), &w))
+        w.adoptForScreenshot(p);
+
+    QString why;
+    const QImage whole = w.guideShot(QString(), &why);
+    QVERIFY2(!whole.isNull(), qPrintable(why));
+    QCOMPARE(whole.deviceIndependentSize().toSize(), QSize(1280, 880));
+    for (const QString &part : Asset::windowCloseUps()) {
+        const QImage one = w.guideShot(part, &why);
+        QVERIFY2(!one.isNull(), qPrintable(QStringLiteral("%1: %2").arg(part, why)));
+        QVERIFY2(one.width() >= 20 && one.height() >= 20, qPrintable(part));
+    }
+    QVERIFY(w.guideShot(QStringLiteral("no-such-part"), &why).isNull());
+
+    // Staging puts the window back the way it was.
+    QCOMPARE(w.size(), QSize(1440, 900));
+    QVERIFY(!w.action(QStringLiteral("view.toolbars.attributes"))->isChecked());
+    QVERIFY(!w.action(QStringLiteral("view.toolbars.arrange"))->isChecked());
+}
+
 void HowToRow::theHowToPanelShowsAPictureUnderItsStep()
 {
     MainWindow w;
@@ -844,12 +878,29 @@ void HowToRow::theHowToPanelShowsAPictureUnderItsStep()
     const QImage shown(Asset::howToShotPath(QStringLiteral("flow-text-1"), dark));
     QVERIFY(!shown.isNull());
 
-    // A click shows it at full size.
+    // Taken at two pixels to one (JAN-1121), and shown at half that, so the
+    // panel is no bigger for it: the picture under the step is never wider
+    // than the picture's own logical width.
+    QCOMPARE(shown.width() % 2, 0);
+    const QSize logical = shown.size() / Asset::kHowToShotRatio;
+    const QImage inPanel = steps->document()
+                               ->resource(QTextDocument::ImageResource,
+                                          QUrl(QStringLiteral("howto:flow-text-1")))
+                               .value<QImage>();
+    QVERIFY(!inPanel.isNull());
+    QVERIFY2(inPanel.deviceIndependentSize().width() <= logical.width() + 0.5,
+             qPrintable(QStringLiteral("shown %1 wide, the picture is %2")
+                            .arg(inPanel.deviceIndependentSize().width())
+                            .arg(logical.width())));
+
+    // A click shows it at full size: its own logical size, which is what it
+    // was before JAN-1121 doubled its pixels. (QLabel hands back its copy at
+    // the screen's ratio, so the pixel count is the screen's business.)
     QDialog *big = panel->enlargeShot(QStringLiteral("flow-text-1"));
     QVERIFY(big);
     auto *label = big->findChild<QLabel *>();
     QVERIFY(label);
-    QCOMPARE(label->pixmap().size(), shown.size());
+    QCOMPARE(label->pixmap().deviceIndependentSize().toSize(), logical);
     big->close();
 
     // Search still finds a topic and still shows its pictures.

@@ -892,6 +892,12 @@ public:
      *  rather than a stale picture. `--howto-shots` and the test both call it;
      *  HowToShots.cpp. */
     QImage howToShot(const QString &target, QString *error = nullptr);
+    /** The User Guide's pictures of this window (JAN-1121): with @a part
+     *  empty, the whole window with a page open and every one of
+     *  Asset::windowParts() outlined and numbered in that order; with a part's
+     *  id, that part on its own. A null image, and why in @a error, for a part
+     *  this window has not got or is not showing. HowToShots.cpp. */
+    QImage guideShot(const QString &part = QString(), QString *error = nullptr);
 
 private:
     void saveAsTemplate();
