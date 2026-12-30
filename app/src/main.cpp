@@ -8,6 +8,7 @@
 #include "app/Options.h"
 #include "app/Session.h"
 #include "app/SuiteTheme.h"
+#include "app/Versions.h"
 #include "app/Watchdog.h"
 #include "asset/Assets.h"
 #include "asset/HowTo.h"
@@ -213,6 +214,7 @@ int main(int argc, char *argv[])
         say("settings", App::preferencesPath());
         say("data", QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
         say("recovery", App::Session::recoveryDirectory());
+        say("versions", App::Versions::directory());
         say("templates", Asset::userTemplateDirectory());
         say("designs", Asset::myDesignsPath());
         say("fonts", App::Fonts::sessionFontDirectory());

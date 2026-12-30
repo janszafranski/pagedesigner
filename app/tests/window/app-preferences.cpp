@@ -5,8 +5,11 @@
 #include "WindowTest.h"
 #include "ui/GuideWindow.h"
 #include "ui/OutputDialogs.h"
+#include "app/Versions.h"
 
 #include <QDirIterator>
+#include <QListWidget>
+#include <QScopeGuard>
 
 #include <algorithm>
 
@@ -918,6 +921,114 @@ void AutosaveRow::autosaveLeavesARecoveryCopyAndSavingTakesItAway()
     w.publication()->setFilePath(path);
     QVERIFY(w.save());
     QVERIFY(!App::Session::hasPendingRecoveries());
+}
+
+// File ▸ Version History (JAN-1096)
+class VersionHistoryRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void everySaveIsKeptAndRestoresAsACopyAfterARename();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(VersionHistoryRow, "app-preferences/VersionHistoryRow", 1855, 1);
+
+void VersionHistoryRow::everySaveIsKeptAndRestoresAsACopyAfterARename()
+{
+    // The versions are kept in the data directory, so it is pointed into this
+    // test's own scratch directory for the length of the case.
+    const QByteArray dataHome = qgetenv("XDG_DATA_HOME");
+    qputenv("XDG_DATA_HOME", m_dir.filePath(QStringLiteral("share")).toUtf8());
+    const auto restoreHome = qScopeGuard([&dataHome] {
+        if (dataHome.isEmpty())
+            qunsetenv("XDG_DATA_HOME");
+        else
+            qputenv("XDG_DATA_HOME", dataHome);
+    });
+    QVERIFY(App::Versions::directory().startsWith(m_dir.path()));
+    QVERIFY(App::preferences().keepVersions);
+
+    MainWindow w;
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    const QString path = m_dir.filePath(QStringLiteral("Poster.pagc"));
+    w.publication()->setFilePath(path);
+    QVERIFY(w.save());
+    const QString history = w.publication()->historyId();
+    QVERIFY(!history.isEmpty());
+    Doc::PageObject o;
+    o.type = Doc::ObjectType::Rectangle;
+    o.box = QRectF(20, 20, 80, 40);
+    w.publication()->addObject(o);
+    QVERIFY(w.save());
+    QCOMPARE(w.publication()->historyId(), history);
+    QCOMPARE(App::Versions::list(history).size(), 2);
+
+    QAction *action = w.action(QStringLiteral("file.version-history"));
+    QVERIFY(action);
+    QCOMPARE(action->text(), QStringLiteral("Version History…"));
+
+    // The dialog lists both, newest first with a preview, and Restore opens
+    // the older one as a copy in a new window.
+    int listed = 0;
+    const auto choose = [&](int row) {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        QVERIFY(dialog);
+        QCOMPARE(dialog->objectName(), QStringLiteral("versionHistoryDialog"));
+        auto *list = dialog->findChild<QListWidget *>(QStringLiteral("versionHistoryList"));
+        QVERIFY(list);
+        listed = list->count();
+        QVERIFY(!list->item(0)->icon().isNull());
+        QVERIFY(list->item(0)->text().startsWith(QStringLiteral("Today, ")));
+        if (row < 0) {
+            dialog->reject();
+            return;
+        }
+        list->setCurrentRow(row);
+        dialog->findChild<QPushButton *>(QStringLiteral("versionHistoryRestore"))->click();
+    };
+    const QWidgetList tops = QApplication::topLevelWidgets();
+    const QSet<QWidget *> windowsBefore(tops.cbegin(), tops.cend());
+    QTimer::singleShot(0, &w, [&] { choose(1); });
+    action->trigger();
+    QApplication::processEvents();
+    QCOMPARE(listed, 2);
+    MainWindow *copyWindow = nullptr;
+    for (QWidget *top : QApplication::topLevelWidgets())
+        if (!windowsBefore.contains(top))
+            if (auto *mw = qobject_cast<MainWindow *>(top))
+                copyWindow = mw;
+    QVERIFY2(copyWindow, "no window opened for the restored version");
+    QScopedPointer<MainWindow> closeCopy(copyWindow);
+    Publication *copy = copyWindow->publication();
+    QVERIFY(copy->currentPage().objects.isEmpty());
+    QVERIFY(copy->filePath().isEmpty());
+    QVERIFY(copy->historyId().isEmpty());
+    QVERIFY(copy->isModified());
+    // Nothing was written over.
+    QCOMPARE(w.publication()->currentPage().objects.size(), 1);
+    Publication onDisk;
+    QVERIFY(Doc::PagcFile::read(path, &onDisk).ok);
+    QCOMPARE(onDisk.currentPage().objects.size(), 1);
+    QCOMPARE(App::Versions::list(history).size(), 2);
+    copy->setModified(false);
+    closeCopy.reset();
+
+    // Renamed and moved, the file still has its history.
+    QVERIFY(QDir().mkpath(m_dir.filePath(QStringLiteral("moved"))));
+    const QString moved = m_dir.filePath(QStringLiteral("moved/Big Poster.pagc"));
+    QVERIFY(QFile::rename(path, moved));
+    MainWindow reopened;
+    reopened.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&reopened));
+    QVERIFY(reopened.openFile(moved));
+    QCOMPARE(reopened.publication()->historyId(), history);
+    listed = 0;
+    QTimer::singleShot(0, &reopened, [&] { choose(-1); });
+    reopened.action(QStringLiteral("file.version-history"))->trigger();
+    QApplication::processEvents();
+    QCOMPARE(listed, 2);
 }
 
 // a workspace layout, applied and remembered

@@ -936,6 +936,12 @@ private:
      *  another language, in a new window, and the frames whose text no
      *  longer fits listed. */
     void translatePublicationDialog();
+    /** After a save: keep what was just written as a version of this
+     *  publication, and prune (JAN-1096). Never fails the save. */
+    void keepVersion();
+    /** File ▸ Version History… (§14.52, JAN-1096): every kept version of
+     *  this publication, and Restore opens one as a copy in a new window. */
+    void versionHistoryDialog();
     void addRecent(const QString &path);
     void rebuildRecentMenu();
 

@@ -43,6 +43,7 @@ leaves the previous publication intact rather than half a new one.
 {
   "app": "just a... PAGEdesigner",
   "format": { "name": "pagc", "version": 4 },
+  "history": "5d0c3a8e-2f41-4b7a-9a61-0e7d2c94b1f3",
   "publication": {
     "name": "Olivish Menu",
     "unit": "mm",
@@ -79,6 +80,11 @@ leaves the previous publication intact rather than half a new one.
 `app` is first in the file on purpose: the MIME magic in
 `packaging/pagedesigner-mime.xml` matches on it, which is what tells a `.pagc`
 apart from any other JSON a file manager meets.
+
+`history` names the file's File ▸ Version History (§9). It is not part of the
+publication — a reader that ignores it loses nothing of the document — and a
+file from before JAN-1096 has none until it is next saved. Save As gives the
+new file a new one, so the two files have histories of their own.
 
 ### 2.1 An object
 
@@ -1217,3 +1223,26 @@ have been edited since.
 space it was authored in, `format.version` is 3, and a version 1 or 2 file's
 `"#rrggbb"` reads as RGB. That is what this section said would happen, and it
 is what happened.
+
+## 9. `versions/` — File ▸ Version History (JAN-1096)
+
+Every save keeps a copy of what was saved, on this computer and not beside the
+file: under `versions/` in the session data directory
+(`QStandardPaths::AppDataLocation`), one folder per `history` (§2):
+
+```
+versions/5d0c3a8e-2f41-4b7a-9a61-0e7d2c94b1f3/
+    20261230T091412345.pagc.z       the .pagc exactly as it was written, qCompress()ed
+    20261230T091412345.png          page 1, at most 256 pixels, for the list
+```
+
+The stem is the save's time in UTC to the millisecond. The folder is named by
+the identity written into the file, not by its path, which is why renaming or
+moving the publication keeps its history.
+
+What is kept, after every save: every version from today; for the 30 days
+before, the last one of each day; before that, the last one of each week
+(Monday to Sunday). Then, if every history together is bigger than Options ▸
+Saving's limit, the oldest go, across all publications — but never the newest
+of any. A restored version opens as a new publication with no file, and is not
+written back into any of this.

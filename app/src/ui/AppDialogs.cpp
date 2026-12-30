@@ -9,6 +9,7 @@
 #include "../app/Fonts.h"
 #include "../app/SuiteTheme.h"
 #include "../app/Update.h"
+#include "../app/Versions.h"
 #include "../asset/Assets.h"
 #include "../asset/BrandKit.h"
 #include "../asset/Templates.h"
@@ -42,7 +43,9 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QIcon>
 #include <QListWidget>
+#include <QPixmap>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -231,6 +234,26 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     backup->setObjectName(QStringLiteral("optionsKeepBackup"));
     backup->setChecked(p.keepBackup);
     savingForm->addRow(backup);
+    auto *versions = new QCheckBox(
+        QStringLiteral("Keep earlier versions for File ▸ Version History"), saving);
+    versions->setObjectName(QStringLiteral("optionsKeepVersions"));
+    versions->setChecked(p.keepVersions);
+    versions->setToolTip(QStringLiteral(
+        "Every save also keeps a compressed copy on this computer, so an earlier one can "
+        "be opened again"));
+    savingForm->addRow(versions);
+    auto *versionsLimit = new QSpinBox(saving);
+    versionsLimit->setObjectName(QStringLiteral("optionsVersionsLimit"));
+    versionsLimit->setRange(App::kVersionsLimitMinMB, App::kVersionsLimitMaxMB);
+    versionsLimit->setSingleStep(50);
+    versionsLimit->setSuffix(QStringLiteral(" MB"));
+    versionsLimit->setValue(p.versionsLimitMB);
+    versionsLimit->setToolTip(QStringLiteral(
+        "When every publication's versions together are bigger than this, the oldest go; "
+        "the last save of each is always kept"));
+    QObject::connect(versions, &QCheckBox::toggled, versionsLimit, &QWidget::setEnabled);
+    versionsLimit->setEnabled(p.keepVersions);
+    savingForm->addRow(QStringLiteral("Versions may use up to"), versionsLimit);
     savingForm->addRow(note(
         QStringLiteral("Recovery copies are kept in\n%1").arg(App::Session::recoveryDirectory()),
         saving));
@@ -487,6 +510,7 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     } rows[] = {
         {"Preferences", App::preferencesPath()},
         {"Recovery copies", App::Session::recoveryDirectory()},
+        {"Version History", App::Versions::directory()},
         // Two folders, two names: one the application keeps File ▸ Save as
         // Template's output in, one the user points the My Templates route at
         // himself (JAN-285). Calling both "My templates" is how a person ends
@@ -558,6 +582,8 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     p.autosave = autosave->isChecked();
     p.autosaveMinutes = interval->value();
     p.keepBackup = backup->isChecked();
+    p.keepVersions = versions->isChecked();
+    p.versionsLimitMB = versionsLimit->value();
     p.snapTolerance = tolerance->value();
     p.dynamicGuides = dynamic->isChecked();
     p.crosshairCursor = crosshair->isChecked();
@@ -1097,6 +1123,80 @@ QStringList recoverPublications(QWidget *parent)
             App::Session::discardRecovery(list->item(i)->data(Qt::UserRole).toString());
     }
     return chosen;
+}
+
+// ========================================================= version history
+
+QString versionHistory(QWidget *parent, const QString &historyId, const QString &title)
+{
+    const QVector<App::Versions::Version> versions = App::Versions::list(historyId);
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("versionHistoryDialog"));
+    dialog.setWindowTitle(QStringLiteral("Version History"));
+    dialog.resize(520, 560);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *intro = new QLabel(
+        versions.isEmpty()
+            ? QStringLiteral("No earlier versions of %1 are kept yet. Every time you save, "
+                             "a copy is kept here.")
+                  .arg(title)
+            : QStringLiteral("Every save of %1 is kept on this computer. Choose one and "
+                             "press Restore as Copy to open it in a new window; this publication is "
+                             "not changed.")
+                  .arg(title),
+        &dialog);
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+
+    auto *list = new QListWidget(&dialog);
+    list->setObjectName(QStringLiteral("versionHistoryList"));
+    list->setIconSize(QSize(96, 96));
+    list->setSpacing(4);
+    const QDate today = QDate::currentDate();
+    for (int i = 0; i < versions.size(); ++i) {
+        const App::Versions::Version &v = versions.at(i);
+        const QDateTime local = v.saved.toLocalTime();
+        const qint64 ago = local.date().daysTo(today);
+        QString day = ago == 0 ? QStringLiteral("Today")
+            : ago == 1         ? QStringLiteral("Yesterday")
+                               : local.toString(QStringLiteral("dddd d MMMM yyyy"));
+        QString label = QStringLiteral("%1, %2").arg(day, local.toString(QStringLiteral("HH:mm:ss")));
+        if (i == 0)
+            label += QStringLiteral("\nThe last save");
+        auto *item = new QListWidgetItem(label, list);
+        item->setData(Qt::UserRole, v.file);
+        const QImage preview(v.preview);
+        if (!preview.isNull())
+            item->setIcon(QIcon(QPixmap::fromImage(preview)));
+        item->setToolTip(local.toString(QStringLiteral("dddd d MMMM yyyy, HH:mm:ss")));
+    }
+    if (list->count() > 0)
+        list->setCurrentRow(0);
+    layout->addWidget(list, 1);
+
+    layout->addWidget(note(QStringLiteral("Kept in %1\nEvery save from today, then one a day "
+                                          "for a month, then one a week. The size limit is "
+                                          "in Tools ▸ Options ▸ Saving.")
+                               .arg(App::Versions::directory()),
+                           &dialog));
+
+    auto *buttons = new QDialogButtonBox(&dialog);
+    auto *restore = buttons->addButton(QStringLiteral("Restore as Copy"),
+                                       QDialogButtonBox::AcceptRole);
+    restore->setObjectName(QStringLiteral("versionHistoryRestore"));
+    restore->setToolTip(
+        QStringLiteral("Open the chosen version in a new window, with no file until you save it"));
+    restore->setEnabled(list->count() > 0);
+    buttons->addButton(QDialogButtonBox::Close);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
+    layout->addWidget(buttons);
+
+    if (dialog.exec() != QDialog::Accepted || !list->currentItem())
+        return {};
+    return list->currentItem()->data(Qt::UserRole).toString();
 }
 
 // ============================================================ small dialogs

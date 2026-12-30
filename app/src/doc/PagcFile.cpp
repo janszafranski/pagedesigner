@@ -351,6 +351,11 @@ ReadResult read(const QString &path, Publication *publication)
         return r;
     }
 
+    // Not part of the document, so not in `publication`: which Version
+    // History its saves are kept under (JAN-1096). A file from before that
+    // has none, and is given one the next time it is saved.
+    publication->setHistoryId(root.value(QStringLiteral("history")).toString());
+
     r.ok = true;
     r.version = version;
     return r;
@@ -366,6 +371,8 @@ bool write(const QString &path, const Publication *publication, QString *error)
     root[QStringLiteral("app")] = QLatin1String(kAppName);
     root[QStringLiteral("format")] = format;
     root[QStringLiteral("publication")] = publication->toJson();
+    if (!publication->historyId().isEmpty())
+        root[QStringLiteral("history")] = publication->historyId();
 
     // QSaveFile is the atomic write: it builds a temporary beside the target and
     // renames it into place on commit, so an interrupted save leaves the

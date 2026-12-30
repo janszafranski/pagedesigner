@@ -38,6 +38,11 @@ namespace App {
  *  this list against `--btn`. */
 inline const QList<int> kIconSizes = {16, 20, 24};
 
+/** The range Options ▸ Saving offers for the Version History limit, and what
+ *  a hand-edited value is clamped to. */
+inline constexpr int kVersionsLimitMinMB = 50;
+inline constexpr int kVersionsLimitMaxMB = 100000;
+
 /** The twelve details §14.12 collects, in its three groups. A global detail
  *  is the machine's — "my own address" — and is substituted into a
  *  publication wherever `«Detail»` appears. The publication's own variables
@@ -106,6 +111,12 @@ struct Preferences
     int autosaveMinutes = 10;
     /** Keep a `.bak` of the previous save beside a saved publication. */
     bool keepBackup = false;
+    /** File ▸ Version History (JAN-1096): every save also keeps a copy on
+     *  this computer, under the data directory's `versions/`. */
+    bool keepVersions = true;
+    /** How big every publication's versions together may grow, in MB, before
+     *  the oldest go. */
+    int versionsLimitMB = 1024;
 
     // --- Layout ----------------------------------------------------------
     /** How close a dragged edge has to come before it snaps, in points. */

@@ -6,6 +6,7 @@
 #include "app/Options.h"
 #include "app/Session.h"
 #include "app/Update.h"
+#include "app/Versions.h"
 #include "doc/PagcFile.h"
 #include "doc/Publication.h"
 
@@ -13,10 +14,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSet>
 #include <QTest>
+
+#include <limits>
 
 using namespace App;
 
@@ -67,6 +71,14 @@ private Q_SLOTS:
     void aCleanSaveTakesTheRecoveryCopyAway();
     void aRecoveryOlderThanItsOriginalSaysSo();
 
+    // --- version history (JAN-1096) ---
+    void aFileCarriesItsHistoryIdAndACopyDoesNot();
+    void aSaveIsKeptAndRestoresAsACopy();
+    void theHistoryFollowsTheFileThroughARename();
+    void todayIsKeptThenOneADayThenOneAWeek();
+    void theSizeLimitTakesTheOldestButNeverTheLastSave();
+    void pruningRemovesTheFilesAndTheirPreviews();
+
     // --- the last session ---
     void theLastSessionIsRememberedAndFilesThatWentAreDropped();
 
@@ -112,6 +124,7 @@ void TestApp::init()
     settings.sync();
     setPreferences(Preferences());
     QDir(Session::recoveryDirectory()).removeRecursively();
+    QDir(Versions::directory()).removeRecursively();
 }
 
 // ------------------------------------------------------------- preferences
@@ -140,6 +153,8 @@ void TestApp::everyPreferenceSurvivesASaveAndALoad()
     p.autosave = false;
     p.autosaveMinutes = 3;
     p.keepBackup = true;
+    p.keepVersions = false;
+    p.versionsLimitMB = 300;
     p.snapTolerance = 9.5;
     p.dynamicGuides = false;
     p.crosshairCursor = true;
@@ -211,6 +226,7 @@ void TestApp::abadPreferenceIsClampedRatherThanTrusted()
         settings.setValue(QStringLiteral("snapTolerance"), 9999.0);
         settings.setValue(QStringLiteral("uiScale"), 40.0);
         settings.setValue(QStringLiteral("iconSize"), 13);
+        settings.setValue(QStringLiteral("versionsLimitMB"), 1);
         settings.setValue(QStringLiteral("theme"), QStringLiteral("puce"));
         settings.sync();
     }
@@ -220,6 +236,7 @@ void TestApp::abadPreferenceIsClampedRatherThanTrusted()
     QCOMPARE(p.snapTolerance, 72.0);
     QCOMPARE(p.uiScale, 2.0);
     QCOMPARE(p.iconSize, Preferences().iconSize);
+    QCOMPARE(p.versionsLimitMB, kVersionsLimitMinMB);
     QVERIFY2(!kIconSizes.contains(13), "13px is one of the sizes offered, so it is not a bad one");
     QVERIFY2(!kIconSizes.isEmpty(), "no icon size is offered at all");
     QCOMPARE(p.theme, QStringLiteral("system"));
@@ -681,6 +698,227 @@ void TestApp::aRecoveryOlderThanItsOriginalSaysSo()
     QCOMPARE(pending.size(), 1);
     QVERIFY(!pending.first().newerThanOriginal);
     QCOMPARE(pending.first().original, path);
+}
+
+// --------------------------------------------------------- version history
+
+namespace {
+
+Versions::Version fakeVersion(const QString &history, const QDateTime &saved, qint64 bytes = 1)
+{
+    Versions::Version v;
+    v.historyId = history;
+    v.saved = saved.toUTC();
+    v.file = history + QLatin1Char('/') + saved.toString(Qt::ISODateWithMs);
+    v.bytes = bytes;
+    return v;
+}
+
+QStringList filesOf(const QVector<Versions::Version> &versions)
+{
+    QStringList out;
+    for (const Versions::Version &v : versions)
+        out.append(v.file);
+    out.sort();
+    return out;
+}
+
+} // namespace
+
+void TestApp::aFileCarriesItsHistoryIdAndACopyDoesNot()
+{
+    const QString path = QStringLiteral(PAGEDESIGNER_BINARY_DIR) + QStringLiteral("/history.pagc");
+    Doc::Publication publication;
+    const QString id = Versions::newHistoryId();
+    publication.setHistoryId(id);
+    QVERIFY(Doc::PagcFile::write(path, &publication, nullptr));
+
+    Doc::Publication read;
+    QVERIFY(Doc::PagcFile::read(path, &read).ok);
+    QCOMPARE(read.historyId(), id);
+
+    // Not part of the document: a copy made through the JSON, which is how
+    // Resize's and Translate's copies are made, does not share the history.
+    Doc::Publication copy;
+    QVERIFY(copy.loadJson(read.toJson()));
+    QVERIFY(copy.historyId().isEmpty());
+
+    // And a file from before JAN-1096 reads with none.
+    Doc::Publication older;
+    QVERIFY(Doc::PagcFile::write(path, &older, nullptr));
+    QVERIFY(Doc::PagcFile::read(path, &read).ok);
+    QVERIFY(read.historyId().isEmpty());
+}
+
+void TestApp::aSaveIsKeptAndRestoresAsACopy()
+{
+    const QString path = QStringLiteral(PAGEDESIGNER_BINARY_DIR) + QStringLiteral("/kept.pagc");
+    Doc::Publication publication;
+    publication.setHistoryId(Versions::newHistoryId());
+    publication.setName(QStringLiteral("First"));
+    QVERIFY(Doc::PagcFile::write(path, &publication, nullptr));
+    QImage preview(40, 60, QImage::Format_ARGB32);
+    preview.fill(Qt::red);
+    QString error;
+    const QDateTime first = QDateTime::currentDateTime().addSecs(-60);
+    QVERIFY2(!Versions::record(publication.historyId(), path, preview, &error, first).isEmpty(),
+             qPrintable(error));
+
+    publication.setName(QStringLiteral("Second"));
+    publication.addObject([] {
+        Doc::PageObject o;
+        o.type = Doc::ObjectType::Rectangle;
+        o.box = QRectF(10, 10, 100, 50);
+        return o;
+    }());
+    QVERIFY(Doc::PagcFile::write(path, &publication, nullptr));
+    QVERIFY(!Versions::record(publication.historyId(), path, preview, &error).isEmpty());
+
+    const QVector<Versions::Version> versions = Versions::list(publication.historyId());
+    QCOMPARE(versions.size(), 2);
+    QVERIFY(versions.at(0).saved > versions.at(1).saved); // newest first
+    QVERIFY(versions.at(1).file.startsWith(Versions::directory()));
+    QVERIFY(QFileInfo(versions.at(1).file).size() < QFileInfo(path).size()); // compressed
+    QCOMPARE(QImage(versions.at(1).preview).size(), QSize(40, 60));
+    QVERIFY(versions.at(1).bytes > QFileInfo(versions.at(1).file).size());
+
+    // The older one comes back as it was, and as a new publication: no file
+    // to save over and no history to file its saves under.
+    Doc::Publication restored;
+    QVERIFY2(Versions::restore(versions.at(1), &restored, &error), qPrintable(error));
+    QCOMPARE(restored.name(), QStringLiteral("First"));
+    QCOMPARE(restored.currentPage().objects.size(), 0);
+    QVERIFY(restored.filePath().isEmpty());
+    QVERIFY(restored.historyId().isEmpty());
+    QVERIFY(restored.isModified());
+    // And the publication it came from is as it was saved last.
+    Doc::Publication onDisk;
+    QVERIFY(Doc::PagcFile::read(path, &onDisk).ok);
+    QCOMPARE(onDisk.name(), QStringLiteral("Second"));
+
+    // A history id is a folder name, so one that is not ours is refused.
+    QVERIFY(Versions::record(QStringLiteral("../escape"), path, QImage(), &error).isEmpty());
+    QVERIFY(Versions::list(QStringLiteral("..")).isEmpty());
+}
+
+void TestApp::theHistoryFollowsTheFileThroughARename()
+{
+    const QString dir = QStringLiteral(PAGEDESIGNER_BINARY_DIR) + QStringLiteral("/renamed");
+    QDir(dir).removeRecursively();
+    QVERIFY(QDir().mkpath(dir + QStringLiteral("/moved")));
+    const QString before = dir + QStringLiteral("/Menu.pagc");
+    const QString after = dir + QStringLiteral("/moved/Lunch Menu.pagc");
+
+    Doc::Publication publication;
+    publication.setHistoryId(Versions::newHistoryId());
+    QVERIFY(Doc::PagcFile::write(before, &publication, nullptr));
+    QVERIFY(!Versions::record(publication.historyId(), before, QImage()).isEmpty());
+
+    QVERIFY(QFile::rename(before, after));
+    Doc::Publication reopened;
+    QVERIFY(Doc::PagcFile::read(after, &reopened).ok);
+    QCOMPARE(Versions::list(reopened.historyId()).size(), 1);
+}
+
+void TestApp::todayIsKeptThenOneADayThenOneAWeek()
+{
+    const QString h = Versions::newHistoryId();
+    // A Wednesday at noon, local time, so no case below is a day boundary.
+    const QDateTime now(QDate(2026, 12, 30), QTime(12, 0));
+    const qint64 unlimited = std::numeric_limits<qint64>::max();
+
+    QVector<Versions::Version> versions;
+    // Today: three saves, all kept.
+    versions << fakeVersion(h, now.addSecs(-3600)) << fakeVersion(h, now.addSecs(-1800))
+             << fakeVersion(h, now.addSecs(-60));
+    // Yesterday: two, the later kept.
+    const Versions::Version yesterdayLate = fakeVersion(h, now.addDays(-1).addSecs(3600));
+    const Versions::Version yesterdayEarly = fakeVersion(h, now.addDays(-1).addSecs(-3600));
+    versions << yesterdayLate << yesterdayEarly;
+    // Thirty days ago is still one a day.
+    const Versions::Version day30 = fakeVersion(h, now.addDays(-30));
+    const Versions::Version day30Early = fakeVersion(h, now.addDays(-30).addSecs(-60));
+    versions << day30 << day30Early;
+    // Before that, one a week: 24, 25 and 26 November 2025 are Monday to
+    // Wednesday of one week — the Wednesday is kept. The Thursday before is
+    // the week before, on its own, and kept.
+    const Versions::Version wed = fakeVersion(h, QDateTime(QDate(2025, 11, 26), QTime(9, 0)));
+    const Versions::Version tue = fakeVersion(h, QDateTime(QDate(2025, 11, 25), QTime(9, 0)));
+    const Versions::Version mon = fakeVersion(h, QDateTime(QDate(2025, 11, 24), QTime(9, 0)));
+    const Versions::Version weekBefore =
+        fakeVersion(h, QDateTime(QDate(2025, 11, 20), QTime(9, 0)));
+    versions << wed << tue << mon << weekBefore;
+    // A second publication's history is thinned on its own, not against this
+    // one's: its only version yesterday is kept.
+    const Versions::Version other =
+        fakeVersion(Versions::newHistoryId(), now.addDays(-1).addSecs(-7200));
+    versions << other;
+
+    const QVector<Versions::Version> gone = Versions::toPrune(versions, now, unlimited);
+    QCOMPARE(filesOf(gone), filesOf({yesterdayEarly, day30Early, tue, mon}));
+
+    // Pruning again changes nothing: what is left already fits the schedule.
+    QVector<Versions::Version> left;
+    const QStringList goneFiles = filesOf(gone);
+    for (const Versions::Version &v : std::as_const(versions)) {
+        if (!goneFiles.contains(v.file))
+            left.append(v);
+    }
+    QVERIFY(Versions::toPrune(left, now, unlimited).isEmpty());
+
+    // And the 31st day back is a week's, so it shares one with the 32nd.
+    const Versions::Version day31 = fakeVersion(h, now.addDays(-31));
+    const Versions::Version day32 = fakeVersion(h, now.addDays(-32));
+    QCOMPARE(day31.saved.toLocalTime().date().weekNumber(),
+             day32.saved.toLocalTime().date().weekNumber());
+    QCOMPARE(filesOf(Versions::toPrune({day31, day32}, now, unlimited)), filesOf({day32}));
+}
+
+void TestApp::theSizeLimitTakesTheOldestButNeverTheLastSave()
+{
+    const QDateTime now = QDateTime::currentDateTime();
+    const QString a = Versions::newHistoryId();
+    const QString b = Versions::newHistoryId();
+    // All today, so the schedule keeps every one and only the limit prunes.
+    const Versions::Version a1 = fakeVersion(a, now.addSecs(-500), 100);
+    const Versions::Version b1 = fakeVersion(b, now.addSecs(-400), 100);
+    const Versions::Version a2 = fakeVersion(a, now.addSecs(-300), 100);
+    const Versions::Version b2 = fakeVersion(b, now.addSecs(-200), 100);
+    const Versions::Version a3 = fakeVersion(a, now.addSecs(-100), 100);
+    const QVector<Versions::Version> versions{a1, b1, a2, b2, a3};
+
+    QVERIFY(Versions::toPrune(versions, now, 500).isEmpty());
+    // Oldest first, across both publications.
+    QCOMPARE(filesOf(Versions::toPrune(versions, now, 400)), filesOf({a1}));
+    QCOMPARE(filesOf(Versions::toPrune(versions, now, 250)), filesOf({a1, b1, a2}));
+    // A limit nothing can meet still leaves each publication its last save.
+    QCOMPARE(filesOf(Versions::toPrune(versions, now, 0)), filesOf({a1, b1, a2}));
+}
+
+void TestApp::pruningRemovesTheFilesAndTheirPreviews()
+{
+    const QString path = QStringLiteral(PAGEDESIGNER_BINARY_DIR) + QStringLiteral("/pruned.pagc");
+    Doc::Publication publication;
+    publication.setHistoryId(Versions::newHistoryId());
+    QVERIFY(Doc::PagcFile::write(path, &publication, nullptr));
+    QImage preview(8, 8, QImage::Format_ARGB32);
+    preview.fill(Qt::blue);
+    const QDateTime now = QDateTime::currentDateTime();
+    const QDateTime lastWeek = now.addDays(-3);
+    QVERIFY(!Versions::record(publication.historyId(), path, preview, nullptr, lastWeek).isEmpty());
+    QVERIFY(!Versions::record(publication.historyId(), path, preview, nullptr,
+                              lastWeek.addSecs(-60))
+                 .isEmpty());
+    QVERIFY(!Versions::record(publication.historyId(), path, preview, nullptr, now).isEmpty());
+    QCOMPARE(Versions::list(publication.historyId()).size(), 3);
+
+    QCOMPARE(Versions::prune(std::numeric_limits<qint64>::max(), now), 1);
+    const QVector<Versions::Version> left = Versions::list(publication.historyId());
+    QCOMPARE(left.size(), 2);
+    QCOMPARE(left.at(1).saved, lastWeek.toUTC());
+    const QStringList previews = QDir(QFileInfo(left.at(0).file).absolutePath())
+                                     .entryList({QStringLiteral("*.png")}, QDir::Files);
+    QCOMPARE(previews.size(), 2);
 }
 
 // ------------------------------------------------------------- last session

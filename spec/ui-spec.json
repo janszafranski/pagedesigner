@@ -295,6 +295,12 @@
         },
         {
           "kind": "item",
+          "label": "Version History…",
+          "id": "version-history",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Save as Template…",
           "id": "save-as-template",
           "shortcut": null
@@ -14466,10 +14472,17 @@
       "openedFrom": "Text menu",
       "phase": "M",
       "shape": "every story of the publication in another language, in a copy (JAN-1095): **From** (to start with, the language most of the words are marked with) and **Into** (the last one chosen, German the first time), the languages a model exists for, and a line saying how many sentences will be translated, that the translation opens as a copy in a new window and this publication is not changed, whether the pair goes through English, and what has to be downloaded first. **Translate** fetches the model if this is its first use, after saying its size and licence, and translates every sentence under a progress bar with Cancel. Every story and its footnotes and endnotes, every table cell that is typed rather than calculated, and every alt text is translated; paragraph styles and formatting are kept, each translated sentence takes the character formatting most of the sentence had (a bold word inside a sentence is not kept as bold), and the words are marked with the new language so spelling and hyphenation follow. Anchored objects, note marks, tabs and breaks stay between the sentences they were between, and words with no letters in them — numbers, prices, dates — are left as they were. The copy is named after the original with the language after it, has no file until it is saved, and runs the autofit again; a hint says what was translated, and when a frame's text no longer fits a window lists each one (page and first words), double-click to go to it. The models are Opus-MT (University of Helsinki, Apache-2.0, some also CC-BY-4.0) as int8 ONNX files, about 107 MB per language pair, pinned and checksummed, kept in the data folder under `models/opus-mt/` with the licence the original package declares beside each, and run on this computer's CPU; no text leaves the computer. A pair with no model of its own goes through English. Without ONNX Runtime the dialog says so and names the package"
+    },
+    {
+      "section": "14.52",
+      "window": "Version History",
+      "openedFrom": "File menu",
+      "phase": "M",
+      "shape": "go back to an earlier save of this publication (JAN-1096): every version kept of it, newest first, each with the day (Today, Yesterday, or the date), the time to the second and a picture of page 1; the newest says it is the last save. **Restore as Copy** (or a double-click) opens the chosen version in a new window as a copy named after the publication with the date and time after it, with no file until it is saved, and a hint says when it was saved and that the publication it came from is unchanged; nothing is ever written over. A publication with nothing kept yet says that every save keeps one. A line names the folder and the rule. Every save and Save As keeps a compressed copy of exactly what was written, on this computer, in the data folder under `versions/` and not beside the file, filed under an id the `.pagc` carries, so the history follows the file through a rename or a move; Save As to a new file starts a new history. What is kept: every save from today, then the last of each day for 30 days, then the last of each week; Tools ▸ Options ▸ Saving turns it off and sets how big all of it may grow (1024 MB to start with), past which the oldest go, never the last save of any publication. No server is involved (docs/FORMATS.md §9)"
     }
   ],
   "counts": {
-    "menuItems": 328,
+    "menuItems": 329,
     "contextToolbars": 40,
     "contextControls": 479,
     "toolsRailSlots": 19,
