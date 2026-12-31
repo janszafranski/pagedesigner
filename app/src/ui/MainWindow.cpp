@@ -393,6 +393,15 @@ MainWindow::MainWindow(QWidget *parent)
         setAttribute(Qt::WA_TranslucentBackground);
         m_frost = new App::Glass::FrostWatch(this);
         connect(m_frost, &App::Glass::FrostWatch::frostedChanged, this, [this] { applyGlass(); });
+        // What the frost has behind it decides how solid the sheet is
+        // (JAN-1131): the wallpaper, as the desktop finishes its frost.
+        QString configHome = qEnvironmentVariable("XDG_CONFIG_HOME");
+        if (configHome.isEmpty() && !QDir::homePath().isEmpty())
+            configHome = QDir::home().filePath(QStringLiteral(".config"));
+        m_backdrop = new App::Glass::BackdropWatch(this, configHome);
+        connect(m_frost, &App::Glass::FrostWatch::finishRead, this,
+                [this] { m_backdrop->setFinish(m_frost->finish()); });
+        connect(m_backdrop, &App::Glass::BackdropWatch::changed, this, [this] { repaintGlass(); });
     }
     setMinimumSize(Tokens::px(QStringLiteral("window-min-w"), 960),
                    Tokens::px(QStringLiteral("window-min-h"), 640));

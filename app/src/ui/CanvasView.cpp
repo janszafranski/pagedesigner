@@ -3485,7 +3485,7 @@ void CanvasView::paintEvent(QPaintEvent *event)
     // own tint, more solid than the chrome, so the publication stays the subject.
     if (App::Glass::paints(viewport())) {
         p.setCompositionMode(QPainter::CompositionMode_Source);
-        p.fillRect(viewport()->rect(), Tokens::glassColour(QStringLiteral("glass-desk")));
+        p.fillRect(viewport()->rect(), App::Glass::deskColour());
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
     } else {
         p.fillRect(viewport()->rect(), token("pasteboard", QColor("#8e959d")));

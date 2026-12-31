@@ -6,6 +6,13 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QEvent>
+#include <QFile>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
+#include <QImage>
+#include <QImageReader>
+#include <QScreen>
+#include <QThread>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -17,6 +24,8 @@
 #include <QTimer>
 #include <QWidget>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <memory>
 
@@ -27,6 +36,10 @@ namespace {
 bool g_photographing = false;
 bool g_assumeDesktop = false;
 bool g_painting = false;
+/** The colours that can be behind the window; the worst case until the
+ *  wallpaper has been measured. */
+QList<QColor> g_backdrop = {QColor(255, 255, 255), QColor(0, 0, 0)};
+quint64 g_backdropGeneration = 0;
 
 /** How long one question to the desktop may take. Hyprland answers in well
  *  under a millisecond; a desktop that takes a second is not answering. */
@@ -95,7 +108,7 @@ void paintSheet(QWidget *window)
 {
     QPainter p(window);
     p.setCompositionMode(QPainter::CompositionMode_Source);
-    p.fillRect(window->rect(), Tokens::glassColour(QStringLiteral("glass-sheet")));
+    p.fillRect(window->rect(), sheetColour());
     p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 
     const QColor edge = Tokens::glassColour(QStringLiteral("glass-edge"));
@@ -113,6 +126,317 @@ void paintSheet(QWidget *window)
     p.setBrush(Qt::NoBrush);
     p.drawRoundedRect(QRectF(window->rect()).adjusted(1.0, 1.0, -1.0, -1.0), kRimRadius,
                       kRimRadius);
+}
+
+// ------------------------------------------------------------ readability
+
+namespace {
+
+double linear(double encoded)
+{
+    const double c = encoded / 255.0;
+    return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+double luminance(double r, double g, double b)
+{
+    return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+double luminance(const QColor &c) { return luminance(c.redF() * 255, c.greenF() * 255, c.blueF() * 255); }
+
+/** Hyprland's `gain()` (blurprepare's contrast), on one 0–1 channel. */
+double gain(double x, double k)
+{
+    x = std::clamp(x, 0.0, 1.0);
+    const bool upper = x >= 0.5;
+    const double y = upper ? 1.0 - x : x;
+    const double a = 0.5 * std::pow(2.0 * y, k);
+    return upper ? 1.0 - a : a;
+}
+
+QColor fromUnit(double r, double g, double b)
+{
+    return QColor::fromRgbF(float(std::clamp(r, 0.0, 1.0)), float(std::clamp(g, 0.0, 1.0)),
+                            float(std::clamp(b, 0.0, 1.0)));
+}
+
+} // namespace
+
+double contrastRatio(const QColor &a, const QColor &b)
+{
+    const double la = luminance(a), lb = luminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+QColor over(const QColor &top, const QColor &under)
+{
+    const double t = top.alphaF();
+    return fromUnit(t * top.redF() + (1 - t) * under.redF(), t * top.greenF() + (1 - t) * under.greenF(),
+                    t * top.blueF() + (1 - t) * under.blueF());
+}
+
+QList<QColor> wallpaperCells(const QImage &wallpaper, const QSize &screen)
+{
+    if (wallpaper.isNull() || screen.isEmpty())
+        return {};
+    // Cover the screen and crop the middle, as the shell's PreserveAspectCrop
+    // does; then average down to cells. A smooth downscale in Qt is an area
+    // average.
+    const QSize cells(std::max(1, screen.width() / kCellPx), std::max(1, screen.height() / kCellPx));
+    const QImage covered = wallpaper.scaled(cells, Qt::KeepAspectRatioByExpanding,
+                                            Qt::SmoothTransformation);
+    const QImage cropped = covered
+                               .copy((covered.width() - cells.width()) / 2,
+                                     (covered.height() - cells.height()) / 2, cells.width(),
+                                     cells.height())
+                               .convertToFormat(QImage::Format_RGB32);
+    QList<QColor> out;
+    out.reserve(cells.width() * cells.height());
+    for (int y = 0; y < cropped.height(); ++y)
+        for (int x = 0; x < cropped.width(); ++x)
+            out.append(QColor(cropped.pixel(x, y)));
+    return out;
+}
+
+QList<QColor> backdrop(const QList<QColor> &cells, const BlurFinish &finish)
+{
+    if (cells.isEmpty() || !finish.known)
+        return {QColor(255, 255, 255), QColor(0, 0, 0)};
+
+    // Only the extremes can be worst: the lightest cells (under light text),
+    // the darkest (under dark text) and the most colourful (where luminance
+    // and lightness part company). Picked before finishing — every step of
+    // the finish keeps their order closely enough at this spread.
+    constexpr int kEach = 12;
+    QList<QColor> sorted = cells;
+    QList<QColor> picked;
+    std::sort(sorted.begin(), sorted.end(),
+              [](const QColor &a, const QColor &b) { return luminance(a) < luminance(b); });
+    for (int i = 0; i < std::min<qsizetype>(kEach, sorted.size()); ++i) {
+        picked.append(sorted.at(i));
+        picked.append(sorted.at(sorted.size() - 1 - i));
+    }
+    std::sort(sorted.begin(), sorted.end(),
+              [](const QColor &a, const QColor &b) { return a.hslSaturationF() > b.hslSaturationF(); });
+    for (int i = 0; i < std::min<qsizetype>(kEach, sorted.size()); ++i)
+        picked.append(sorted.at(i));
+
+    // Hyprland's own order (src/render/shaders/glsl, v0.57): blurprepare's
+    // contrast, then brightness above 1; blur1's saturation boost, at most
+    // `vibrancy` in all; blurfinish's brightness below 1.
+    QList<QColor> out;
+    for (const QColor &cell : picked) {
+        const double r = gain(cell.redF(), finish.contrast) * std::max(1.0, finish.brightness);
+        const double g = gain(cell.greenF(), finish.contrast) * std::max(1.0, finish.brightness);
+        const double b = gain(cell.blueF(), finish.contrast) * std::max(1.0, finish.brightness);
+        const QColor prepared = fromUnit(r, g, b);
+        float h, sat, l, a;
+        prepared.getHslF(&h, &sat, &l, &a);
+        for (const double boost : {0.0, 0.5, 1.0}) {
+            const float boosted = float(std::min(1.0, sat + boost * std::max(0.0, finish.vibrancy)));
+            const QColor vivid = QColor::fromHslF(h < 0 ? 0 : h, boosted, l);
+            const double k = std::min(1.0, finish.brightness);
+            out.append(fromUnit(vivid.redF() * k, vivid.greenF() * k, vivid.blueF() * k));
+        }
+    }
+    return out;
+}
+
+QList<QList<QColor>> textLayers()
+{
+    const auto c = [](const char *name) { return Tokens::glassColour(QLatin1String(name)); };
+    const QColor card = c("glass-panel");
+    return {{},
+            {card},
+            {card, c("glass-tab")},
+            {card, c("glass-tab-selected")},
+            {card, c("glass-field")}};
+}
+
+double sheetFloor(const QColor &tint, double chosen, const QList<QList<QColor>> &layers,
+                  const QList<QColor> &texts, const QList<QColor> &behind)
+{
+    const auto passes = [&](double solidity) {
+        QColor sheet = tint;
+        sheet.setAlphaF(float(solidity));
+        for (const QColor &b : behind) {
+            const QColor base = over(sheet, b);
+            for (const QList<QColor> &stack : layers) {
+                QColor under = base;
+                for (const QColor &layer : stack)
+                    under = over(layer, under);
+                for (const QColor &text : texts)
+                    if (contrastRatio(text, under) < kTextTarget)
+                        return false;
+            }
+        }
+        return true;
+    };
+    // In hundredths, so the answer is a number §3.11 could have written. A
+    // colour's alpha is stored in 1/65535ths, so 0.25 comes back as 0.250004:
+    // round that to its hundredth rather than up past it.
+    for (int step = int(std::ceil(std::clamp(chosen, 0.0, 1.0) * 100 - 1e-3)); step < 100; ++step)
+        if (passes(step / 100.0))
+            return step / 100.0;
+    return 1.0;
+}
+
+void setBackdrop(const QList<QColor> &behind)
+{
+    g_backdrop = behind;
+    ++g_backdropGeneration;
+}
+
+QList<QColor> currentBackdrop() { return g_backdrop; }
+
+QColor sheetColour()
+{
+    const QColor chosen = Tokens::glassColour(QStringLiteral("glass-sheet"));
+    if (!chosen.isValid())
+        return chosen;
+    // Worked out again only when something it depends on changes: the
+    // backdrop, the theme, or the colours of the tint, layers and text.
+    const QList<QColor> texts = {Tokens::glassColour(QStringLiteral("glass-text")),
+                                 Tokens::glassColour(QStringLiteral("glass-text-muted"))};
+    const QList<QList<QColor>> layers = textLayers();
+    struct Cache {
+        quint64 generation = ~quint64(0);
+        QRgb tint = 0;
+        QList<QColor> texts;
+        QList<QList<QColor>> layers;
+        double solidity = 1;
+    };
+    static Cache cache;
+    if (cache.generation != g_backdropGeneration || cache.tint != chosen.rgba()
+        || cache.texts != texts || cache.layers != layers) {
+        cache = {g_backdropGeneration, chosen.rgba(), texts, layers,
+                 sheetFloor(chosen, chosen.alphaF(), layers, texts, g_backdrop)};
+    }
+    QColor out = chosen;
+    out.setAlphaF(float(cache.solidity));
+    return out;
+}
+
+QColor deskColour()
+{
+    QColor desk = Tokens::glassColour(QStringLiteral("glass-desk"));
+    if (desk.isValid())
+        desk.setAlphaF(std::max(desk.alphaF(), sheetColour().alphaF()));
+    return desk;
+}
+
+QString wallpaperSettings(const QString &configHome)
+{
+    return configHome.isEmpty() ? QString()
+                                : QDir(configHome).filePath(QStringLiteral("illogical-impulse/config.json"));
+}
+
+QString wallpaperPath(const QString &settingsFile)
+{
+    QFile f(settingsFile);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const QJsonObject background = object(f.readAll()).value(QStringLiteral("background")).toObject();
+    const QString path = background.value(QStringLiteral("wallpaperPath")).toString();
+    // A video wallpaper is shown by its thumbnail while it loads, and the
+    // shell measures it by that too; it is the one still picture there is.
+    static const QStringList videos = {QStringLiteral(".mp4"), QStringLiteral(".webm"),
+                                       QStringLiteral(".mkv"), QStringLiteral(".avi"),
+                                       QStringLiteral(".mov")};
+    for (const QString &v : videos)
+        if (path.endsWith(v, Qt::CaseInsensitive))
+            return background.value(QStringLiteral("thumbnailPath")).toString();
+    return path;
+}
+
+// ---------------------------------------------------------- BackdropWatch
+
+BackdropWatch::BackdropWatch(QWidget *window, const QString &configHome)
+    : QObject(window), m_window(window), m_settings(wallpaperSettings(configHome)),
+      m_watcher(new QFileSystemWatcher(this)), m_debounce(new QTimer(this))
+{
+    // A shell writes its settings by replacing the file, which a watch on the
+    // file alone loses; the folder sees that. Several writes in a row are one
+    // change.
+    m_debounce->setSingleShot(true);
+    m_debounce->setInterval(250);
+    connect(m_debounce, &QTimer::timeout, this, &BackdropWatch::reload);
+    connect(m_watcher, &QFileSystemWatcher::fileChanged, m_debounce, qOverload<>(&QTimer::start));
+    connect(m_watcher, &QFileSystemWatcher::directoryChanged, m_debounce, qOverload<>(&QTimer::start));
+    reload();
+}
+
+void BackdropWatch::setFinish(const BlurFinish &finish)
+{
+    const bool same = finish.known == m_finish.known && finish.contrast == m_finish.contrast
+                      && finish.brightness == m_finish.brightness
+                      && finish.vibrancy == m_finish.vibrancy;
+    m_finish = finish;
+    if (!same)
+        apply(m_generation, m_cells, m_source);
+}
+
+void BackdropWatch::reload()
+{
+    const quint64 generation = ++m_generation;
+    const QString path = m_settings.isEmpty() ? QString() : wallpaperPath(m_settings);
+
+    // Watch whatever exists of the settings and the picture, every time: the
+    // wallpaper can change to another file.
+    if (!m_watcher->files().isEmpty())
+        m_watcher->removePaths(m_watcher->files());
+    if (!m_watcher->directories().isEmpty())
+        m_watcher->removePaths(m_watcher->directories());
+    for (const QString &p : {m_settings, QFileInfo(m_settings).absolutePath(), path})
+        if (!p.isEmpty() && QFileInfo::exists(p))
+            m_watcher->addPath(p);
+
+    if (path.isEmpty()) {
+        apply(generation, {},
+              m_settings.isEmpty() ? QStringLiteral("no desktop settings to read the wallpaper from")
+                                   : QStringLiteral("the desktop does not say which wallpaper it shows"));
+        return;
+    }
+    QSize screen(1920, 1080);
+    if (m_window && m_window->screen())
+        screen = m_window->screen()->size();
+    // Off the main thread: a 4K picture takes a noticeable part of a second to
+    // decode. Until it is in, the backdrop stays what it was.
+    QPointer<BackdropWatch> self(this);
+    QThread *worker = QThread::create([self, generation, path, screen] {
+        QImageReader reader(path);
+        reader.setAutoTransform(true);
+        const QImage image = reader.read();
+        const QList<QColor> cells = wallpaperCells(image, screen);
+        const QString source = cells.isEmpty()
+                                   ? QStringLiteral("the wallpaper %1 could not be read").arg(path)
+                                   : path;
+        QMetaObject::invokeMethod(
+            QCoreApplication::instance(),
+            [self, generation, cells, source] {
+                if (self)
+                    self->apply(generation, cells, source);
+            },
+            Qt::QueuedConnection);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start(QThread::LowPriority);
+}
+
+void BackdropWatch::apply(quint64 generation, const QList<QColor> &cells, const QString &source)
+{
+    if (generation != m_generation)
+        return; // a newer wallpaper is on its way
+    m_cells = cells;
+    m_source = cells.isEmpty() || m_finish.known
+                   ? source
+                   : source + QStringLiteral(" (the desktop did not say how it finishes its frost)");
+    setBackdrop(backdrop(m_cells, m_finish));
+    if (qEnvironmentVariableIsSet("PAGEDESIGNER_GLASS"))
+        fprintf(stderr, "glass: backdrop — %s%s\n", qPrintable(m_source),
+                m_cells.isEmpty() || !m_finish.known ? ", so the worst case: white and black" : "");
+    Q_EMIT changed();
 }
 
 QString hyprlandSocketDir()
@@ -191,6 +515,18 @@ bool judge(const QByteArray &blurEnabled, const QByteArray &noBlur, const QByteA
     }
     say(QStringLiteral("the desktop frosts this window"));
     return true;
+}
+
+bool optionNumber(const QByteArray &json, double *value)
+{
+    const QJsonObject o = object(json);
+    for (const char *key : {"float", "int"}) {
+        if (o.value(QLatin1StringView(key)).isDouble()) {
+            *value = o.value(QLatin1StringView(key)).toDouble();
+            return true;
+        }
+    }
+    return false;
 }
 
 // ------------------------------------------------------------- FrostWatch
@@ -283,11 +619,42 @@ void FrostWatch::begin()
                         return;
                     QString why;
                     const bool frosted = ok && judge(blur, noBlur, opaque, &why);
-                    settle(frosted, ok ? why : QStringLiteral("the desktop did not answer"));
+                    if (frosted)
+                        readFinish(round, why, BlurFinish(), 0);
+                    else
+                        settle(false, ok ? why : QStringLiteral("the desktop did not answer"));
                 });
             });
         });
     });
+}
+
+void FrostWatch::readFinish(int round, const QString &why, BlurFinish finish, int i)
+{
+    // Asked one after another, like the rest of the round. A finishing value
+    // that does not come back leaves finish() not known — the backdrop is then
+    // the worst case — but the window is frosted either way.
+    static const char *const names[] = {"contrast", "brightness", "vibrancy"};
+    if (i == 3) {
+        finish.known = true;
+        m_finish = finish;
+        settle(true, why);
+        Q_EMIT finishRead();
+        return;
+    }
+    ask(QByteArray("j/getoption decoration:blur:") + names[i],
+        [this, round, why, finish, i](bool ok, const QByteArray &json) mutable {
+            if (round != m_round)
+                return;
+            double *into[] = {&finish.contrast, &finish.brightness, &finish.vibrancy};
+            if (!ok || !optionNumber(json, into[i])) {
+                m_finish = BlurFinish();
+                settle(true, why);
+                Q_EMIT finishRead();
+                return;
+            }
+            readFinish(round, why, finish, i + 1);
+        });
 }
 
 void FrostWatch::ask(const QByteArray &request,

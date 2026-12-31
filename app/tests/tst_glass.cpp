@@ -27,6 +27,11 @@
 #include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QLabel>
+#include <QDockWidget>
+#include <QAbstractSpinBox>
+#include <QLineEdit>
+#include <QLinearGradient>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QPainter>
@@ -119,6 +124,9 @@ public:
     bool noBlur = false;
     bool opaque = false;
     bool silent = false;
+    /** How the frost is finished: Jan's desktop's own values (JAN-1131). */
+    double contrast = 0.89, brightness = 1.0, vibrancy = 0.5;
+    bool finishes = true;
     QList<QByteArray> asked;
 
 private:
@@ -141,6 +149,19 @@ private:
             return QByteArrayLiteral(R"({"no_blur": )") + (noBlur ? "true" : "false") + "}";
         if (request == "j/getprop address:0xbeef opaque")
             return QByteArrayLiteral(R"({"opaque": )") + (opaque ? "true" : "false") + "}";
+        const QByteArray finish = "j/getoption decoration:blur:";
+        if (finishes && request.startsWith(finish)) {
+            const QByteArray name = request.mid(finish.size());
+            const double v = name == "contrast"     ? contrast
+                             : name == "brightness" ? brightness
+                             : name == "vibrancy"   ? vibrancy
+                                                    : -1;
+            if (v >= 0)
+                return QStringLiteral(R"({"option": "decoration:blur:%1", "float": %2, "set": true})")
+                    .arg(QString::fromLatin1(name))
+                    .arg(v, 0, 'f', 6)
+                    .toUtf8();
+        }
         return "window not found";
     }
 
@@ -189,6 +210,21 @@ private slots:
     void thePageStaysSolidPaperOnGlass();
     void glassOffPaintsTheWindowAsBefore();
 
+    // --- text stays readable on any wallpaper (JAN-1131)
+    void theWallpaperIsReadFromTheShellsSettings();
+    void theDesktopsFinishIsRead();
+    void contrastIsMeasuredTheWcagWay();
+    void withoutAWallpaperTheWorstIsAssumed_data();
+    void withoutAWallpaperTheWorstIsAssumed();
+    void textReadsOnGlassOverEveryWallpaper_data();
+    void textReadsOnGlassOverEveryWallpaper();
+    void jansChosenLookStandsOnADarkMutedWallpaper();
+    void secondaryTextOnGlassIsTheMainTextColour_data();
+    void secondaryTextOnGlassIsTheMainTextColour();
+    void theWindowReadsOverEveryWallpaper_data();
+    void theWindowReadsOverEveryWallpaper();
+    void aNewWallpaperIsMeasuredAgain();
+
     // --- asking the desktop
     void theDesktopsAnswersAreRead_data();
     void theDesktopsAnswersAreRead();
@@ -229,6 +265,7 @@ void TestGlass::cleanup()
     App::Glass::setPainting(false);
     App::Glass::setPhotographing(false);
     Tokens::setGlass(false);
+    App::Glass::setBackdrop(App::Glass::backdrop({}, {}));
     qunsetenv("PAGEDESIGNER_GLASS");
     App::setPreferences(App::Preferences());
     // A glass window restyles the application; put the solid sheet back for
@@ -501,19 +538,48 @@ namespace {
 class GlassWindow
 {
 public:
-    explicit GlassWindow(Tokens::Theme theme)
+    /** With @a wallpaper as the shell's wallpaper, in a settings folder of the
+     *  test's own — never the settings of the desktop the tests run on. A null
+     *  picture is a shell that names none. */
+    explicit GlassWindow(Tokens::Theme theme, const QImage &wallpaper = QImage())
         : m_xdg("XDG_RUNTIME_DIR", m_runtime.path().toUtf8()),
           m_sig("HYPRLAND_INSTANCE_SIGNATURE", "test-signature"),
           m_on("PAGEDESIGNER_GLASS", "1"),
+          m_config("XDG_CONFIG_HOME", m_configHome.path().toUtf8()),
           m_desktop(m_runtime.path()),
           m_was(Tokens::theme())
     {
         Tokens::setTheme(theme);
+        App::Glass::setBackdrop(App::Glass::backdrop({}, {}));
+        if (!wallpaper.isNull())
+            setWallpaper(wallpaper, QStringLiteral("first.png"));
         App::Glass::assumeDesktopForTests(true);
         window = std::make_unique<MainWindow>();
         window->resize(1600, 1000);
         window->show();
     }
+
+    /** Writes @a wallpaper as @a name and points the shell's settings at it,
+     *  replacing the settings file the way a shell does. */
+    void setWallpaper(const QImage &wallpaper, const QString &name)
+    {
+        const QString picture = m_configHome.filePath(name);
+        wallpaper.save(picture);
+        QDir().mkpath(m_configHome.filePath(QStringLiteral("illogical-impulse")));
+        const QString settings = m_configHome.filePath(QStringLiteral("illogical-impulse/config.json"));
+        QFile f(settings + QStringLiteral(".new"));
+        if (f.open(QIODevice::WriteOnly))
+            f.write(QStringLiteral(R"({"background": {"wallpaperPath": "%1", "thumbnailPath": ""}})")
+                        .arg(picture)
+                        .toUtf8());
+        f.close();
+        QFile::remove(settings);
+        QFile::rename(f.fileName(), settings);
+    }
+
+    /** Whether the wallpaper has been measured: the backdrop is no longer the
+     *  two-colour worst case. */
+    static bool measured() { return App::Glass::currentBackdrop().size() > 2; }
     ~GlassWindow()
     {
         window.reset();
@@ -537,9 +603,11 @@ public:
 
 private:
     QTemporaryDir m_runtime;
+    QTemporaryDir m_configHome;
     EnvGuard m_xdg;
     EnvGuard m_sig;
     EnvGuard m_on;
+    EnvGuard m_config;
     FakeDesktop m_desktop;
     Tokens::Theme m_was;
 };
@@ -600,7 +668,7 @@ void TestGlass::aGlassWindowIsOneSheet()
     QTRY_VERIFY_WITH_TIMEOUT(g.window->glassActive(), 5000);
     QVERIFY(Tokens::glass());
     const QImage image = g.picture();
-    const QColor sheet = Tokens::glassColour(QStringLiteral("glass-sheet"));
+    const QColor sheet = App::Glass::sheetColour();
     QVERIFY(sheet.alpha() < 255);
 
     MainWindow *w = g.window.get();
@@ -618,11 +686,11 @@ void TestGlass::aGlassWindowIsOneSheet()
                                                   .arg(at.y())
                                                   .arg(argb(got), argb(sheet))));
     }
-    // The desk round the page is its own tint, more solid than the sheet.
+    // The desk round the page is its own tint, never less solid than the sheet.
     const QWidget *vp = w->canvas()->viewport();
     const QColor desk = image.pixelColor(vp->mapTo(w, QPoint(3, 3)));
-    QVERIFY2(same(desk, Tokens::glassColour(QStringLiteral("glass-desk"))), qPrintable(argb(desk)));
-    QVERIFY(desk.alpha() > sheet.alpha());
+    QVERIFY2(same(desk, App::Glass::deskColour()), qPrintable(argb(desk)));
+    QVERIFY(desk.alpha() >= sheet.alpha());
 }
 
 void TestGlass::thereIsNoLineUnderTheIconBar_data()
@@ -646,7 +714,7 @@ void TestGlass::thereIsNoLineUnderTheIconBar()
     QTRY_VERIFY_WITH_TIMEOUT(g.window->glassActive(), 5000);
     MainWindow *w = g.window.get();
     const QImage image = g.picture();
-    const QColor sheet = Tokens::glassColour(QStringLiteral("glass-sheet"));
+    const QColor sheet = App::Glass::sheetColour();
 
     const int barBottom = iconBarsBottom(w);
     Ruler *ruler = horizontalRuler(w);
@@ -759,6 +827,8 @@ void TestGlass::glassOffPaintsTheWindowAsBefore()
     const EnvGuard xdg("XDG_RUNTIME_DIR", runtime.path().toUtf8());
     const EnvGuard sig("HYPRLAND_INSTANCE_SIGNATURE", "test-signature");
     const EnvGuard on("PAGEDESIGNER_GLASS", "1");
+    QTemporaryDir configHome;
+    const EnvGuard config("XDG_CONFIG_HOME", configHome.path().toUtf8());
     FakeDesktop desktop(runtime.path());
     desktop.noBlur = true;
     App::Glass::assumeDesktopForTests(true);
@@ -940,6 +1010,416 @@ void TestGlass::aDesktopThatDoesNotAnswerIsSolid()
     watch.check();
     QTRY_COMPARE_WITH_TIMEOUT(watch.why(), QStringLiteral("the desktop did not answer"), 5000);
     QVERIFY(!watch.frosted());
+}
+
+// ------------------------------------------------ readable on any wallpaper
+
+namespace {
+
+/** The three wallpapers the card names: light, dark and colourful. */
+QImage wallpaper(const QString &kind)
+{
+    QImage image(1920, 1080, QImage::Format_RGB32);
+    QPainter p(&image);
+    if (kind == QLatin1String("light")) {
+        // A pale photograph: white sky to warm paper.
+        QLinearGradient g(0, 0, 0, image.height());
+        g.setColorAt(0, QColor(255, 255, 255));
+        g.setColorAt(1, QColor(232, 226, 214));
+        p.fillRect(image.rect(), g);
+    } else if (kind == QLatin1String("dark")) {
+        QLinearGradient g(0, 0, image.width(), image.height());
+        g.setColorAt(0, QColor(4, 4, 8));
+        g.setColorAt(1, QColor(40, 36, 46));
+        p.fillRect(image.rect(), g);
+    } else if (kind == QLatin1String("muted")) {
+        // Dark and muted purple, as Jan's: the range his frosted wallpaper
+        // measured in (JAN-1131), darkest 23,20,24 and lightest 75,61,79.
+        QLinearGradient g(0, 0, image.width(), image.height());
+        g.setColorAt(0, QColor(23, 20, 24));
+        g.setColorAt(1, QColor(75, 61, 79));
+        p.fillRect(image.rect(), g);
+    } else if (kind == QLatin1String("white")) {
+        p.fillRect(image.rect(), Qt::white);
+    } else {
+        // Colourful: bands of every hue at full strength, each wider than the
+        // frost, plus white and black bands.
+        const QList<QColor> bands = {QColor(255, 0, 0),   QColor(255, 255, 0), QColor(0, 255, 0),
+                                     QColor(0, 255, 255), QColor(0, 0, 255),   QColor(255, 0, 255),
+                                     QColor(255, 128, 0), QColor(128, 0, 255)};
+        const int w = image.width() / int(bands.size());
+        for (int i = 0; i < bands.size(); ++i)
+            p.fillRect(i * w, 0, w + 1, image.height(), bands.at(i));
+    }
+    return image;
+}
+
+App::Glass::BlurFinish jansFinish()
+{
+    App::Glass::BlurFinish f;
+    f.contrast = 0.89;
+    f.brightness = 1.0;
+    f.vibrancy = 0.5;
+    f.known = true;
+    return f;
+}
+
+/** The weakest contrast of @a text over every layer text sits on, over every
+ *  colour in @a behind, with the sheet as painted now. */
+double weakest(const QColor &text, const QList<QColor> &behind)
+{
+    double worst = 99;
+    const QColor sheet = App::Glass::sheetColour();
+    for (const QColor &b : behind) {
+        for (const QList<QColor> &stack : App::Glass::textLayers()) {
+            QColor under = App::Glass::over(sheet, b);
+            for (const QColor &layer : stack)
+                under = App::Glass::over(layer, under);
+            worst = qMin(worst, App::Glass::contrastRatio(text, under));
+        }
+    }
+    return worst;
+}
+
+class ThemeScope
+{
+public:
+    explicit ThemeScope(Tokens::Theme theme) : m_was(Tokens::theme()) { Tokens::setTheme(theme); }
+    ~ThemeScope() { Tokens::setTheme(m_was); }
+
+private:
+    Tokens::Theme m_was;
+};
+
+void addThemesAndWallpapers()
+{
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<QString>("wallpaper");
+    for (const bool dark : {false, true})
+        for (const char *kind : {"light", "dark", "colourful"})
+            QTest::newRow(qPrintable(QStringLiteral("%1 glass, %2 wallpaper")
+                                         .arg(dark ? QStringLiteral("dark") : QStringLiteral("light"),
+                                              QLatin1String(kind))))
+                << dark << QString::fromLatin1(kind);
+}
+
+double chosenSheet() { return Tokens::glassColour(QStringLiteral("glass-sheet")).alphaF(); }
+
+} // namespace
+
+void TestGlass::theWallpaperIsReadFromTheShellsSettings()
+{
+    QCOMPARE(App::Glass::wallpaperSettings(QString()), QString());
+    QCOMPARE(App::Glass::wallpaperSettings(QStringLiteral("/c")),
+             QStringLiteral("/c/illogical-impulse/config.json"));
+    QTemporaryDir dir;
+    const QString settings = dir.filePath(QStringLiteral("config.json"));
+    QCOMPARE(App::Glass::wallpaperPath(settings), QString()); // no file
+    const auto write = [&](const QByteArray &json) {
+        QFile f(settings);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(json);
+    };
+    write(R"({"background": {"wallpaperPath": "/w/sky.png", "thumbnailPath": "/w/t.jpg"}})");
+    QCOMPARE(App::Glass::wallpaperPath(settings), QStringLiteral("/w/sky.png"));
+    // A video is shown, and measured, by its thumbnail.
+    write(R"({"background": {"wallpaperPath": "/w/sea.MP4", "thumbnailPath": "/w/t.jpg"}})");
+    QCOMPARE(App::Glass::wallpaperPath(settings), QStringLiteral("/w/t.jpg"));
+    write(R"({"background": {}})");
+    QCOMPARE(App::Glass::wallpaperPath(settings), QString());
+    write("not json");
+    QCOMPARE(App::Glass::wallpaperPath(settings), QString());
+}
+
+void TestGlass::theDesktopsFinishIsRead()
+{
+    double v = 0;
+    QVERIFY(App::Glass::optionNumber(R"({"option":"decoration:blur:contrast","float":0.890000,"set":true})", &v));
+    QCOMPARE(v, 0.89);
+    QVERIFY(App::Glass::optionNumber(R"({"int": 3})", &v));
+    QCOMPARE(v, 3.0);
+    QVERIFY(!App::Glass::optionNumber("no such option", &v));
+
+    QTemporaryDir runtime;
+    const EnvGuard xdg("XDG_RUNTIME_DIR", runtime.path().toUtf8());
+    const EnvGuard sig("HYPRLAND_INSTANCE_SIGNATURE", "test-signature");
+    FakeDesktop desktop(runtime.path());
+    desktop.title = QStringLiteral("Glass test");
+    desktop.brightness = 0.8172;
+    QWidget window;
+    window.setWindowTitle(desktop.title);
+    {
+        App::Glass::FrostWatch watch(&window);
+        watch.check();
+        QTRY_VERIFY_WITH_TIMEOUT(watch.frosted() && watch.finish().known, 5000);
+        QCOMPARE(watch.finish().contrast, 0.89);
+        QCOMPARE(watch.finish().brightness, 0.8172);
+        QCOMPARE(watch.finish().vibrancy, 0.5);
+    }
+    // A desktop that frosts but will not say how: frosted, finish not known —
+    // which makes the backdrop the worst case.
+    desktop.finishes = false;
+    App::Glass::FrostWatch watch(&window);
+    int reads = 0;
+    connect(&watch, &App::Glass::FrostWatch::finishRead, this, [&reads] { ++reads; });
+    watch.check();
+    QTRY_COMPARE_WITH_TIMEOUT(reads, 1, 5000);
+    QVERIFY(watch.frosted());
+    QVERIFY(!watch.finish().known);
+
+    // The finish is applied the way Hyprland's shaders apply it: brightness
+    // under 1 darkens white, contrast under 1 lifts black.
+    App::Glass::BlurFinish dim;
+    dim.brightness = 0.5;
+    dim.known = true;
+    for (const QColor &c : App::Glass::backdrop({QColor(255, 255, 255)}, dim))
+        QVERIFY2(c.red() <= 128, qPrintable(c.name()));
+    App::Glass::BlurFinish flat;
+    flat.contrast = 0.5;
+    flat.known = true;
+    for (const QColor &c : App::Glass::backdrop({QColor(40, 40, 40)}, flat))
+        QVERIFY2(c.red() > 40, qPrintable(c.name()));
+}
+
+void TestGlass::contrastIsMeasuredTheWcagWay()
+{
+    QCOMPARE(qRound(App::Glass::contrastRatio(Qt::black, Qt::white) * 100), 2100);
+    QCOMPARE(App::Glass::contrastRatio(QColor(90, 90, 90), QColor(90, 90, 90)), 1.0);
+    // #767676 on white is the classic just-passing grey, 4.54 to 1.
+    QCOMPARE(qRound(App::Glass::contrastRatio(QColor(0x76, 0x76, 0x76), Qt::white) * 100), 454);
+    QColor half(Qt::black);
+    half.setAlphaF(0.5);
+    QVERIFY(qAbs(App::Glass::over(half, Qt::white).red() - 128) <= 1);
+}
+
+void TestGlass::withoutAWallpaperTheWorstIsAssumed_data()
+{
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<double>("floor");
+    // The two worst cases the card names — pure white behind dark glass, pure
+    // black behind light glass — with today's text, as §3.11 records them.
+    QTest::newRow("light glass") << false << 0.49;
+    QTest::newRow("dark glass") << true << 0.79;
+}
+
+void TestGlass::withoutAWallpaperTheWorstIsAssumed()
+{
+    QFETCH(bool, dark);
+    QFETCH(double, floor);
+    Tokens::clearOverrides();
+    const ThemeScope theme(dark ? Tokens::Theme::Dark : Tokens::Theme::Light);
+    const QList<QColor> worst = {QColor(255, 255, 255), QColor(0, 0, 0)};
+    // No wallpaper, or a wallpaper but no word on how the frost is finished.
+    QCOMPARE(App::Glass::backdrop({}, jansFinish()), worst);
+    QCOMPARE(App::Glass::backdrop({QColor(30, 30, 30)}, App::Glass::BlurFinish()), worst);
+    App::Glass::setBackdrop(worst);
+    QCOMPARE(qRound(App::Glass::sheetColour().alphaF() * 100), qRound(floor * 100));
+    QVERIFY(weakest(Tokens::glassColour(QStringLiteral("glass-text")), worst) >= App::Glass::kTextContrast);
+}
+
+void TestGlass::textReadsOnGlassOverEveryWallpaper_data() { addThemesAndWallpapers(); }
+
+void TestGlass::textReadsOnGlassOverEveryWallpaper()
+{
+    // The card's test: main and secondary text on glass, both themes, against
+    // a light, a dark and a colourful wallpaper, on every layer text sits on.
+    QFETCH(bool, dark);
+    QFETCH(QString, wallpaper);
+    Tokens::clearOverrides();
+    const ThemeScope theme(dark ? Tokens::Theme::Dark : Tokens::Theme::Light);
+    const QList<QColor> cells = App::Glass::wallpaperCells(::wallpaper(wallpaper), QSize(2560, 1440));
+    QCOMPARE(cells.size(), (2560 / App::Glass::kCellPx) * (1440 / App::Glass::kCellPx));
+    const QList<QColor> behind = App::Glass::backdrop(cells, jansFinish());
+    App::Glass::setBackdrop(behind);
+
+    const double solidity = App::Glass::sheetColour().alphaF();
+    QVERIFY2(solidity >= chosenSheet() - 1e-6, "the sheet went below Jan's chosen look");
+    for (const char *name : {"glass-text", "glass-text-muted"}) {
+        const double got = weakest(Tokens::glassColour(QLatin1String(name)), behind);
+        QVERIFY2(got >= App::Glass::kTextContrast,
+                 qPrintable(QStringLiteral("%1 at sheet %2: %3 to 1").arg(QLatin1String(name)).arg(solidity).arg(got)));
+    }
+    // And no more solid than it has to be: a hundredth less fails somewhere,
+    // unless it is Jan's own number.
+    if (solidity > chosenSheet() + 1e-6) {
+        QColor tint = Tokens::glassColour(QStringLiteral("glass-sheet"));
+        QCOMPARE(qRound(100 * App::Glass::sheetFloor(tint, solidity - 0.01, App::Glass::textLayers(),
+                                                     {Tokens::glassColour(QStringLiteral("glass-text"))},
+                                                     behind)),
+                 qRound(100 * solidity));
+    }
+    // It follows the wallpaper: light text needs more glass over a light
+    // wallpaper, dark text more over a dark one.
+    if (dark && wallpaper == QLatin1String("light"))
+        QVERIFY2(solidity > chosenSheet() + 0.2, qPrintable(QString::number(solidity)));
+    if (!dark && wallpaper == QLatin1String("light"))
+        QCOMPARE(solidity, chosenSheet());
+}
+
+void TestGlass::jansChosenLookStandsOnADarkMutedWallpaper()
+{
+    // On a wallpaper like Jan's the look he chose already reads, so it is the
+    // look he gets: the floor does not touch it.
+    Tokens::clearOverrides();
+    for (const Tokens::Theme t : {Tokens::Theme::Light, Tokens::Theme::Dark}) {
+        const ThemeScope theme(t);
+        const QList<QColor> behind = App::Glass::backdrop(
+            App::Glass::wallpaperCells(wallpaper(QStringLiteral("muted")), QSize(2560, 1440)), jansFinish());
+        App::Glass::setBackdrop(behind);
+        QCOMPARE(App::Glass::sheetColour().alphaF(), chosenSheet());
+        QVERIFY(weakest(Tokens::glassColour(QStringLiteral("glass-text")), behind) >= App::Glass::kTextContrast);
+    }
+}
+
+void TestGlass::secondaryTextOnGlassIsTheMainTextColour_data()
+{
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("light") << false;
+    QTest::newRow("dark") << true;
+}
+
+void TestGlass::secondaryTextOnGlassIsTheMainTextColour()
+{
+    // The card: secondary labels on glass (units, hints) use the main text
+    // colour. In the table, and in the window as it is styled.
+    QFETCH(bool, dark);
+    GlassWindow g(dark ? Tokens::Theme::Dark : Tokens::Theme::Light);
+    QVERIFY(g.ready());
+    QTRY_VERIFY_WITH_TIMEOUT(g.window->glassActive(), 5000);
+    const QColor text = Tokens::glassColour(QStringLiteral("glass-text"));
+    QCOMPARE(Tokens::glassColour(QStringLiteral("glass-text-muted")), text);
+
+    MainWindow *w = g.window.get();
+    QList<QWidget *> secondary;
+    for (QLabel *l : w->statusBar()->findChildren<QLabel *>())
+        secondary.append(l);
+    if (QLabel *hint = w->findChild<QLabel *>(QStringLiteral("hintBar")))
+        secondary.append(hint);
+    int inPanels = 0;
+    for (QDockWidget *dock : w->findChildren<QDockWidget *>()) {
+        if (dock->isFloating() || dock->parentWidget() != w)
+            continue;
+        for (QWidget *x : dock->findChildren<QWidget *>()) {
+            if (!x->isEnabled() || !(qobject_cast<QLabel *>(x) || qobject_cast<QAbstractSpinBox *>(x)
+                                     || qobject_cast<QLineEdit *>(x)))
+                continue;
+            // A spin box's line edit is the spin box. A label that carries a
+            // colour of its own on purpose — the amber "out of gamut" warning,
+            // a swatch's name in its colour — keeps it.
+            if (qobject_cast<QAbstractSpinBox *>(x->parentWidget())
+                || x->styleSheet().contains(QLatin1String("color")))
+                continue;
+            secondary.append(x);
+            ++inPanels;
+        }
+    }
+    QVERIFY2(inPanels > 10, qPrintable(QString::number(inPanels)));
+    for (QWidget *x : std::as_const(secondary)) {
+        x->ensurePolished();
+        const QColor got = x->palette().color(x->foregroundRole());
+        QVERIFY2(got.rgb() == text.rgb(),
+                 qPrintable(QStringLiteral("%1 %2 is %3, glass text is %4")
+                                .arg(QLatin1String(x->metaObject()->className()), x->objectName(),
+                                     got.name(), text.name())));
+        if (auto *e = qobject_cast<QLineEdit *>(x))
+            QCOMPARE(e->palette().color(QPalette::PlaceholderText).rgb(), text.rgb());
+    }
+}
+
+void TestGlass::theWindowReadsOverEveryWallpaper_data() { addThemesAndWallpapers(); }
+
+void TestGlass::theWindowReadsOverEveryWallpaper()
+{
+    // The same rule measured on the real window: its picture, as Qt hands it
+    // to the desktop, laid over each colour the frost can put behind it, at
+    // the bars, the ruler, a card and a field — against the colour the text
+    // there is really drawn in.
+    QFETCH(bool, dark);
+    QFETCH(QString, wallpaper);
+    GlassWindow g(dark ? Tokens::Theme::Dark : Tokens::Theme::Light, ::wallpaper(wallpaper));
+    QVERIFY(g.ready());
+    QTRY_VERIFY_WITH_TIMEOUT(g.window->glassActive() && GlassWindow::measured(), 5000);
+    const QImage image = g.picture();
+    MainWindow *w = g.window.get();
+
+    struct Spot {
+        QString what;
+        QPoint at;
+        QColor text;
+    };
+    QList<Spot> spots;
+    const auto ink = [](QWidget *x) {
+        x->ensurePolished();
+        return x->palette().color(x->foregroundRole());
+    };
+    QStatusBar *status = w->statusBar();
+    spots.append({QStringLiteral("the status bar"), status->mapTo(w, QPoint(status->width() / 2, 2)), ink(status)});
+    if (QLabel *hint = w->findChild<QLabel *>(QStringLiteral("hintBar")); hint && hint->isVisible())
+        spots.append({QStringLiteral("the hint line"), hint->mapTo(w, QPoint(hint->width() - 4, 2)), ink(hint)});
+    if (Ruler *r = horizontalRuler(w))
+        spots.append({QStringLiteral("the ruler"), r->mapTo(w, QPoint(2, 1)),
+                      Tokens::glassColour(QStringLiteral("glass-text"))});
+    for (QDockWidget *dock : w->findChildren<QDockWidget *>()) {
+        if (dock->isFloating() || !dock->isVisible() || dock->parentWidget() != w)
+            continue;
+        for (QLabel *l : dock->findChildren<QLabel *>()) {
+            if (l->isVisible() && l->isEnabled() && l->text().size() > 2 && l->pixmap().isNull()) {
+                spots.append({QStringLiteral("a label on a card"), l->mapTo(w, QPoint(1, 1)), ink(l)});
+                break;
+            }
+        }
+        for (QAbstractSpinBox *f : dock->findChildren<QAbstractSpinBox *>()) {
+            if (f->isVisible() && f->isEnabled()) {
+                spots.append({QStringLiteral("a field on a card"), f->mapTo(w, QPoint(4, 4)), ink(f)});
+                break;
+            }
+        }
+    }
+    QVERIFY2(spots.size() >= 5, qPrintable(QString::number(spots.size())));
+    int cards = 0;
+    for (const Spot &s : std::as_const(spots)) {
+        if (s.what.contains(QLatin1String("card")))
+            ++cards;
+        const QColor painted = image.pixelColor(s.at);
+        double worst = 99;
+        QColor where;
+        for (const QColor &b : App::Glass::currentBackdrop()) {
+            const QColor seen = App::Glass::over(painted, b);
+            const double c = App::Glass::contrastRatio(s.text, seen);
+            if (c < worst) {
+                worst = c;
+                where = seen;
+            }
+        }
+        QVERIFY2(worst >= App::Glass::kTextContrast,
+                 qPrintable(QStringLiteral("%1: %2 on %3 is %4 to 1 (painted %5, sheet %6)")
+                                .arg(s.what, s.text.name(), where.name())
+                                .arg(worst, 0, 'f', 2)
+                                .arg(argb(painted), argb(App::Glass::sheetColour()))));
+    }
+    QVERIFY(cards >= 2);
+}
+
+void TestGlass::aNewWallpaperIsMeasuredAgain()
+{
+    // "When the wallpaper changes, the choice is made again": the shell writes
+    // its settings anew, and the open window repaints its sheet as solid as the
+    // new wallpaper needs.
+    GlassWindow g(Tokens::Theme::Dark, wallpaper(QStringLiteral("dark")));
+    QVERIFY(g.ready());
+    QTRY_VERIFY_WITH_TIMEOUT(g.window->glassActive() && GlassWindow::measured(), 5000);
+    QCOMPARE(App::Glass::sheetColour().alphaF(), chosenSheet());
+    MainWindow *w = g.window.get();
+    const QPoint at = w->statusBar()->mapTo(w, QPoint(w->statusBar()->width() / 2, 2));
+    QVERIFY(same(g.picture().pixelColor(at), App::Glass::sheetColour()));
+
+    g.setWallpaper(wallpaper(QStringLiteral("white")), QStringLiteral("second.png"));
+    QTRY_VERIFY_WITH_TIMEOUT(App::Glass::sheetColour().alphaF() > 0.7, 5000);
+    QVERIFY(same(g.picture().pixelColor(at), App::Glass::sheetColour()));
+
+    // And back.
+    g.setWallpaper(wallpaper(QStringLiteral("dark")), QStringLiteral("third.png"));
+    QTRY_COMPARE_WITH_TIMEOUT(App::Glass::sheetColour().alphaF(), chosenSheet(), 5000);
 }
 
 QTEST_MAIN(TestGlass)

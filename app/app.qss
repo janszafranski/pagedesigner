@@ -912,6 +912,11 @@ QLabel#hintBar {
     border-top: @@seam solid @surface-toolbar;
 }
 
+/* The Preflight panel's one-line summary under its list: secondary text. */
+QLabel#preflightPanelSummary {
+    color: palette(placeholder-text);
+}
+
 /* ------------------------------------------------------------------ canvas */
 
 /* The canvas paints itself from tokens directly — see CanvasView::paintEvent —

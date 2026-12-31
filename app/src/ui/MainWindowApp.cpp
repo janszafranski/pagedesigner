@@ -1147,6 +1147,12 @@ void MainWindow::applyGlass()
     App::Glass::setPainting(on);
     Tokens::setGlass(on);
     DesktopTheme::restyle();
+    repaintGlass();
+}
+
+void MainWindow::repaintGlass()
+{
+    // The painted glass: the sheet, the desk round the page, the rulers.
     update();
     if (m_canvas)
         m_canvas->viewport()->update();

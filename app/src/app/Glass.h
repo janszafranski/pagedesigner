@@ -25,13 +25,18 @@
 // is the plan's "Other desktops: the apps keep the solid look" (JAN-1123).
 
 #include <QByteArray>
+#include <QColor>
+#include <QList>
 #include <QObject>
 #include <QPointer>
 #include <QString>
 
 #include <functional>
 
+class QFileSystemWatcher;
+class QImage;
 class QLocalSocket;
+class QSize;
 class QTimer;
 class QWidget;
 
@@ -90,6 +95,124 @@ constexpr double kRimFadeBottom = 0.35;
  *  this. Only called while the window wears glass. */
 void paintSheet(QWidget *window);
 
+// ------------------------------------------------------------ readability
+//
+// Stage 4 (JAN-1131): text on glass stays readable on any wallpaper. The
+// colour behind a glass surface is the sheet's tint over the frosted desktop,
+// and on Jan's desktop the frost only ever shows the wallpaper (Hyprland's
+// `blur:xray`). So the app works out what the frosted wallpaper can look like
+// behind the window and paints the sheet at least solid enough that every
+// text-bearing layer — the bars, a card, a tab, a field — keeps §8's contrast,
+// for ordinary and secondary text alike. Jan's chosen solidity (§3.11) is the
+// starting point; it only ever goes up, never down.
+//
+// The wallpaper comes from the desktop shell's own settings (`wallpaperPath()`)
+// and the frost's finishing from Hyprland (`BlurFinish`). When either cannot be
+// read, the backdrop is the worst there is: pure white and pure black.
+
+/** §8's rule for text: 4.5 to 1. The sheet is chosen to clear kTextTarget, a
+ *  little above it, so rounding in the desktop's blending cannot take it under. */
+constexpr double kTextContrast = 4.5;
+constexpr double kTextTarget = 4.6;
+/** One cell of the wallpaper, in screen pixels. Hyprland's frost on Jan's
+ *  desktop (size 10, 3 passes) spreads a pixel over roughly 80px, so a 32px
+ *  average is never smoother than the real frost: its lightest and darkest
+ *  cells are at least as extreme as anything that can sit behind the window. */
+constexpr int kCellPx = 32;
+
+/** WCAG 2 contrast ratio between two colours, ignoring alpha. */
+double contrastRatio(const QColor &a, const QColor &b);
+
+/** @a top, with its alpha, painted over the opaque @a under — the way both Qt
+ *  and Hyprland blend, on the encoded 0–255 values. */
+QColor over(const QColor &top, const QColor &under);
+
+/** How Hyprland finishes its frost (`decoration:blur:*`): the contrast and
+ *  brightness it applies, and the saturation boost while blurring. `known` is
+ *  false unless all three were read. Its `noise` is left out: a grain of a
+ *  few levels either way, pixel by pixel, that averages out across a letter
+ *  and does not move the colour text is read against. */
+struct BlurFinish {
+    double contrast = 1;
+    double brightness = 1;
+    double vibrancy = 0;
+    bool known = false;
+};
+
+/** The wallpaper as the screen shows it — scaled to cover @a screen and
+ *  cropped, as the shell does — averaged into kCellPx cells. */
+QList<QColor> wallpaperCells(const QImage &wallpaper, const QSize &screen);
+
+/** Every colour the frost can put behind the window, from @a cells: each cell
+ *  run through @a finish, with the saturation boost at none, half and all of
+ *  what it can add. Only the
+ *  lightest, darkest and most colourful cells are kept, which are the ones
+ *  that can be worst. With no cells, or @a finish not known, the worst case:
+ *  pure white and pure black. */
+QList<QColor> backdrop(const QList<QColor> &cells, const BlurFinish &finish);
+
+/** The layers text sits on, painted over the sheet, in the current theme:
+ *  none (the bars, rail, rulers, hint line and status bar), the card, the card
+ *  and a tab at rest, the card and the open tab, the card and a field. */
+QList<QList<QColor>> textLayers();
+
+/** The least solidity, from @a chosen up in steps of 0.01, at which @a tint
+ *  with every stack in @a layers over it, over every colour in @a behind,
+ *  gives each of @a texts at least kTextTarget. 1 if nothing short of solid
+ *  does. */
+double sheetFloor(const QColor &tint, double chosen, const QList<QList<QColor>> &layers,
+                  const QList<QColor> &texts, const QList<QColor> &behind);
+
+/** The colours that can be behind the window now (`backdrop()`); the worst
+ *  case until something says otherwise. Setting it repaints nothing by itself. */
+void setBackdrop(const QList<QColor> &behind);
+QList<QColor> currentBackdrop();
+
+/** The sheet as it is painted now: §3.11's `--glass-sheet`, at Jan's chosen
+ *  solidity or the floor for the current backdrop and theme, whichever is more
+ *  solid. And the desk, never less solid than the sheet. */
+QColor sheetColour();
+QColor deskColour();
+
+/** The desktop shell's wallpaper: illogical-impulse's `background.wallpaperPath`
+ *  in `<config>/illogical-impulse/config.json` (a video's thumbnail for a
+ *  video), where @a configHome is `XDG_CONFIG_HOME` or `~/.config`. Empty when
+ *  the shell, the file or the key is not there. */
+QString wallpaperSettings(const QString &configHome);
+QString wallpaperPath(const QString &settingsFile);
+
+/** Keeps currentBackdrop() up to date: reads the wallpaper from the shell's
+ *  settings, measures it off the main thread, and does it again when the
+ *  settings file or the wallpaper changes, or the frost's finishing does.
+ *  Emits changed() after every new backdrop. */
+class BackdropWatch : public QObject
+{
+    Q_OBJECT
+public:
+    explicit BackdropWatch(QWidget *window, const QString &configHome);
+
+    void setFinish(const BlurFinish &finish);
+    /** What the backdrop came from, for the log: the wallpaper's path, or why
+     *  it is the worst case. */
+    QString source() const { return m_source; }
+
+Q_SIGNALS:
+    void changed();
+
+private:
+    void reload();
+    void apply(quint64 generation, const QList<QColor> &cells, const QString &source);
+
+    QPointer<QWidget> m_window;
+    QString m_settings;
+    QFileSystemWatcher *m_watcher;
+    QTimer *m_debounce;
+    BlurFinish m_finish;
+    QList<QColor> m_cells;
+    QString m_source;
+    quint64 m_generation = 0;
+};
+
 /** Hyprland's socket directory for this session, from `XDG_RUNTIME_DIR` and
  *  `HYPRLAND_INSTANCE_SIGNATURE`; empty when either is missing, which is any
  *  desktop that is not Hyprland. */
@@ -107,6 +230,10 @@ QString findWindow(const QByteArray &clientsJson, qint64 pid, const QString &tit
 bool judge(const QByteArray &blurEnabled, const QByteArray &noBlur, const QByteArray &opaque,
            QString *why = nullptr);
 
+/** A number from `j/getoption`: `{"float": 0.89}` or `{"int": 1}`. False when
+ *  the answer carries neither. */
+bool optionNumber(const QByteArray &json, double *value);
+
 /** Asks the desktop whether it is frosting @a window, now and again whenever
  *  the desktop re-reads its settings (Hyprland's `configreloaded` event) or the
  *  window is activated. Starts solid; `frosted()` turns true only on a clear
@@ -121,6 +248,9 @@ public:
     bool frosted() const { return m_frosted; }
     /** Why the last answer was what it was, in a few words. */
     QString why() const { return m_why; }
+    /** How the desktop finishes its frost, read in the same round as a
+     *  "frosted" answer; not known otherwise. */
+    BlurFinish finish() const { return m_finish; }
 
     /** Ask again. Coalesced: several calls in one turn of the event loop make
      *  one round of questions. */
@@ -128,6 +258,8 @@ public:
 
 Q_SIGNALS:
     void frostedChanged(bool frosted);
+    /** After every round of questions that read finish(). */
+    void finishRead();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -136,6 +268,7 @@ private:
     void begin();
     void ask(const QByteArray &request, std::function<void(bool ok, const QByteArray &)> answer);
     void settle(bool frosted, const QString &why);
+    void readFinish(int round, const QString &why, BlurFinish finish, int i);
     void listen();
 
     QPointer<QWidget> m_window;
@@ -148,6 +281,7 @@ private:
     bool m_frosted = false;
     bool m_answered = false;
     QString m_why;
+    BlurFinish m_finish;
 };
 
 } // namespace App::Glass

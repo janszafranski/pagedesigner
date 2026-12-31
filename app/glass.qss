@@ -45,18 +45,15 @@ QMainWindow#MainWindow #pageNotesRow {
     border-color: transparent;
 }
 
-/* Text on the bars is §3.11's glass text: on light glass today's text measured
- * 4.0 and 3.1 to 1, so there both are black. */
+/* Text on the bars is §3.11's glass text. Secondary text — the hint line, the
+ * status bar — is the same colour (JAN-1131): a lighter shade has no room left
+ * on glass, whose colour moves with the wallpaper. `App::Glass::sheetColour()`
+ * makes the sheet solid enough for this colour to read on any wallpaper. */
 QMainWindow#MainWindow > QToolBar QWidget,
+QMainWindow#MainWindow > QStatusBar,
 QMainWindow#MainWindow > QStatusBar QWidget,
 QMainWindow#MainWindow #pageNotesRow QLabel {
     color: @glass-text;
-}
-
-QMainWindow#MainWindow > QToolBar QLabel#hintBar,
-QMainWindow#MainWindow > QStatusBar,
-QMainWindow#MainWindow > QStatusBar QLabel {
-    color: @glass-text-muted;
 }
 
 QMainWindow#MainWindow > QToolBar QWidget:disabled,
@@ -130,15 +127,45 @@ QMainWindow#MainWindow > QDockWidget QPlainTextEdit:disabled {
     background: transparent;
 }
 
-/* A combo's drop-down list is a pop-up over the page, not a field on a card:
- * it stays solid, as app.qss has it. Without this the field rule above,
- * which reaches it through the combo, would make it see-through. */
-QMainWindow#MainWindow QComboBox QAbstractItemView {
-    background: @surface-raised;
-    color: @text;
+/* Text on a card is glass text too, secondary labels included: the units, the
+ * hints in an empty field, a group's title, the tabs and column headings
+ * (JAN-1131). app.qss gives those `--text-muted`, which is not readable on
+ * glass over every wallpaper. A field's text sits one layer up, on
+ * `--glass-field`, and is counted in the same calculation. */
+QMainWindow#MainWindow > QDockWidget QLabel,
+QMainWindow#MainWindow > QDockWidget QCheckBox,
+QMainWindow#MainWindow > QDockWidget QRadioButton,
+QMainWindow#MainWindow > QDockWidget QGroupBox,
+QMainWindow#MainWindow > QDockWidget QGroupBox::title,
+QMainWindow#MainWindow > QDockWidget QHeaderView::section,
+QMainWindow#MainWindow > QDockWidget QTabBar[studioTabs="true"]::tab,
+QMainWindow#MainWindow > QDockWidget QAbstractItemView,
+QMainWindow#MainWindow > QDockWidget QLineEdit,
+QMainWindow#MainWindow > QDockWidget QAbstractSpinBox,
+QMainWindow#MainWindow > QDockWidget QComboBox,
+QMainWindow#MainWindow > QDockWidget QPlainTextEdit,
+QMainWindow#MainWindow > QDockWidget QTextEdit {
+    color: @glass-text;
+}
+
+/* The hint in an empty field. */
+QMainWindow#MainWindow > QDockWidget QLineEdit,
+QMainWindow#MainWindow > QDockWidget QComboBox,
+QMainWindow#MainWindow > QDockWidget QPlainTextEdit,
+QMainWindow#MainWindow > QDockWidget QTextEdit {
+    placeholder-text-color: @glass-text;
 }
 
 /* Dimmed text on glass has its own colour: `--text-faint` nearly vanished. */
 QMainWindow#MainWindow > QDockWidget QWidget:disabled {
     color: @glass-text-faint;
+}
+
+/* A combo's drop-down list is a pop-up over the page, not a field on a card:
+ * it stays solid, as app.qss has it. Without this the field and text
+ * rules above, which reach it through the combo, would make it see-through
+ * and give it glass text. Last, so it wins the tie with them. */
+QMainWindow#MainWindow QComboBox QAbstractItemView {
+    background: @surface-raised;
+    color: @text;
 }

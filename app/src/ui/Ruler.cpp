@@ -148,7 +148,7 @@ void Ruler::paintEvent(QPaintEvent *)
         // painting nothing, because a ruler repaints a strip at a time while
         // scrolling and must not build up layers (JAN-1129).
         p.setCompositionMode(QPainter::CompositionMode_Source);
-        p.fillRect(rect(), Tokens::glassColour(QStringLiteral("glass-sheet")));
+        p.fillRect(rect(), App::Glass::sheetColour());
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
     } else {
         p.fillRect(rect(), token("surface-toolbar", QColor("#eef1f4")));
@@ -185,9 +185,9 @@ void Ruler::paintEvent(QPaintEvent *)
     double first = qFloor((from - origin) / minor) * minor + origin;
 
     // On glass the numerals stand on the sheet, so they are §3.11's glass text
-    // like the bars' (today's text-muted is 3.1 to 1 on light glass).
+    // like the bars': secondary text on glass is ordinary text (JAN-1131).
     const bool glass = App::Glass::paints(this);
-    const QColor ink = glass ? Tokens::glassColour(QStringLiteral("glass-text-muted"))
+    const QColor ink = glass ? Tokens::glassColour(QStringLiteral("glass-text"))
                              : token("text-muted", QColor("#5a646f"));
     const QColor faint = glass ? Tokens::glassColour(QStringLiteral("glass-text-faint"))
                                : token("text-faint", QColor("#8d97a1"));

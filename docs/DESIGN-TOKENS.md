@@ -561,9 +561,11 @@ Jan then chose the look itself by eye, from real photographs of the window on
 his own desktop: **strong glass in both themes, no grain** (JAN-1134, 30
 December 2026). The numbers below are that choice, exactly as photographed. They
 were tuned by eye on purpose, and that is Jan's call, not an oversight: a floor
-computed from the readability rules would put light glass back near the
-"subtle" look he did not pick, so on light glass readability comes from darker
-text (the text rows below) rather than from more solidity.
+computed for the worst wallpaper there is would put light glass back near the
+"subtle" look he did not pick, so on light glass readability comes first from
+darker text (the text rows below). The app adds solidity only when the
+wallpaper actually behind the window needs it ("Readable on any wallpaper",
+below).
 
 **How the window is built.** The window is one **sheet**, painted once in one
 tint (`--glass-sheet`). The menu bar, the icon bars, the Tools rail, the rulers,
@@ -595,8 +597,8 @@ and solidity (`--glass-desk`).
 | `--glass-tab-border` | `#000000` | `0.16` | `#ffffff` | `0.11` | a Studio panel tab's 1px border |
 | `--glass-field` | `#ffffff` | `0.35` | `#000000` | `0.20` | input boxes and lists inside a panel, over the card |
 | `--glass-edge` | `#ffffff` | `0.71` | `#ffffff` | `0.35` | the window's rim, at the top of the window |
-| `--glass-text` | `#000000` | `1` | `--text` | `1` | text on the bars, the rail, the hint line and the status bar |
-| `--glass-text-muted` | `#000000` | `1` | `--text-muted` | `1` | secondary text on the same |
+| `--glass-text` | `#000000` | `1` | `--text` | `1` | text anywhere in the glass window: on the bars, the rail, the cards, the tabs and the fields |
+| `--glass-text-muted` | `#000000` | `1` | `--text` | `1` | secondary text anywhere in the glass window — the hint line, the status bar, the ruler's numerals, units, hints in empty fields, group titles, tabs — the same colour as ordinary text (JAN-1131) |
 | `--glass-text-faint` | `#565656` | `1` | `#6e6e6e` | `1` | dimmed text anywhere in the glass window |
 
 **The shapes that go with the table**, fixed numbers rather than metric tokens
@@ -614,9 +616,49 @@ cannot be a lighter shade than ordinary text. Dimmed text nearly vanished
 (`--text-faint` was 1.1 on a light panel and 1.3 on a dark one), so glass has its
 own: `#565656` gives about 2 to 1 on a light bar and 2.9 on a light panel, and
 `#6e6e6e` about 3.2 on a dark bar and 2.8 on a dark panel — about what solid mode
-has today. Dark bars and panels keep today's ordinary and secondary text (10.6
-and 8.0). These text rows are calculated, not yet photographed; Stage 3
-photographs them (JAN-1130). Solid mode keeps its own text colours.
+has today. Dark glass keeps today's ordinary text. Solid mode keeps its own
+text colours.
+
+**Secondary text on glass is ordinary text** (JAN-1131): the hint line, the
+status bar, the ruler's numerals, units, the hints in empty fields, group titles,
+tabs and column headings. On solid surfaces a lighter shade is safe because the
+surface is fixed; on glass the surface moves with the wallpaper, and on light
+glass there was no room for one at all.
+
+**Readable on any wallpaper** (JAN-1131). The solidities above are Jan's chosen
+look and a *starting point*: the sheet is painted at that solidity or at the
+least solidity where text reads, whichever is more solid, and never less. The
+desk is never less solid than the sheet. The rule is §8's 4.5 to 1 for ordinary
+and secondary text, on every layer text sits on — the sheet itself (bars, rail,
+rulers, hint line, status bar), a card, a card with a tab at rest or open, and a
+card with a field — calculated against every colour the frost can put behind the
+window, aiming at 4.6 so rounding in the desktop's blending cannot take it under.
+`App::Glass::sheetColour()` in `app/src/app/Glass.h`.
+
+- **What is behind the glass.** As Jan's desktop is set, the frost only ever
+  shows the wallpaper (`decoration:blur:xray`), so that is what is planned for.
+  The app reads which wallpaper the desktop shell shows from the shell's own
+  settings, `background.wallpaperPath` in
+  `$XDG_CONFIG_HOME/illogical-impulse/config.json` (a video's thumbnail for a
+  video), scales it to cover the screen as the shell does, and averages it into
+  32px cells — finer than the frost, so its extremes are at least as extreme as
+  anything the frost can show. It asks Hyprland how the frost is finished
+  (`decoration:blur:contrast`, `brightness`, `vibrancy`) and applies that the
+  way Hyprland's shaders do, with the saturation boost at none, half and all of
+  what it can add. Its `noise` is left out: a grain of a few levels either way,
+  pixel by pixel, that averages out across a letter.
+- **When it cannot find out** — another shell, no settings file, a wallpaper
+  that will not load, a desktop that does not say how it finishes the frost —
+  the backdrop is the worst there is, pure white and pure black. That puts dark
+  glass at `0.79` and light glass at `0.49`, with today's text.
+- **When the wallpaper changes** the settings file changes, the app sees it (and
+  a change to the picture itself, and the desktop re-reading its settings) and
+  works the solidity out again.
+- **On Jan's wallpaper today** (dark, muted purple) the chosen `0.45` and `0.25`
+  already read, so the look he chose is the look he gets.
+- **What it does not see:** anything the shell draws on the wallpaper (a clock
+  or weather widget), and any window behind the glass if `xray` is ever turned
+  off. Dimmed (disabled) text is not held to 4.5, as in solid mode.
 
 **"Frosted more heavily" around the page means "more solid".** Under Route A the
 desktop frosts the whole window by one amount. What the application *can* do is

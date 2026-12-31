@@ -925,7 +925,11 @@ private:
      *  desktop behind it, so it is always taken solid. Counted, because one
      *  picture can be taken inside another. */
     void holdSolid(bool hold);
+    /** Paint the glass surfaces again, after the backdrop changed how solid
+     *  the sheet is (JAN-1131). */
+    void repaintGlass();
     App::Glass::FrostWatch *m_frost = nullptr;
+    App::Glass::BackdropWatch *m_backdrop = nullptr;
     bool m_glassActive = false;
     int m_solidHolds = 0;
 
