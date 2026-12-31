@@ -103,7 +103,9 @@ void PreflightPanel::build()
     m_summary = new QLabel(this);
     m_summary->setObjectName(QStringLiteral("preflightPanelSummary"));
     m_summary->setWordWrap(true);
-    m_summary->setStyleSheet(QStringLiteral("color: palette(placeholder-text)"));
+    // Its secondary colour is app.qss's, by this name, not a sheet of its own:
+    // a widget's own sheet outranks every rule, so glass (JAN-1131) could not
+    // give it glass text.
     layout->addWidget(m_summary);
 
     m_goTo = button(this, QStringLiteral("Go to Object"),
