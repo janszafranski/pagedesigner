@@ -917,6 +917,12 @@ public:
     bool glassActive() const { return m_glassActive; }
     /** Why glass is or is not showing, in a few words. */
     QString glassWhy() const;
+    /** What the Glass switch shows (JAN-1132): greyed out with a reason where
+     *  glass cannot work on this run or this desktop, otherwise the stored
+     *  setting — with a note when it is on and waits for the next start. */
+    App::Glass::Switch glassSwitch() const;
+    /** The Glass switch, flipped: store it and apply it in every window. */
+    void setGlassWanted(bool on);
 
 private:
     /** Put glass on or take it off to match `glassActive()`'s four conditions. */
@@ -928,6 +934,10 @@ private:
     /** Paint the glass surfaces again, after the backdrop changed how solid
      *  the sheet is (JAN-1131). */
     void repaintGlass();
+    /** Match View ▸ Appearance ▸ Glass to `glassSwitch()`. */
+    void refreshGlassSwitch();
+    QAction *m_glassSwitch = nullptr;
+    QAction *m_glassNote = nullptr;
     App::Glass::FrostWatch *m_frost = nullptr;
     App::Glass::BackdropWatch *m_backdrop = nullptr;
     bool m_glassActive = false;

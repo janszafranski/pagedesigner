@@ -888,6 +888,7 @@
     "tools.update-object-default": "Remember the selection's formatting as the default for new objects",
     "view.appearance": "Follow the desktop's light or dark scheme, or pin one",
     "view.appearance.dark": "Use the dark scheme in every just a… window",
+    "view.appearance.glass": "Make the window frosted glass, in the light or dark scheme; the page stays solid paper",
     "view.appearance.light": "Use the light scheme in every just a… window",
     "view.baseline-grid": "Show the ruled lines text can be locked to; they do not print",
     "view.bleed-guides": "Show how far artwork has to run past the trim",

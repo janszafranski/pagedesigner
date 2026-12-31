@@ -19,11 +19,16 @@
 #include "app/Glass.h"
 #include "app/Options.h"
 #include "asset/Templates.h"
+#include "ui/AppDialogs.h"
 #include "ui/CanvasView.h"
 #include "ui/MainWindow.h"
 #include "ui/Ruler.h"
 
+#include <QAction>
 #include <QApplication>
+#include <QCheckBox>
+#include <QDialog>
+#include <QTimer>
 #include <QDir>
 #include <QFile>
 #include <QImage>
@@ -224,6 +229,13 @@ private slots:
     void theWindowReadsOverEveryWallpaper_data();
     void theWindowReadsOverEveryWallpaper();
     void aNewWallpaperIsMeasuredAgain();
+
+    // --- the Glass switch (JAN-1132)
+    void theSwitchIsGreyedOutWhereThereIsNoDesktop();
+    void theSwitchIsGreyedOutWhereTheDesktopDoesNotFrost();
+    void theSwitchTurnsGlassOffAndOnAndIsRemembered();
+    void aSolidWindowSaysGlassStartsAtTheNextStart();
+    void theOptionsPageCarriesTheSwitch();
 
     // --- asking the desktop
     void theDesktopsAnswersAreRead_data();
@@ -844,6 +856,231 @@ void TestGlass::glassOffPaintsTheWindowAsBefore()
     for (const QPoint at : {w.menuBar()->mapTo(&w, QPoint(w.menuBar()->width() - 300, 4)),
                             w.statusBar()->mapTo(&w, QPoint(w.statusBar()->width() / 2, 2))})
         QCOMPARE(image.pixelColor(at).alpha(), 255);
+}
+
+// ------------------------------------------------------- the Glass switch
+
+namespace {
+
+QAction *glassAction(MainWindow *w)
+{
+    return w->findChild<QAction *>(QStringLiteral("view.appearance.glass"));
+}
+
+QAction *glassNoteAction(MainWindow *w)
+{
+    return w->findChild<QAction *>(QStringLiteral("view.appearance.glass-note"));
+}
+
+void wantGlass(bool on)
+{
+    App::Preferences p = App::preferences();
+    p.glass = on;
+    App::setPreferences(p);
+}
+
+bool storedGlass()
+{
+    return QSettings(App::preferencesPath(), QSettings::IniFormat).value(QStringLiteral("glass")).toBool();
+}
+
+/** A desktop that frosts — or, with @a frosts false, one with a rule that
+ *  keeps frost off this window — for a real MainWindow built with the stored
+ *  setting rather than `PAGEDESIGNER_GLASS`. */
+class SwitchDesktop
+{
+public:
+    explicit SwitchDesktop(bool frosts)
+        : m_xdg("XDG_RUNTIME_DIR", m_runtime.path().toUtf8()),
+          m_sig("HYPRLAND_INSTANCE_SIGNATURE", "test-signature"),
+          m_config("XDG_CONFIG_HOME", m_configHome.path().toUtf8()),
+          desktop(m_runtime.path())
+    {
+        desktop.noBlur = !frosts;
+        App::Glass::assumeDesktopForTests(true);
+    }
+    std::unique_ptr<MainWindow> open()
+    {
+        auto w = std::make_unique<MainWindow>();
+        w->resize(1280, 820);
+        w->show();
+        return w;
+    }
+
+private:
+    QTemporaryDir m_runtime;
+    QTemporaryDir m_configHome;
+    EnvGuard m_xdg;
+    EnvGuard m_sig;
+    EnvGuard m_config;
+
+public:
+    FakeDesktop desktop;
+};
+
+} // namespace
+
+void TestGlass::theSwitchIsGreyedOutWhereThereIsNoDesktop()
+{
+    // Offscreen: no desktop to frost anything. With the setting on, the switch
+    // must not look on while the window is solid — greyed out, not ticked,
+    // and one line saying why. The stored setting is left as it is.
+    wantGlass(true);
+    MainWindow w;
+    w.show();
+    const App::Glass::Switch s = w.glassSwitch();
+    QVERIFY(!s.available);
+    QVERIFY(!s.on);
+    QVERIFY2(s.note.startsWith(QStringLiteral("Not available")) && s.note.contains(QStringLiteral("offscreen")),
+             qPrintable(s.note));
+    QAction *glass = glassAction(&w);
+    QAction *note = glassNoteAction(&w);
+    QVERIFY2(glass && note, "View ▸ Appearance has no Glass switch");
+    QVERIFY(glass->isCheckable());
+    QVERIFY(!glass->isEnabled());
+    QVERIFY(!glass->isChecked());
+    QVERIFY(note->isVisible());
+    QCOMPARE(note->text(), s.note);
+    QVERIFY(!note->isEnabled());
+    QVERIFY(!w.glassActive());
+    QVERIFY(App::preferences().glass);
+}
+
+void TestGlass::theSwitchIsGreyedOutWhereTheDesktopDoesNotFrost()
+{
+    SwitchDesktop d(/*frosts=*/false);
+    QVERIFY(d.desktop.listening());
+    wantGlass(true);
+    const auto w = d.open();
+    QVERIFY(w->testAttribute(Qt::WA_TranslucentBackground));
+    // Until the desktop has answered there is nothing to show but "not yet";
+    // once it has, the answer is "no", and the switch says so.
+    QTRY_VERIFY_WITH_TIMEOUT(w->glassSwitch().note.contains(QStringLiteral("does not frost this window")), 5000);
+    QTest::qWait(100);
+    QVERIFY(!w->glassActive());
+    QVERIFY(!w->glassSwitch().available);
+    QVERIFY(!glassAction(w.get())->isEnabled());
+    QVERIFY(!glassAction(w.get())->isChecked());
+    QVERIFY(glassNoteAction(w.get())->isVisible());
+    QCOMPARE(glassNoteAction(w.get())->text(),
+             QStringLiteral("Not available: the desktop does not frost this window."));
+    QVERIFY(App::preferences().glass);
+}
+
+void TestGlass::theSwitchTurnsGlassOffAndOnAndIsRemembered()
+{
+    SwitchDesktop d(/*frosts=*/true);
+    QVERIFY(d.desktop.listening());
+    wantGlass(true);
+    {
+        const auto w = d.open();
+        QTRY_VERIFY_WITH_TIMEOUT(w->glassActive(), 5000);
+        QAction *glass = glassAction(w.get());
+        QVERIFY(glass->isEnabled());
+        QVERIFY(glass->isChecked());
+        QVERIFY(!glassNoteAction(w.get())->isVisible());
+
+        // Off: solid at once, and stored — as the default, so not written.
+        glass->trigger();
+        QVERIFY(!w->glassActive());
+        QVERIFY(!Tokens::glass());
+        QVERIFY(!glass->isChecked());
+        QVERIFY(!App::loadPreferences().glass);
+        QVERIFY(!QSettings(App::preferencesPath(), QSettings::IniFormat).contains(QStringLiteral("glass")));
+
+        // On again: glass at once, because this window was built see-through.
+        glass->trigger();
+        QVERIFY(w->glassActive());
+        QVERIFY(glass->isChecked());
+        QVERIFY(storedGlass());
+    }
+
+    // A restart: the preferences read afresh from the file, a new window.
+    App::setPreferences(App::loadPreferences());
+    QVERIFY(App::preferences().glass);
+    const auto again = d.open();
+    QVERIFY(again->testAttribute(Qt::WA_TranslucentBackground));
+    QTRY_VERIFY_WITH_TIMEOUT(again->glassActive(), 5000);
+    QVERIFY(glassAction(again.get())->isChecked());
+}
+
+void TestGlass::aSolidWindowSaysGlassStartsAtTheNextStart()
+{
+    // Built with glass off, the window is solid and cannot become see-through
+    // while it runs. So switching glass on is stored, the switch shows it on,
+    // and the line under it says when it takes effect.
+    SwitchDesktop d(/*frosts=*/true);
+    QVERIFY(d.desktop.listening());
+    const auto w = d.open();
+    QVERIFY(!w->testAttribute(Qt::WA_TranslucentBackground));
+    // The desktop is asked even so, and it is what makes the switch usable.
+    QTRY_VERIFY_WITH_TIMEOUT(w->glassSwitch().available, 5000);
+    QAction *glass = glassAction(w.get());
+    QVERIFY(glass->isEnabled());
+    QVERIFY(!glass->isChecked());
+    QVERIFY(!glassNoteAction(w.get())->isVisible());
+
+    glass->trigger();
+    QVERIFY(App::preferences().glass);
+    QVERIFY(storedGlass());
+    QVERIFY(glass->isChecked());
+    QVERIFY(!w->glassActive());
+    QCOMPARE(glassNoteAction(w.get())->text(), QStringLiteral("Glass starts the next time PAGEdesigner opens."));
+    QVERIFY(glassNoteAction(w.get())->isVisible());
+}
+
+void TestGlass::theOptionsPageCarriesTheSwitch()
+{
+    MainWindow w;
+    struct Seen {
+        bool found = false, enabled = false, checked = false;
+        QString note;
+    };
+    const auto run = [&w](const App::Glass::Switch &s, App::Preferences *p, bool tick) {
+        Seen seen;
+        QTimer::singleShot(0, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            if (auto *box = dialog->findChild<QCheckBox *>(QStringLiteral("optionsGlass"))) {
+                seen.found = true;
+                seen.enabled = box->isEnabled();
+                seen.checked = box->isChecked();
+                if (auto *line = dialog->findChild<QLabel *>(QStringLiteral("optionsGlassNote")))
+                    seen.note = line->text();
+                if (tick)
+                    box->setChecked(true);
+            }
+            dialog->accept();
+        });
+        const bool accepted = AppDialogs::options(&w, p, QStringLiteral("Appearance"), s);
+        return std::pair{accepted, seen};
+    };
+
+    // Greyed out: not ticked though the setting is on, the line says why,
+    // and OK leaves the setting alone.
+    App::Preferences p;
+    p.glass = true;
+    App::Glass::Switch greyed;
+    greyed.note = QStringLiteral("Not available: the desktop does not frost this window.");
+    auto [ok, seen] = run(greyed, &p, /*tick=*/false);
+    QVERIFY(ok);
+    QVERIFY2(seen.found, "the Appearance page has no Glass switch");
+    QVERIFY(!seen.enabled);
+    QVERIFY(!seen.checked);
+    QCOMPARE(seen.note, greyed.note);
+    QVERIFY(p.glass);
+
+    // Available and off: ticking it is what OK hands back.
+    p.glass = false;
+    App::Glass::Switch available;
+    available.available = true;
+    std::tie(ok, seen) = run(available, &p, /*tick=*/true);
+    QVERIFY(ok);
+    QVERIFY(seen.enabled);
+    QVERIFY(!seen.checked);
+    QVERIFY(seen.note.isEmpty());
+    QVERIFY(p.glass);
 }
 
 // ----------------------------------------------------------- the desktop

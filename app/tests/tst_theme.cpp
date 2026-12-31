@@ -2864,8 +2864,14 @@ void TestTheme::appearanceOffersThreeModes()
                                                  Qt::FindDirectChildrenOnly);
     QVERIFY2(appearance, "View has no Appearance submenu");
 
-    const QList<QAction *> acts = appearance->actions();
-    QCOMPARE(acts.size(), 3);
+    // The three modes, then the Glass switch beside them (JAN-1132): a
+    // separator, Glass, and the line under it that says why it is greyed out.
+    const QList<QAction *> all = appearance->actions();
+    QCOMPARE(all.size(), 6);
+    QVERIFY(all.at(3)->isSeparator());
+    QCOMPARE(all.at(4)->objectName(), QStringLiteral("view.appearance.glass"));
+    QCOMPARE(all.at(5)->objectName(), QStringLiteral("view.appearance.glass-note"));
+    const QList<QAction *> acts = all.mid(0, 3);
     QCOMPARE(acts.at(0)->text(), QStringLiteral("Follow desktop"));
     QCOMPARE(acts.at(1)->text(), QStringLiteral("Light"));
     QCOMPARE(acts.at(2)->text(), QStringLiteral("Dark"));
@@ -3986,7 +3992,8 @@ void TestTheme::theSchemeIsSharedWithTheRestOfTheCollectionInBothDirections()
     QMenu *appearance = view->findChild<QMenu *>(QStringLiteral("view.appearance"),
                                                  Qt::FindDirectChildrenOnly);
     QVERIFY2(appearance, "View has no Appearance submenu");
-    const QList<QAction *> acts = appearance->actions();
+    // The three modes; the Glass switch after them is not one (JAN-1132).
+    const QList<QAction *> acts = appearance->actions().mid(0, 3);
     QCOMPARE(acts.size(), 3);
     const auto ticked = [&acts] {
         for (QAction *a : acts) {
