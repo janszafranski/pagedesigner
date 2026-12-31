@@ -1,4 +1,5 @@
 #include "app/Glass.h"
+#include "app/GlassWindows.h"
 
 #include "app/Options.h"
 #include "../Tokens.h"
@@ -17,6 +18,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QOperatingSystemVersion>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPen>
@@ -97,8 +99,11 @@ QString whyUnavailable()
 {
     if (g_photographing)
         return QStringLiteral("the window is being photographed");
+    // A Wayland desktop (Hyprland answers whether it frosts) or a Windows one
+    // (Windows answers, JAN-1136). Anything else has no desktop to ask.
     const QString platform = QGuiApplication::platformName();
-    if (platform != QLatin1String("wayland") && !g_assumeDesktop)
+    if (platform != QLatin1String("wayland") && platform != QLatin1String("windows")
+        && !g_assumeDesktop)
         return QStringLiteral("the %1 platform has no desktop to frost the window").arg(platform);
     return {};
 }
@@ -525,6 +530,51 @@ bool judge(const QByteArray &blurEnabled, const QByteArray &noBlur, const QByteA
     return true;
 }
 
+bool judgeWindows(const WindowsAnswer &a, QString *why)
+{
+    const auto say = [why](const QString &text) {
+        if (why)
+            *why = text;
+    };
+    const auto hex = [](long hr) {
+        return QStringLiteral("0x%1").arg(quint32(hr), 8, 16, QLatin1Char('0'));
+    };
+    if (a.build == 0) {
+        say(QStringLiteral("Windows did not say which version it is"));
+        return false;
+    }
+    if (a.build < kMicaBuild) {
+        say(QStringLiteral("this Windows (build %1) cannot frost a window; that needs Windows 11 "
+                           "22H2, build %2, or later")
+                .arg(a.build)
+                .arg(kMicaBuild));
+        return false;
+    }
+    if (!a.effectsKnown) {
+        say(QStringLiteral("Windows did not say whether transparency effects are on"));
+        return false;
+    }
+    if (!a.effects) {
+        say(QStringLiteral("transparency effects are off in Windows Settings"));
+        return false;
+    }
+    if (!a.asked) {
+        say(QStringLiteral("Windows can frost this window"));
+        return true;
+    }
+    if (a.extend != 0) {
+        say(QStringLiteral("Windows would not take the window's frame over its whole area (%1)")
+                .arg(hex(a.extend)));
+        return false;
+    }
+    if (a.backdrop != 0) {
+        say(QStringLiteral("Windows would not put Mica behind this window (%1)").arg(hex(a.backdrop)));
+        return false;
+    }
+    say(QStringLiteral("Windows frosts this window"));
+    return true;
+}
+
 bool optionNumber(const QByteArray &json, double *value)
 {
     const QJsonObject o = object(json);
@@ -542,8 +592,8 @@ bool optionNumber(const QByteArray &json, double *value)
 FrostWatch::FrostWatch(QWidget *window)
     : QObject(window), m_window(window), m_dir(hyprlandSocketDir()), m_coalesce(new QTimer(this))
 {
-    m_why = m_dir.isEmpty() ? QStringLiteral("the desktop is not Hyprland")
-                            : QStringLiteral("not asked yet");
+    m_why = m_dir.isEmpty() && !Win::available() ? QStringLiteral("the desktop is not Hyprland")
+                                                 : QStringLiteral("not asked yet");
     m_coalesce->setSingleShot(true);
     m_coalesce->setInterval(0);
     connect(m_coalesce, &QTimer::timeout, this, [this] {
@@ -561,6 +611,12 @@ bool FrostWatch::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_window
         && (event->type() == QEvent::Show || event->type() == QEvent::WindowActivate))
+        check();
+    // On Windows the frame's light or dark tint follows the app's theme, and is
+    // set again when the theme changes (askWindows).
+    else if (watched == m_window && m_dir.isEmpty() && Win::available()
+             && (event->type() == QEvent::PaletteChange
+                 || event->type() == QEvent::ApplicationPaletteChange))
         check();
     return QObject::eventFilter(watched, event);
 }
@@ -583,6 +639,11 @@ void FrostWatch::settle(bool frosted, const QString &why)
 
 void FrostWatch::begin()
 {
+    // Hyprland when its socket is there; otherwise, on Windows, Windows.
+    if (m_dir.isEmpty() && Win::available() && m_window) {
+        askWindows();
+        return;
+    }
     if (m_dir.isEmpty() || !m_window) {
         settle(false, m_why);
         return;
@@ -703,6 +764,45 @@ void FrostWatch::ask(const QByteArray &request,
             });
     deadline->start(kAnswerMs);
     socket->connectToServer(QDir(m_dir).filePath(QStringLiteral(".socket.sock")));
+}
+
+void FrostWatch::askWindows()
+{
+    // Not a question that can be put to an offscreen window, which has no
+    // Windows window behind it: the tests' platform, and --screenshot's.
+    const QString platform = QGuiApplication::platformName();
+    if (platform != QLatin1String("windows")) {
+        settle(false, QStringLiteral("the %1 platform has no Windows desktop to frost the window")
+                          .arg(platform));
+        return;
+    }
+    WindowsAnswer a;
+    const QOperatingSystemVersion os = QOperatingSystemVersion::current();
+    if (os.type() == QOperatingSystemVersion::Windows && os.microVersion() > 0)
+        a.build = unsigned(os.microVersion());
+    a.effects = Win::transparencyEffects(&a.effectsKnown);
+    // Only a see-through window asks for Mica. A solid one would show it in
+    // its title bar and nowhere else, and only needs to know that it could.
+    if (m_window->testAttribute(Qt::WA_TranslucentBackground) && a.build >= kMicaBuild && a.effectsKnown
+        && a.effects) {
+        const quintptr hwnd = quintptr(m_window->winId());
+        a.asked = true;
+        Win::setDarkFrame(hwnd, Tokens::theme() == Tokens::Theme::Dark);
+        a.extend = Win::extendFrame(hwnd, true);
+        a.backdrop = a.extend == 0 ? Win::setMica(hwnd) : -1;
+        // Half done is undone: without Mica behind it, a frame over the whole
+        // window would show whatever DWM paints there through the glass.
+        if (a.extend == 0 && a.backdrop != 0)
+            Win::extendFrame(hwnd, false);
+    }
+    QString why;
+    const bool frosted = judgeWindows(a, &why);
+    if (qEnvironmentVariableIsSet("PAGEDESIGNER_GLASS"))
+        fprintf(stderr, "glass: Windows build %u, transparency effects %s, asked %s, extend 0x%08x, "
+                        "backdrop 0x%08x\n",
+                a.build, a.effectsKnown ? (a.effects ? "on" : "off") : "unknown", a.asked ? "yes" : "no",
+                unsigned(a.extend), unsigned(a.backdrop));
+    settle(frosted, why);
 }
 
 void FrostWatch::listen()

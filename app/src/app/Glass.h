@@ -23,6 +23,15 @@
 // What it cannot see: a compositor other than Hyprland. KWin and GNOME have no
 // equivalent question an app can ask, so on those the window stays solid. That
 // is the plan's "Other desktops: the apps keep the solid look" (JAN-1123).
+//
+// Windows (JAN-1136) asks Windows instead, with the same rule. The frost there
+// is Mica, the material Windows 11 22H2 (build 22621) and later draws behind a
+// whole window on request (`DWMWA_SYSTEMBACKDROP_TYPE`), and which, like
+// Hyprland's frost on Jan's desktop, shows only the wallpaper. Frosted only on
+// that build or later, with Settings' Transparency effects on, and when both
+// DWM calls that put Mica behind the window return S_OK (`judgeWindows`).
+// Anything else is solid. The calls themselves are in GlassWindows.cpp, the one
+// file that differs between the two builds.
 
 #include <QByteArray>
 #include <QColor>
@@ -247,6 +256,30 @@ QString findWindow(const QByteArray &clientsJson, qint64 pid, const QString &tit
 bool judge(const QByteArray &blurEnabled, const QByteArray &noBlur, const QByteArray &opaque,
            QString *why = nullptr);
 
+/** Windows' side of the question (JAN-1136). `build` is the third number of
+ *  Windows' version, 0 when it is not known. `effects` is Settings ▸
+ *  Personalisation ▸ Colours ▸ Transparency effects. `asked` is whether the
+ *  window put the request to DWM at all: only a see-through window does, a
+ *  solid one only wants to know whether it could. `extend` and `backdrop` are
+ *  the HRESULTs of `DwmExtendFrameIntoClientArea` and of
+ *  `DwmSetWindowAttribute(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_MAINWINDOW)`. */
+struct WindowsAnswer {
+    unsigned build = 0;
+    bool effectsKnown = false;
+    bool effects = false;
+    bool asked = false;
+    long extend = -1;
+    long backdrop = -1;
+};
+/** The first Windows build that can put Mica behind a whole window. */
+constexpr unsigned kMicaBuild = 22621;
+
+/** The verdict from Windows' answers: frosted only on kMicaBuild or later,
+ *  with transparency effects on and, when asked, both calls S_OK. A solid
+ *  window that was not asked is "could be frosted", which is what the Glass
+ *  switch needs. @a why says which answer decided it. */
+bool judgeWindows(const WindowsAnswer &answer, QString *why = nullptr);
+
 /** A number from `j/getoption`: `{"float": 0.89}` or `{"int": 1}`. False when
  *  the answer carries neither. */
 bool optionNumber(const QByteArray &json, double *value);
@@ -291,6 +324,7 @@ private:
     void settle(bool frosted, const QString &why);
     void readFinish(int round, const QString &why, BlurFinish finish, int i);
     void listen();
+    void askWindows();
 
     QPointer<QWidget> m_window;
     QString m_dir;

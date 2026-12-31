@@ -41,6 +41,7 @@
 #include <QLocalSocket>
 #include <QPainter>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
@@ -242,6 +243,10 @@ private slots:
     void theDesktopsAnswersAreRead();
     void theWindowIsFoundInTheDesktopsList();
     void notHyprlandIsSolid();
+    void windowsAnswersAreJudged_data();
+    void windowsAnswersAreJudged();
+    void onWindowsGlassFallsBackToSolidWithoutFrost();
+    void aRealWindowsDesktopIsAsked();
     void aFakeDesktopThatFrostsIsBelieved();
     void aDesktopThatStopsFrostingIsNoticed();
     void aDesktopThatDoesNotFrostThisWindowIsSolid();
@@ -1150,7 +1155,121 @@ void TestGlass::notHyprlandIsSolid()
     watch.check();
     QTest::qWait(50);
     QVERIFY(!watch.frosted());
+#ifdef Q_OS_WIN
+    // Not Hyprland on Windows is Windows, which an offscreen window cannot ask.
+    QCOMPARE(watch.why(), QStringLiteral("the offscreen platform has no Windows desktop to frost the window"));
+#else
     QCOMPARE(watch.why(), QStringLiteral("the desktop is not Hyprland"));
+#endif
+}
+
+void TestGlass::windowsAnswersAreJudged_data()
+{
+    // Pure, so it runs on Linux too: the same verdict from the same answers on
+    // both builds (JAN-1136).
+    QTest::addColumn<unsigned>("build");
+    QTest::addColumn<bool>("effectsKnown");
+    QTest::addColumn<bool>("effects");
+    QTest::addColumn<bool>("asked");
+    QTest::addColumn<long>("extend");
+    QTest::addColumn<long>("backdrop");
+    QTest::addColumn<bool>("frosted");
+    QTest::addColumn<QString>("why");
+    const long fail = long(0x80070057); // E_INVALIDARG
+    QTest::newRow("version unknown") << 0u << true << true << true << 0L << 0L << false
+                                     << "Windows did not say which version it is";
+    QTest::newRow("Windows 10") << 19045u << true << true << true << 0L << 0L << false
+                                << "this Windows (build 19045) cannot frost a window; that needs "
+                                   "Windows 11 22H2, build 22621, or later";
+    QTest::newRow("Windows 11 21H2") << 22000u << true << true << false << -1L << -1L << false
+                                     << "this Windows (build 22000) cannot frost a window; that needs "
+                                        "Windows 11 22H2, build 22621, or later";
+    QTest::newRow("effects unknown") << 22621u << false << false << false << -1L << -1L << false
+                                     << "Windows did not say whether transparency effects are on";
+    QTest::newRow("effects off") << 26100u << true << false << false << -1L << -1L << false
+                                 << "transparency effects are off in Windows Settings";
+    QTest::newRow("solid window, could") << 22621u << true << true << false << -1L << -1L << true
+                                         << "Windows can frost this window";
+    QTest::newRow("frame refused") << 26100u << true << true << true << fail << -1L << false
+                                   << "Windows would not take the window's frame over its whole area "
+                                      "(0x80070057)";
+    QTest::newRow("Mica refused") << 26100u << true << true << true << 0L << fail << false
+                                  << "Windows would not put Mica behind this window (0x80070057)";
+    QTest::newRow("frosted") << 22621u << true << true << true << 0L << 0L << true
+                             << "Windows frosts this window";
+}
+
+void TestGlass::windowsAnswersAreJudged()
+{
+    QFETCH(unsigned, build);
+    QFETCH(bool, effectsKnown);
+    QFETCH(bool, effects);
+    QFETCH(bool, asked);
+    QFETCH(long, extend);
+    QFETCH(long, backdrop);
+    QFETCH(bool, frosted);
+    QFETCH(QString, why);
+    App::Glass::WindowsAnswer a;
+    a.build = build;
+    a.effectsKnown = effectsKnown;
+    a.effects = effects;
+    a.asked = asked;
+    a.extend = extend;
+    a.backdrop = backdrop;
+    QString said;
+    QCOMPARE(App::Glass::judgeWindows(a, &said), frosted);
+    QCOMPARE(said, why);
+}
+
+void TestGlass::onWindowsGlassFallsBackToSolidWithoutFrost()
+{
+#ifndef Q_OS_WIN
+    QSKIP("Windows' own fall-back; on Linux the same rule is held by the Hyprland cases");
+#else
+    // Glass on, the platform taken for a desktop, no Hyprland: FrostWatch asks
+    // Windows, Windows cannot frost an offscreen window, and the window is
+    // solid all over with the switch greyed out and saying why (JAN-1136).
+    const EnvGuard noSig("HYPRLAND_INSTANCE_SIGNATURE", QByteArray());
+    const EnvGuard on("PAGEDESIGNER_GLASS", "1");
+    QTemporaryDir configHome;
+    const EnvGuard config("XDG_CONFIG_HOME", configHome.path().toUtf8());
+    App::Glass::assumeDesktopForTests(true);
+    const auto undo = qScopeGuard([] { App::Glass::assumeDesktopForTests(false); });
+    MainWindow w;
+    w.resize(1600, 1000);
+    w.show();
+    QVERIFY(w.testAttribute(Qt::WA_TranslucentBackground));
+    QTRY_VERIFY_WITH_TIMEOUT(w.glassSwitch().note.contains(QStringLiteral("no Windows desktop")), 5000);
+    QVERIFY(!w.glassActive());
+    const App::Glass::Switch s = w.glassSwitch();
+    QVERIFY(!s.available);
+    QVERIFY(!s.on);
+    QImage image(w.size(), QImage::Format_ARGB32);
+    image.fill(Qt::transparent);
+    w.render(&image, QPoint(), QRegion(), QWidget::DrawWindowBackground | QWidget::DrawChildren);
+    for (const QPoint at : {w.menuBar()->mapTo(&w, QPoint(w.menuBar()->width() - 300, 4)),
+                            w.statusBar()->mapTo(&w, QPoint(w.statusBar()->width() / 2, 2))})
+        QCOMPARE(image.pixelColor(at).alpha(), 255);
+#endif
+}
+
+void TestGlass::aRealWindowsDesktopIsAsked()
+{
+    // Only under the native `windows` platform (CI runs it once that way,
+    // informationally): what a real Windows desktop answers, in the log. It
+    // cannot show whether the frost *looks* right; nobody sees that screen.
+    if (QGuiApplication::platformName() != QLatin1String("windows"))
+        QSKIP("needs QT_QPA_PLATFORM=windows on a Windows desktop");
+    const EnvGuard noSig("HYPRLAND_INSTANCE_SIGNATURE", QByteArray());
+    QWidget window;
+    window.setAttribute(Qt::WA_TranslucentBackground);
+    window.resize(400, 300);
+    App::Glass::FrostWatch watch(&window);
+    window.show();
+    QTRY_VERIFY_WITH_TIMEOUT(watch.answered(), 5000);
+    qInfo("Windows says: %s — %s", watch.frosted() ? "frosted" : "solid", qPrintable(watch.why()));
+    if (watch.frosted())
+        QCOMPARE(watch.why(), QStringLiteral("Windows frosts this window"));
 }
 
 void TestGlass::aFakeDesktopThatFrostsIsBelieved()

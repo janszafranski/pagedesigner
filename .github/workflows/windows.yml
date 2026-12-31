@@ -240,3 +240,20 @@ jobs:
         env:
           PAGEDESIGNER_GLASS: '1'
         run: ctest --test-dir build --output-on-failure --no-tests=error
+
+      # What the runner's own Windows desktop answers when a see-through window
+      # asks for Mica: the build, Transparency effects, and the two HRESULTs
+      # (JAN-1136). Not a gate: a hosted runner is a service session that
+      # nobody looks at, so this says what Windows *answered*, never what the
+      # frost looked like.
+      - name: Ask the runner's Windows desktop for Mica (informational)
+        continue-on-error: true
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: windows
+          PAGEDESIGNER_GLASS: '1'
+          JUSTA_THEME_FILE: ${{ runner.temp }}\suite-theme-native.json
+        run: |
+          [System.Environment]::OSVersion.Version
+          build\app\tests\tst_glass.exe aRealWindowsDesktopIsAsked -v1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

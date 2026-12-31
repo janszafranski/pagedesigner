@@ -78,6 +78,7 @@ set(APP_SOURCES
     src/app/Fonts.h
     src/app/Glass.cpp
     src/app/Glass.h
+    src/app/GlassWindows.h
     src/app/Migrate.cpp
     src/app/Migrate.h
     src/app/Options.cpp
@@ -436,6 +437,15 @@ else()
     message(STATUS "AI keys: QtKeychain not found, no keyring for an AI key\n"
                    "   Arch/CachyOS:  sudo pacman -S --needed qtkeychain-qt6\n"
                    "   Debian/Ubuntu: sudo apt install qtkeychain-qt6-dev")
+endif()
+
+# Glass on Windows (JAN-1136): Mica behind the window through DWM, and the
+# Transparency effects setting through C++/WinRT, whose headers come with the
+# Windows SDK and which links against WindowsApp.lib. The only glass source that
+# is built on one system and not the other.
+if(WIN32)
+    target_sources(pagedesigner-core PRIVATE src/app/GlassWindows.cpp)
+    target_link_libraries(pagedesigner-core PRIVATE dwmapi windowsapp)
 endif()
 
 # -------------------------------------------------------------------- qpdf
