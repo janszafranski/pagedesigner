@@ -1,6 +1,7 @@
 #include "CanvasView.h"
 
 #include "../Tokens.h"
+#include "../app/Glass.h"
 #include "../doc/UndoStack.h"
 #include "../pic/ImageStore.h"
 #include "Render.h"
@@ -3475,7 +3476,20 @@ void CanvasView::paintEvent(QPaintEvent *event)
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
 
-    p.fillRect(viewport()->rect(), token("pasteboard", QColor("#8e959d")));
+    // The desk round the page. With glass on it is see-through, and it has to
+    // *replace* what is under it rather than blend over it: the viewport's own
+    // background is solid, and over a scroll the strip Qt exposes would
+    // otherwise build up layer on layer (the Stage 0 trial's smear, JAN-1124).
+    // The page and everything on it is painted over this as before — solid.
+    QColor desk = token("pasteboard", QColor("#8e959d"));
+    if (App::Glass::paints(viewport())) {
+        desk.setAlphaF(App::Glass::kDeskSolidityPercent / 100.0);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(viewport()->rect(), desk);
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    } else {
+        p.fillRect(viewport()->rect(), desk);
+    }
 
     if (!m_publication)
         return;

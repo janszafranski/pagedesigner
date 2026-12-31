@@ -1,6 +1,7 @@
 #include "Ruler.h"
 
 #include "../Tokens.h"
+#include "../app/Glass.h"
 #include "CanvasView.h"
 
 #include <QMouseEvent>
@@ -140,7 +141,17 @@ void Ruler::paintEvent(QPaintEvent *)
     //
     // The page extent below keeps `--surface-raised` and is the one part of
     // this widget that is supposed to stand out.
-    p.fillRect(rect(), token("surface-toolbar", QColor("#eef1f4")));
+    QColor band = token("surface-toolbar", QColor("#eef1f4"));
+    if (App::Glass::paints(this)) {
+        // Glass (JAN-1129): replace, not blend, for the same reason as the
+        // canvas's desk — a ruler repaints a strip at a time while scrolling.
+        band.setAlphaF(App::Glass::kChromeSolidityPercent / 100.0);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(rect(), band);
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+    } else {
+        p.fillRect(rect(), band);
+    }
 
     if (!m_canvas->publication())
         return;

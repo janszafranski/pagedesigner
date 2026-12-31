@@ -633,6 +633,42 @@ solid mode and GRAPHICartist's regions wear its own surfaces (its menu bar is it
 does not pick them up and the window looks exactly as it did before this section
 existed. Glass is off by default in the code; a later stage reads this table.
 
+### 3.12 The see-through window
+
+The window half of glass mode (JAN-1129, Stage 2). It decides *whether* the
+window wears glass; §3.11 is what it wears.
+
+- **One stored setting, off by default:** `glass` in the preferences file
+  (`App::Preferences::glass`). `PAGEDESIGNER_GLASS=1` forces it on for one run
+  and `=0` forces it off, without touching the file. The Options switch is a
+  later stage.
+- **The window is made see-through only before it exists**, so only when glass
+  is wanted, the platform is a Wayland desktop, and the run is not
+  photographing (`--screenshot`, `--howto-shots`). The offscreen platform — the
+  tests, `tools/guidegen`, `tools/bookgen`, `tools/howto-shots.sh` — is never
+  see-through, and every picture the window takes of itself is taken solid.
+- **See-through is not glass.** Until the desktop says it is frosting this
+  window, every surface is painted solid and the window is pixel-for-pixel the
+  solid look. The app asks Hyprland over its own socket —
+  `getoption decoration:blur:enabled`, then `getprop <window> no_blur` and
+  `getprop <window> opaque` — and wears glass only on a clear "frosted". No
+  answer, a window it does not list, or a desktop that is not Hyprland is
+  solid. It asks again when the desktop re-reads its settings
+  (`configreloaded`) and when the window is activated. `app/src/app/Glass.h`.
+- **What wears glass:** the docked chrome only, through `app/glass.qss`, which is
+  appended to `app.qss` while glass is on. Every selector in it starts at
+  `QMainWindow#MainWindow`, so the Startup Assistant, torn-off panels, flyouts,
+  menus and dialogs keep their solid surfaces (`tst_glass` holds this). The desk
+  and the rulers paint themselves, and replace what is under them
+  (`CompositionMode_Source`) rather than blend over it, so a scroll cannot
+  smear. Stage 2 paints them at §3.11's starting solidities as constants; Stage
+  3 reads each region's own token.
+- **Changing the setting** while the app is open takes effect at once in a window
+  that was opened with glass on (off, and on again). Turning it on in a window
+  opened with it off takes effect at the next start: a window cannot be made
+  see-through once its native window exists, and recreating a running main
+  window's native window is not safe.
+
 ---
 
 ## 4. Typography

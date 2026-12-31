@@ -329,17 +329,15 @@ bool pillRef(const QString &name, int *out)
 
 } // namespace
 
-QString stylesheet(QString *error)
+namespace {
+
+bool g_glass = false;
+
+/** `app.qss`'s two substitutions, on @a qss. In the glass layer a colour
+ *  reference may carry a solidity, `@surface-toolbar/62`, which becomes
+ *  `rgba(r, g, b, 62%)`; @a solidities says whether that form is read. */
+QString resolve(QString qss, QStringList *unresolved, bool solidities)
 {
-    QFile f(QStringLiteral(":/app.qss"));
-    if (!f.open(QIODevice::ReadOnly)) {
-        if (error)
-            *error = QStringLiteral("app.qss is not compiled into the binary.");
-        return {};
-    }
-
-    QString qss = QString::fromUtf8(f.readAll());
-
     // Comments go first, so the file is free to talk about `@name` in prose
     // without the substitution below trying to resolve the example.
     static const QRegularExpression comments(QStringLiteral("/\\*.*?\\*/"),
@@ -351,7 +349,7 @@ QString stylesheet(QString *error)
     // ignore the whole rule, which is how a stylesheet rots unnoticed.
     static const QRegularExpression metricRef(QStringLiteral("@@([a-z0-9-]+)"));
     static const QRegularExpression colourRef(QStringLiteral("@([a-z0-9-]+)"));
-    QStringList unresolved;
+    static const QRegularExpression glassRef(QStringLiteral("@([a-z0-9-]+)(?:/([0-9]{1,3}))?"));
 
     const auto substitute = [&](const QRegularExpression &re, bool isMetric) {
         QString out;
@@ -367,15 +365,22 @@ QString stylesheet(QString *error)
                 else if (g_metrics.contains(name))
                     out += QStringLiteral("%1px").arg(px(name));
                 else {
-                    unresolved.append(QStringLiteral("@@") + name);
+                    unresolved->append(QStringLiteral("@@") + name);
                     out += m.captured(0);
                 }
             } else {
                 const QColor c = colour(name);
-                if (c.isValid())
+                const QString solidity = m.captured(2);
+                if (c.isValid() && !solidity.isEmpty())
+                    out += QStringLiteral("rgba(%1, %2, %3, %4%)")
+                               .arg(c.red())
+                               .arg(c.green())
+                               .arg(c.blue())
+                               .arg(qBound(0, solidity.toInt(), 100));
+                else if (c.isValid())
                     out += c.name(QColor::HexRgb);
                 else {
-                    unresolved.append(QStringLiteral("@") + name);
+                    unresolved->append(QStringLiteral("@") + name);
                     out += m.captured(0);
                 }
             }
@@ -386,13 +391,61 @@ QString stylesheet(QString *error)
     };
 
     substitute(metricRef, true);
-    substitute(colourRef, false);
+    substitute(solidities ? glassRef : colourRef, false);
+    return qss;
+}
+
+QString readResource(const QString &path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+}
+
+} // namespace
+
+void setGlass(bool glass) { g_glass = glass; }
+bool glass() { return g_glass; }
+
+QString glassSheet(QString *error)
+{
+    const QString source = readResource(QStringLiteral(":/glass.qss"));
+    if (source.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("glass.qss is not compiled into the binary.");
+        return {};
+    }
+    QStringList unresolved;
+    const QString qss = resolve(source, &unresolved, true);
+    if (!unresolved.isEmpty() && error) {
+        unresolved.removeDuplicates();
+        *error = QStringLiteral("glass.qss names tokens that do not exist: %1")
+                     .arg(unresolved.join(QStringLiteral(", ")));
+    }
+    return qss;
+}
+
+QString stylesheet(QString *error)
+{
+    const QString source = readResource(QStringLiteral(":/app.qss"));
+    if (source.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("app.qss is not compiled into the binary.");
+        return {};
+    }
+
+    QStringList unresolved;
+    QString qss = resolve(source, &unresolved, false);
 
     if (!unresolved.isEmpty() && error) {
         unresolved.removeDuplicates();
         *error = QStringLiteral("app.qss names tokens that do not exist: %1")
                      .arg(unresolved.join(QStringLiteral(", ")));
     }
+    // The glass layer last, so that where its selectors are as specific as
+    // app.qss's the later rule wins. Only while the main window wears glass:
+    // with glass off the sheet is exactly app.qss.
+    if (g_glass)
+        qss += QLatin1Char('\n') + glassSheet(error && error->isEmpty() ? error : nullptr);
     return qss;
 }
 

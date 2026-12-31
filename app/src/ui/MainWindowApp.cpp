@@ -6,6 +6,7 @@
 // the Window menu, the workspace layouts, autosave and the Insert items that
 // read a preference or a variable.
 #include "AppDialogs.h"
+#include "../Tokens.h"
 #include "AssetPanels.h"
 #include "CanvasView.h"
 #include "Dialogs.h"
@@ -43,6 +44,7 @@
 #include "StudioDock.h"
 #include "TextPanels.h"
 
+#include <QScopeGuard>
 #include <QAction>
 #include <QApplication>
 #include <QEvent>
@@ -353,6 +355,9 @@ QList<MainWindow *> MainWindow::openWindows()
 
 QImage MainWindow::screenshot(const QString &surface)
 {
+    // A photograph has no desktop behind it: always solid (JAN-1129).
+    holdSolid(true);
+    const auto solidUntilDone = qScopeGuard([this] { holdSolid(false); });
     // Laid out and painted once before anything is grabbed: a window that has
     // never had an event loop has widgets at their constructed geometry, and a
     // picture of that is a picture of nothing in the right place.
@@ -1106,6 +1111,55 @@ void MainWindow::applyPreferences()
     // with the rest of the collection and `theme` is only its shadow, so it is
     // set where somebody actually chose it — `showOptions` above, and
     // View ▸ Appearance.
+
+    // Glass follows its setting without a restart in one direction only. A
+    // window built see-through can stop and start wearing glass at any time,
+    // because solid is only a matter of what it paints. A window built solid
+    // cannot become see-through: that is decided before its native window
+    // exists, and recreating the native window of a running main window is
+    // not safe. So switching glass on takes effect at the next start, and
+    // switching it off (and on again) takes effect at once.
+    applyGlass();
+}
+
+QString MainWindow::glassWhy() const
+{
+    if (!testAttribute(Qt::WA_TranslucentBackground)) {
+        const QString why = App::Glass::whyNotSeeThrough();
+        return why.isEmpty() ? QStringLiteral("glass was off when the window opened") : why;
+    }
+    if (!App::Glass::wanted())
+        return QStringLiteral("glass is off");
+    if (m_solidHolds > 0)
+        return QStringLiteral("the window is being photographed");
+    return m_frost ? m_frost->why() : QString();
+}
+
+void MainWindow::applyGlass()
+{
+    const bool on = testAttribute(Qt::WA_TranslucentBackground) && m_frost && m_frost->frosted()
+                    && App::Glass::wanted() && m_solidHolds == 0;
+    if (on == m_glassActive)
+        return;
+    m_glassActive = on;
+    // The painted surfaces (the desk round the page, the rulers) ask
+    // App::Glass::paints(); the styled ones are app.qss plus glass.qss.
+    App::Glass::setPainting(on);
+    Tokens::setGlass(on);
+    DesktopTheme::restyle();
+    update();
+    if (m_canvas)
+        m_canvas->viewport()->update();
+    if (m_hRuler)
+        m_hRuler->update();
+    if (m_vRuler)
+        m_vRuler->update();
+}
+
+void MainWindow::holdSolid(bool hold)
+{
+    m_solidHolds += hold ? 1 : -1;
+    applyGlass();
 }
 
 // ------------------------------------------------------- autosave, recovery
