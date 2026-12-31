@@ -1888,7 +1888,8 @@ void TestAssets::everyHowToTopicHasAPictureInBothThemes()
     // panel with a gap in it. That each target is still something the window
     // can photograph is tst_window's HowToRow, which has a window.
     static const QStringList kinds = {QStringLiteral("menu"), QStringLiteral("tool"),
-                                      QStringLiteral("panel"), QStringLiteral("dialog")};
+                                      QStringLiteral("panel"), QStringLiteral("dialog"),
+                                      QStringLiteral("textbar")};
     QStringList keys;
     for (const HowToTopic &topic : howToTopics()) {
         QVERIFY2(!topic.shots.isEmpty(), qPrintable(topic.id + QStringLiteral(" has no picture")));

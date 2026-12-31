@@ -31,6 +31,10 @@ namespace Asset {
  *                              open on @a member when one is named
  *    panel:<panel id>          the Studio panel, brought to the front
  *    dialog:<action id>        the dialog that action opens
+ *    textbar:<part>            the bar over highlighted text (JAN-1143):
+ *                              `bar`, or it with the `style`, `colour`,
+ *                              `align` or `more` pulldown open, or `menu`
+ *                              for the right-click menu on the highlight
  *
  *  and any of them may end `@text`, `@texts` or `@picture`, to select a text
  *  frame, two of them, or a picture first — so a command that wants one is shown enabled, which is how

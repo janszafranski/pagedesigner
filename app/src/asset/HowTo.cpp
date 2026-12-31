@@ -115,6 +115,26 @@ const Recipe kTopics[] = {
       "turns a frame back, each line where it was.",
       nullptr},
      "1 tool:artistic-text;2 panel:character;2 panel:fonts;3 tool:artistic-text/curved-path-text"},
+    {"text-bar", "Text", "Format highlighted text from the bar above it", "",
+     "text bar floating toolbar highlight selection bold italic underline strikethrough "
+     "heading code callout quote colour highlight align indent list paste unformatted",
+     {"Highlight some words while you are typing: drag over them, or hold Shift "
+      "and press the arrow keys. A small bar comes up just above them. It works "
+      "the same in a text frame and in artistic text.",
+      "B, I, U and S make the letters bold, italic, underlined or struck "
+      "through. The first pulldown sets the paragraph's style: Normal, Heading 1 "
+      "to 4, Code, Callout or Quote.",
+      "The A pulldown colours the letters, puts a highlight behind them, or does "
+      "both at once with one of the Recommended pairs. The next one aligns and "
+      "indents the paragraph.",
+      "⋯ has Lists, Mark as Code, Clear Formatting, a new paragraph above or "
+      "below, Copy and Delete. Each change is one Ctrl+Z.",
+      "Right-click the highlighted words for Cut, Copy, Paste, Paste Unformatted "
+      "Text and Delete. Paste keeps the formatting you copied; Paste Unformatted "
+      "Text leaves it behind.",
+      nullptr},
+     "1 textbar:bar;2 textbar:style;3 textbar:colour;3 textbar:align;4 textbar:more;"
+     "5 textbar:menu"},
     {"text-styles", "Text", "Use a paragraph style everywhere",
      "format.text-style-palette", "style paragraph heading body consistent",
      {"Format the paragraph the way you want it.",

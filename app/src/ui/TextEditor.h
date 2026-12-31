@@ -178,7 +178,18 @@ public:
 
     void copy() const;
     void cut();
+    /** Paste, keeping the letter formatting when what is on the clipboard was
+     *  copied from PAGE text — bold stays bold — and as plain text otherwise. */
     void paste();
+    /** Paste the clipboard's plain text, taking the formatting at the caret
+     *  (JAN-1143's Paste Unformatted Text). */
+    void pasteUnformatted(const QString &what = QStringLiteral("Paste Unformatted Text"));
+    /** Put a new empty paragraph above the first selected paragraph, or below
+     *  the last, with the caret in it — the text bar's Insert above and below. */
+    void insertParagraph(bool above);
+    /** The selection's rectangles in page coordinates, each with the frame it
+     *  is in, for whatever has to stand clear of it (the text bar, JAN-1143). */
+    QVector<QPair<QString, QRectF>> selectionRects() const;
 
     /** The formatting the panels and the context toolbar show: the common
      *  formatting of the selection, or what the next character typed will

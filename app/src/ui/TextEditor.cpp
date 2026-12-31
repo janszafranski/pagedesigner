@@ -6,13 +6,20 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QPainter>
 #include <QTextBoundaryFinder>
 
 using Doc::PageObject;
 
 namespace {
+
+/** The clipboard format Copy puts the runs in, beside the plain text. */
+constexpr const char *kFormattedTextMime = "application/x-pagedesigner-text";
 
 QColor token(const char *name, const QColor &fallback)
 {
@@ -753,7 +760,26 @@ void TextEditor::copy() const
     const Text::Story *current = story();
     if (!current || !hasSelection())
         return;
-    QApplication::clipboard()->setText(current->textOf(selection()));
+    // The plain text for everything else on the desktop, and beside it the
+    // runs with their letter formatting, so Paste inside PAGE keeps the bold
+    // and the colour and Paste Unformatted Text has something to leave out
+    // (JAN-1143). The slice is the story with what is outside the selection
+    // taken away, which keeps the runs exactly as they were.
+    const Text::Range range = selection();
+    Text::Story slice = *current;
+    slice.remove(Text::Range(range.to, slice.end()));
+    slice.remove(Text::Range(slice.begin(), range.from));
+    QJsonArray paragraphs;
+    for (const Text::Paragraph &paragraph : std::as_const(slice.paragraphs))
+        paragraphs.append(paragraph.toJson());
+    auto *data = new QMimeData;
+    const QString text = current->textOf(range);
+    data->setText(text);
+    data->setData(QLatin1String(kFormattedTextMime),
+                  QJsonDocument(QJsonObject{{QStringLiteral("text"), text},
+                                            {QStringLiteral("paragraphs"), paragraphs}})
+                          .toJson(QJsonDocument::Compact));
+    QApplication::clipboard()->setMimeData(data);
 }
 
 void TextEditor::cut()
@@ -763,6 +789,50 @@ void TextEditor::cut()
 }
 
 void TextEditor::paste()
+{
+    // Formatted only when the runs on the clipboard are the ones PAGE put
+    // there with the text that is still on it; anything copied since, from
+    // anywhere, is plain text.
+    const QMimeData *data = QApplication::clipboard()->mimeData();
+    if (!data)
+        return;
+    const QJsonObject formatted =
+            QJsonDocument::fromJson(data->data(QLatin1String(kFormattedTextMime))).object();
+    if (formatted.isEmpty() || formatted.value(QStringLiteral("text")).toString() != data->text()) {
+        pasteUnformatted(QStringLiteral("Paste Text"));
+        return;
+    }
+    QVector<Text::Paragraph> paragraphs;
+    for (const QJsonValue &value : formatted.value(QStringLiteral("paragraphs")).toArray())
+        paragraphs.append(Text::Paragraph::fromJson(value.toObject()));
+    if (paragraphs.isEmpty())
+        return;
+    const Text::Range range = selection();
+    edit(
+        [&](Text::Story &story) {
+            Text::Caret at = range.isEmpty() ? story.clamp(range.from) : story.remove(range);
+            for (int i = 0; i < paragraphs.size(); ++i) {
+                if (i > 0)
+                    at = story.splitParagraph(at);
+                const Text::Paragraph &paragraph = paragraphs.at(i);
+                int from = 0;
+                for (const Text::Run &run : paragraph.runs) {
+                    QString piece = paragraph.text.mid(from, run.length);
+                    from += run.length;
+                    // An anchored object or a note mark is a position in its
+                    // own story; a copy of the character is not a copy of it.
+                    piece.remove(Text::objectReplacement());
+                    piece.remove(Text::noteMark());
+                    if (!piece.isEmpty())
+                        at = story.insert(at, piece, &run.format);
+                }
+            }
+            return at;
+        },
+        QStringLiteral("Paste Text"));
+}
+
+void TextEditor::pasteUnformatted(const QString &what)
 {
     const QString text = QApplication::clipboard()->text();
     if (text.isEmpty())
@@ -774,7 +844,42 @@ void TextEditor::paste()
                                                    : story.remove(range);
             return story.insert(at, text);
         },
-        QStringLiteral("Paste Text"));
+        what);
+}
+
+void TextEditor::insertParagraph(bool above)
+{
+    const Text::Story *current = story();
+    if (!current)
+        return;
+    const Text::Range range = selection();
+    const int paragraph = above ? range.from.paragraph : range.to.paragraph;
+    edit(
+        [&](Text::Story &story) {
+            if (above) {
+                story.splitParagraph(Text::Caret{paragraph, 0});
+                return Text::Caret{paragraph, 0};
+            }
+            const Text::Caret end{paragraph, story.paragraphs.at(paragraph).length()};
+            return story.splitParagraph(end);
+        },
+        above ? QStringLiteral("Insert Paragraph Above")
+              : QStringLiteral("Insert Paragraph Below"));
+}
+
+QVector<QPair<QString, QRectF>> TextEditor::selectionRects() const
+{
+    QVector<QPair<QString, QRectF>> out;
+    const Text::Result *laid = result();
+    if (!laid || !hasSelection())
+        return out;
+    for (const Text::FrameResult &frame : laid->frames) {
+        if (frame.lines.isEmpty())
+            continue;
+        for (const QRectF &rect : Text::selectionRects(*laid, selection(), frame.frameId))
+            out.append({frame.frameId, rect});
+    }
+    return out;
 }
 
 // ------------------------------------------------------------- what is shown ---

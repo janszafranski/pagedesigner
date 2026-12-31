@@ -115,6 +115,23 @@ ToolFlyout {
     border: 0;
 }
 
+/* The bar over highlighted text (JAN-1143). A raised surface with an edge,
+ * like a menu, because it floats over the page rather than being more of the
+ * chrome; the tokens carry it from light to dark with everything else. */
+TextFloatBar {
+    background: @surface-raised;
+    border: @@seam solid @border-hard;
+    border-radius: @@radius;
+}
+
+TextFloatBar QFrame#textBarRule {
+    color: @border-subtle;
+}
+
+QLabel#textBarColourHeading {
+    color: @text-muted;
+}
+
 /* The Tools rail, down the left edge. Its right-hand `--region-seam` is gone
  * with the horizontal bars' seams above (JAN-503) and nothing replaces it: the
  * band that still separates the rail from the rulers is `#canvasArea`'s own
