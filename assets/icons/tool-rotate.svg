@@ -2,4 +2,4 @@
 .b{stroke:var(--icon-base,#5a646f)}
 .a{stroke:var(--icon-accent,#3d7ad6)}
 .bf{fill:var(--icon-base,#5a646f);stroke:none}
-.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><path class="b" d="M12.5 4.9A5.5 5.5 0 1 0 13.4 10.7"/><path class="bf" d="M11.7 2 14.1 5.7l-4.3.4z"/><path class="af" d="M8 6.4 9.6 8 8 9.6 6.4 8z"/></svg>
+.af{fill:var(--icon-accent,#3d7ad6);stroke:none}</style><path class="b" d="M3.2 9.5A4.8 4.8 0 0 1 12.8 9.5"/><path class="bf" d="M2.3 11.06 2.07 8.85 4.33 10.15z"/><path class="bf" d="M14.36 10.4 12.15 10.63 13.45 8.37z"/><path class="af" d="M8 8 9.5 9.5 8 11 6.5 9.5z"/></svg>

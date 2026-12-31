@@ -54,9 +54,13 @@ void addTools(Table& t)
 
     I(t, "tool-rotate", "tool", "Rotate",
       "Drag to rotate. Drag the centre crosshair to move the pivot.",
-      {p("b", "M12.5 4.9A5.5 5.5 0 1 0 13.4 10.7"),
-       p("bf", "M11.7 2 14.1 5.7l-4.3.4z"),
-       p("af", "M8 6.4 9.6 8 8 9.6 6.4 8z")});
+      // JAN-1035, Jan's own description: the top half of a circle, its left
+      // end pointing to 7 o'clock and its right end to 4 o'clock, round the
+      // pivot.
+      {p("b", "M3.2 9.5A4.8 4.8 0 0 1 12.8 9.5"),
+       p("bf", "M2.3 11.06 2.07 8.85 4.33 10.15z"),
+       p("bf", "M14.36 10.4 12.15 10.63 13.45 8.37z"),
+       p("af", "M8 8 9.5 9.5 8 11 6.5 9.5z")});
 
     I(t, "tool-pan", "tool", "Pan", "Drag to scroll the page.",
       {p("b", "M5.6 9.6V4.9a1.15 1.15 0 0 1 2.3 0V3.7a1.15 1.15 0 0 1 2.3 0v1.2a1.15 1.15 0 0 1 2.3 0v5.3a4.2 4.2 0 0 1-4.2 4.2H8.5a4.2 4.2 0 0 1-3.6-2.1L3.3 9.6a1.15 1.15 0 0 1 2-1.15z"),
