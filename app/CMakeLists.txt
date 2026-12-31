@@ -446,6 +446,9 @@ endif()
 if(WIN32)
     target_sources(pagedesigner-core PRIVATE src/app/GlassWindows.cpp)
     target_link_libraries(pagedesigner-core PRIVATE dwmapi windowsapp)
+    # C++/WinRT under C++17 includes <experimental/coroutine>, which MSVC 14.52
+    # refuses (STL1011). Under C++20 it uses <coroutine>. This one file only.
+    set_source_files_properties(src/app/GlassWindows.cpp PROPERTIES COMPILE_OPTIONS /std:c++20)
 endif()
 
 # -------------------------------------------------------------------- qpdf
