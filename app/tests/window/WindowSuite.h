@@ -3,7 +3,7 @@
 #include <QtCore/qglobal.h>
 
 QT_BEGIN_NAMESPACE
-class QMetaObject;
+struct QMetaObject; // struct, as Qt declares it: MSVC mangles the two differently
 class QObject;
 QT_END_NAMESPACE
 
