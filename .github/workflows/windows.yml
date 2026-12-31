@@ -272,5 +272,9 @@ jobs:
           JUSTA_THEME_FILE: ${{ runner.temp }}\suite-theme-native.json
         run: |
           [System.Environment]::OSVersion.Version
-          build\app\tst_glass.exe aRealWindowsDesktopIsAsked -v1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Through files: a QTest binary's console output did not reach this
+          # log when run straight from pwsh.
+          $p = Start-Process build\app\tst_glass.exe -ArgumentList 'aRealWindowsDesktopIsAsked','-v1','-o','mica.txt,txt' `
+                 -RedirectStandardError mica-err.txt -NoNewWindow -Wait -PassThru
+          Get-Content mica.txt, mica-err.txt
+          exit $p.ExitCode
