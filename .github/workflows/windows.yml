@@ -15,8 +15,12 @@ name: Windows
 # DLL shows up here, not on Jan's download page.
 #
 # Unsigned: there is no certificate, so SmartScreen warns on first run.
-# The test suites are not built here (BUILD_TESTING=OFF); the Linux `Hints`
-# job is still the gate for them.
+#
+# The `windows-tests` job builds the application's whole test suite with
+# MSVC from the same commit, and runs it offscreen bar two named exclusion
+# lists (see the step): once with glass off and once with PAGEDESIGNER_GLASS=1
+# (JAN-1136). The exe job above keeps BUILD_TESTING=OFF so
+# the installer does not wait for the suite.
 
 on:
   pull_request:
@@ -180,3 +184,97 @@ jobs:
               --title "PAGEdesigner ${{ steps.version.outputs.version }} for Windows" --notes $notes
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  windows-tests:
+    name: windows-tests
+    runs-on: windows-latest
+    env:
+      LINUX_GATE_OUT: tst_ppp|tst_ppack|tst_theme|install-destinations|resolver-not-forked|guides-lint|guides-portable|guides-populated
+      WIN_PENDING: tst_model|tst_objects|tst_pictures|tst_publish|tst_text|tst_assets|tst_app|tst_window|tst_ai|guides-html|workspace-reap|windowless-options|bare-test-invocation|install-scope
+    timeout-minutes: 150
+
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - name: Check out the source
+        uses: actions/checkout@v4
+
+      - name: Install Qt ${{ env.QT_VERSION }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtpdf
+          cache: true
+
+      - name: zlib from vcpkg
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install zlib:x64-windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "ZLIB_ROOT=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows" >> $env:GITHUB_ENV
+          # The test executables run from the build tree, so zlib's DLL has to be on PATH.
+          "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin" >> $env:GITHUB_PATH
+
+      - name: MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DBUILD_TESTING=ON `
+            "-DZLIB_ROOT=$env:ZLIB_ROOT"
+
+      - name: Build
+        # -k 0: every MSVC error in one run, not the first one.
+        run: cmake --build build -- -k 0
+
+      # Two lists, both exclusions so a new test is gated without anyone
+      # remembering to add it.
+      #
+      # The first eight match the Linux gate (hints.yml, "Not covered"). They
+      # are machine-bound for the reasons given there: no Serif corpus, no
+      # darkly6.so, Jan's install tree, the collection's working tree, and the
+      # byte-exact PDFs.
+      #
+      # The second fourteen failed the first time the suite ran under MSVC
+      # (run 53035758142). None of them is glass. Three are crashes in shipped
+      # code; the rest assume Linux paths. JAN-1145 owns them: take each
+      # name out of WIN_PENDING as it passes on Windows.
+      - name: Tests, glass off
+        shell: pwsh
+        run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_PENDING }})$"
+
+      - name: Tests, glass on (PAGEDESIGNER_GLASS=1)
+        shell: pwsh
+        env:
+          PAGEDESIGNER_GLASS: '1'
+        run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_PENDING }})$"
+
+      # What the runner's own Windows desktop answers when a see-through window
+      # asks for Mica: the build, Transparency effects, and the two HRESULTs
+      # (JAN-1136). Not a gate: a hosted runner is a service session that
+      # nobody looks at, so this says what Windows *answered*, never what the
+      # frost looked like.
+      - name: Ask the runner's Windows desktop for Mica (informational)
+        continue-on-error: true
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: windows
+          PAGEDESIGNER_GLASS: '1'
+          JUSTA_THEME_FILE: ${{ runner.temp }}\suite-theme-native.json
+        run: |
+          [System.Environment]::OSVersion.Version
+          # Through files: a QTest binary's console output did not reach this
+          # log when run straight from pwsh.
+          $p = Start-Process build\app\tst_glass.exe -ArgumentList 'aRealWindowsDesktopIsAsked','-v1','-o','mica.txt,txt' `
+                 -RedirectStandardError mica-err.txt -NoNewWindow -Wait -PassThru
+          Get-Content mica.txt, mica-err.txt
+          exit $p.ExitCode

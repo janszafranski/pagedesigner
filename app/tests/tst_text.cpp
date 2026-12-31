@@ -2866,7 +2866,7 @@ void TestText::aPublicationNamingOneOfJansOwnFacesIsSetInIt()
     story.paragraphs[0].style = QStringLiteral("Body");
     CharFormat named;
     named.family = face;
-    story.applyCharFormat(Range(Caret{0, 0}, Caret{0, story.paragraphs.at(0).text.size()}),
+    story.applyCharFormat(Range(Caret{0, 0}, Caret{0, int(story.paragraphs.at(0).text.size())}),
                           named);
 
     const ResolvedChar resolved =
