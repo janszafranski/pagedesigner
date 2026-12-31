@@ -382,6 +382,18 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
 {
     setObjectName(QStringLiteral("MainWindow"));
+    // Glass (JAN-1129). A window can only be made see-through before its
+    // native window exists, and everything below can create it, so this is the
+    // first thing the window does. Only when glass is wanted, on a Wayland
+    // desktop, and the run is not photographing (App::Glass::whyNotSeeThrough);
+    // with glass off the window is built exactly as it was. Being see-through
+    // is not wearing glass: until the desktop says it is frosting this window
+    // every surface is painted solid, so the window looks as it does today.
+    if (App::Glass::windowMaySeeThrough()) {
+        setAttribute(Qt::WA_TranslucentBackground);
+        m_frost = new App::Glass::FrostWatch(this);
+        connect(m_frost, &App::Glass::FrostWatch::frostedChanged, this, [this] { applyGlass(); });
+    }
     setMinimumSize(Tokens::px(QStringLiteral("window-min-w"), 960),
                    Tokens::px(QStringLiteral("window-min-h"), 640));
 
@@ -429,6 +441,10 @@ MainWindow::~MainWindow()
     // m_actions that no longer exists. So the connections go first.
     for (QObject *child : findChildren<QObject *>())
         child->disconnect(this);
+    if (m_glassActive) {
+        App::Glass::setPainting(false);
+        Tokens::setGlass(false);
+    }
     // What Edit in PAINTcanvas wrote out goes with the window. The bytes are
     // in the publication either way, so there is nothing here to keep.
     if (!m_pictureEditDir.isEmpty())

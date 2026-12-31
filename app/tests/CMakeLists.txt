@@ -26,6 +26,7 @@ set(APP_TESTS
     tst_ppp        # Serif .ppp, read-only
     tst_ppack      # Serif .ppack/.wpack asset packs, read into designs
     tst_jai        # a GRAPHICartist drawing, placed as a picture
+    tst_glass      # glass: when the window may be see-through, and asking the desktop
     tst_ai)        # Create with AI: the prompt box, the providers, the build
 
 # tst_window is the one test here built out of more than one translation unit.

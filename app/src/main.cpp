@@ -2,6 +2,7 @@
 #include "IconLoader.h"
 #include "Tokens.h"
 #include "UiSpec.h"
+#include "app/Glass.h"
 #include "app/Build.h"
 #include "app/Fonts.h"
 #include "app/Migrate.h"
@@ -352,6 +353,12 @@ int main(int argc, char *argv[])
     // colours before any override is in the way.
     DesktopTheme::install();
     app.setWindowIcon(QIcon(QStringLiteral(":/assets/brand/icon.svg")));
+
+    // Before the window, which decides once whether it may be see-through:
+    // these two runs photograph it, and a photograph has no desktop behind it
+    // to frost (JAN-1129). They are offscreen already when tools/howto-shots.sh
+    // runs them; this makes them solid on a real desktop too.
+    App::Glass::setPhotographing(parser.isSet(shotOption) || parser.isSet(howToShotsOption));
 
     auto *window = new MainWindow();
     window->setAttribute(Qt::WA_DeleteOnClose);

@@ -86,4 +86,12 @@ QStringList metricNames();
  *  resolved against the current theme. */
 QString stylesheet(QString *error = nullptr);
 
+/** Glass (JAN-1129). While on, `stylesheet()` ends with `glassSheet()`: the
+ *  main window's see-through layer, `app/glass.qss`. Off by default, and with
+ *  it off `stylesheet()` is `app.qss` alone. Set by `MainWindow` when the
+ *  desktop is frosting it; see `app/src/app/Glass.h`. */
+void setGlass(bool glass);
+bool glass();
+QString glassSheet(QString *error = nullptr);
+
 } // namespace Tokens

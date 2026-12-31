@@ -473,6 +473,10 @@ public:
         restyle(&r.palette);
     }
 
+    /** `restyle()` from outside, for a change to the sheet that is not a
+     *  scheme change — glass going on or off (JAN-1129). */
+    void reapply() { restyle(); }
+
 private:
     void bump() { m_settle->start(); }
 
@@ -1407,6 +1411,24 @@ void applyChromeFont()
         f.setPixelSize(size);
         QApplication::setFont(f, cls);
     }
+}
+
+void restyle()
+{
+    if (g_follower) {
+        g_follower->reapply();
+        return;
+    }
+    // No follower (a test, or before install): the sheet alone, the same way
+    // `main()` sets the first one.
+    if (!qApp)
+        return;
+    QString error;
+    const QString qss = Tokens::stylesheet(&error);
+    if (!error.isEmpty())
+        qWarning("%s", qPrintable(error));
+    qApp->setStyleSheet(qss);
+    applyChromeFont();
 }
 
 void install()

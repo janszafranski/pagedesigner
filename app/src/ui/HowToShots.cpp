@@ -15,6 +15,7 @@
 #include "../doc/Publication.h"
 #include "UiSpec.h"
 
+#include <QScopeGuard>
 #include <QApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -233,6 +234,9 @@ QImage closeUp(const QImage &window, const QRect &r, QWidget *row, QWidget *in, 
 
 QImage MainWindow::howToShot(const QString &target, QString *error)
 {
+    // A photograph has no desktop behind it: always solid (JAN-1129).
+    holdSolid(true);
+    const auto solidUntilDone = qScopeGuard([this] { holdSolid(false); });
     const auto fail = [error](const QString &why) {
         if (error)
             *error = why;
@@ -584,6 +588,9 @@ QImage MainWindow::howToShot(const QString &target, QString *error)
 
 QImage MainWindow::guideShot(const QString &part, QString *error)
 {
+    // A photograph has no desktop behind it: always solid (JAN-1129).
+    holdSolid(true);
+    const auto solidUntilDone = qScopeGuard([this] { holdSolid(false); });
     const auto fail = [error](const QString &why) {
         if (error)
             *error = why;

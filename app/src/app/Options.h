@@ -137,6 +137,11 @@ struct Preferences
     int iconSize = 20;
     bool showTooltips = true;
     bool showHintBar = true;
+    /** Glass (JAN-1123): a see-through main window the desktop frosts. Off by
+     *  default and off in the code until Stage 6 switches it on for Jan's
+     *  computer at installation. `PAGEDESIGNER_GLASS=1`/`0` overrides it for
+     *  one run without touching this (`app/src/app/Glass.h`). */
+    bool glass = false;
 
     // --- Accessibility ---------------------------------------------------
     /** Multiplies every metric in the spec — §2 of docs/DESIGN-TOKENS.md is

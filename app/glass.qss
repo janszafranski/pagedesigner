@@ -1,0 +1,55 @@
+/* The glass layer (JAN-1129, Stage 2 of JAN-1123).
+ *
+ * Appended to app.qss only while the main window is see-through *and* the
+ * desktop is frosting it (`app/src/app/Glass.h`). With glass off, or on a
+ * desktop that is not frosting the window, this file is not in the sheet at all
+ * and the window is today's solid look.
+ *
+ * `@token/NN` is the token's own colour at NN% solid. Every tint is the solid
+ * surface the region already wears, which is §3.11's rule; the solidities are
+ * §3.11's starting values (62 for the chrome, 78 for the desk, which
+ * CanvasView paints itself). Stage 3 replaces this interim layer with each
+ * region's own `--glass-*` token, the fields and the line under the icon bar.
+ *
+ * **Every selector is anchored in the docked main window**, never a bare type.
+ * The app's sheet is application-wide, so a bare `QDialog` or `#floatingPanel`
+ * here would reach the Startup Assistant, the torn-off Studio panels, the
+ * flyouts and every dialog — which is exactly how the Stage 0 trial left the
+ * Startup Assistant see-through over the page. Those all keep app.qss's solid
+ * surfaces: anything that floats over the page stays solid. */
+
+QMainWindow#MainWindow {
+    background: transparent;
+}
+
+QMainWindow#MainWindow::separator {
+    background: @surface-toolbar/62;
+}
+
+QMainWindow#MainWindow > QToolBar {
+    background: @surface-toolbar/62;
+}
+
+QMainWindow#MainWindow > QToolBar QLabel#hintBar {
+    background: @surface-toolbar/62;
+}
+
+QMainWindow#MainWindow > QStatusBar {
+    background: @surface-chrome/62;
+}
+
+QMainWindow#MainWindow #canvasArea {
+    background: @surface-toolbar/62;
+}
+
+QMainWindow#MainWindow > QDockWidget > #dockGroup {
+    background: @surface-panel/62;
+}
+
+QMainWindow#MainWindow > QDockWidget QScrollArea {
+    background: @surface-panel/62;
+}
+
+QMainWindow#MainWindow > QDockWidget QScrollArea[studioPanel="true"] > #qt_scrollarea_viewport > QWidget {
+    background: @surface-chrome/62;
+}

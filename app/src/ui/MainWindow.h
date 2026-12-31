@@ -10,6 +10,7 @@
 #include <QMargins>
 
 #include "../app/Collection.h"
+#include "../app/Glass.h"
 #include "../app/Options.h"
 #include "../asset/Assets.h"
 #include "../asset/Gallery.h"
@@ -904,7 +905,26 @@ public:
      *  credits. */
     QString placeCredits();
 
+    /** Glass (JAN-1129). Whether this window is see-through and wearing glass
+     *  right now: it was made see-through when it was built (the setting was
+     *  on, on a Wayland desktop, not photographing), the setting is still on,
+     *  the desktop says it is frosting it, and nothing is photographing it.
+     *  Anything short of all four is today's solid look. */
+    bool glassActive() const { return m_glassActive; }
+    /** Why glass is or is not showing, in a few words. */
+    QString glassWhy() const;
+
 private:
+    /** Put glass on or take it off to match `glassActive()`'s four conditions. */
+    void applyGlass();
+    /** Around every picture this window takes of itself: a photograph has no
+     *  desktop behind it, so it is always taken solid. Counted, because one
+     *  picture can be taken inside another. */
+    void holdSolid(bool hold);
+    App::Glass::FrostWatch *m_frost = nullptr;
+    bool m_glassActive = false;
+    int m_solidHolds = 0;
+
     void saveAsTemplate();
     void insertAsset();
     void insertCredits();

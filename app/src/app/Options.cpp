@@ -104,7 +104,7 @@ bool Preferences::operator==(const Preferences &o) const
         && qFuzzyCompare(snapTolerance + 1.0, o.snapTolerance + 1.0)
         && dynamicGuides == o.dynamicGuides && crosshairCursor == o.crosshairCursor
         && theme == o.theme && iconSize == o.iconSize && showTooltips == o.showTooltips
-        && showHintBar == o.showHintBar && qFuzzyCompare(uiScale, o.uiScale)
+        && showHintBar == o.showHintBar && glass == o.glass && qFuzzyCompare(uiScale, o.uiScale)
         && largeHandles == o.largeHandles
         && highContrastSelection == o.highContrastSelection && colour == o.colour
         && updateRepository == o.updateRepository && updateBranch == o.updateBranch
@@ -166,6 +166,7 @@ Preferences loadPreferences()
         p.iconSize = d.iconSize;
     p.showTooltips = settings.value(QStringLiteral("showTooltips"), d.showTooltips).toBool();
     p.showHintBar = settings.value(QStringLiteral("showHintBar"), d.showHintBar).toBool();
+    p.glass = settings.value(QStringLiteral("glass"), d.glass).toBool();
 
     p.uiScale =
         qBound(1.0, settings.value(QStringLiteral("uiScale"), d.uiScale).toDouble(), 2.0);
@@ -242,6 +243,7 @@ void savePreferences(const Preferences &p)
     put(settings, QStringLiteral("iconSize"), p.iconSize, d.iconSize);
     put(settings, QStringLiteral("showTooltips"), p.showTooltips, d.showTooltips);
     put(settings, QStringLiteral("showHintBar"), p.showHintBar, d.showHintBar);
+    put(settings, QStringLiteral("glass"), p.glass, d.glass);
 
     put(settings, QStringLiteral("uiScale"), p.uiScale, d.uiScale);
     put(settings, QStringLiteral("largeHandles"), p.largeHandles, d.largeHandles);

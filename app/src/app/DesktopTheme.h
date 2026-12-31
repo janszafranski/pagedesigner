@@ -254,6 +254,12 @@ void install();
  *  typeface at a size they chose (docs/DESIGN-TOKENS.md §4). */
 void applyChromeFont();
 
+/** Set the application sheet again from `Tokens::stylesheet()`, through the
+ *  follower when there is one so its palette passes and menu-bar restating run
+ *  too. For glass going on or off (JAN-1129), which changes the sheet without
+ *  changing the scheme. */
+void restyle();
+
 /** The shared file's follower, created on first use. Null only before there is
  *  a QApplication.
  *

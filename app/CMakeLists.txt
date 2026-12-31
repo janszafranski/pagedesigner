@@ -76,6 +76,8 @@ set(APP_SOURCES
     src/app/Flat.h
     src/app/Fonts.cpp
     src/app/Fonts.h
+    src/app/Glass.cpp
+    src/app/Glass.h
     src/app/Migrate.cpp
     src/app/Migrate.h
     src/app/Options.cpp
@@ -613,7 +615,7 @@ endif()
 qt_add_resources(pagedesigner-core "style"
     PREFIX "/"
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
-    FILES app.qss)
+    FILES app.qss glass.qss)
 
 qt_add_executable(pagedesigner src/main.cpp)
 target_link_libraries(pagedesigner PRIVATE pagedesigner-core)
