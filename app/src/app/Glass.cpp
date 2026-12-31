@@ -374,7 +374,7 @@ void BackdropWatch::setFinish(const BlurFinish &finish)
                       && finish.vibrancy == m_finish.vibrancy;
     m_finish = finish;
     if (!same)
-        apply(m_generation, m_cells, m_source);
+        apply(m_generation, m_cells, m_from);
 }
 
 void BackdropWatch::reload()
@@ -429,13 +429,15 @@ void BackdropWatch::apply(quint64 generation, const QList<QColor> &cells, const 
     if (generation != m_generation)
         return; // a newer wallpaper is on its way
     m_cells = cells;
+    m_from = source;
     m_source = cells.isEmpty() || m_finish.known
                    ? source
                    : source + QStringLiteral(" (the desktop did not say how it finishes its frost)");
     setBackdrop(backdrop(m_cells, m_finish));
     if (qEnvironmentVariableIsSet("PAGEDESIGNER_GLASS"))
-        fprintf(stderr, "glass: backdrop — %s%s\n", qPrintable(m_source),
-                m_cells.isEmpty() || !m_finish.known ? ", so the worst case: white and black" : "");
+        fprintf(stderr, "glass: backdrop — %s%s; the sheet is %d%% solid\n", qPrintable(m_source),
+                m_cells.isEmpty() || !m_finish.known ? ", so the worst case: white and black" : "",
+                qRound(sheetColour().alphaF() * 100));
     Q_EMIT changed();
 }
 

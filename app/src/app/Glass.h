@@ -209,7 +209,8 @@ private:
     QTimer *m_debounce;
     BlurFinish m_finish;
     QList<QColor> m_cells;
-    QString m_source;
+    QString m_from;   // where the cells came from
+    QString m_source; // the same, with what the backdrop is missing
     quint64 m_generation = 0;
 };
 

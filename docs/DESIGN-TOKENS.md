@@ -650,7 +650,10 @@ window, aiming at 4.6 so rounding in the desktop's blending cannot take it under
 - **When it cannot find out** — another shell, no settings file, a wallpaper
   that will not load, a desktop that does not say how it finishes the frost —
   the backdrop is the worst there is, pure white and pure black. That puts dark
-  glass at `0.79` and light glass at `0.49`, with today's text.
+  glass at `0.79` and light glass at `0.49` with this table's text. The text
+  follows the live desktop scheme (§3.4), and the floor is worked out from the
+  text actually in use: on Jan's scheme dark text is a little less bright, and
+  the worst case for dark glass is `0.82`.
 - **When the wallpaper changes** the settings file changes, the app sees it (and
   a change to the picture itself, and the desktop re-reading its settings) and
   works the solidity out again.
