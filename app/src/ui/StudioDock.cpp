@@ -2,6 +2,7 @@
 
 #include "IconLoader.h"
 #include "app/Build.h"
+#include "app/Glass.h"
 #include "Tokens.h"
 #include "UiSpec.h"
 
@@ -14,6 +15,7 @@
 #include <QMainWindow>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPair>
 #include <QPen>
 #include <QResizeEvent>
@@ -388,6 +390,16 @@ void PanelBanner::paintEvent(QPaintEvent *)
     QPainter p(this);
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     const QRect r = rect();
+    if (App::Glass::paints(this)) {
+        // On glass the banner tops a rounded card (§3.11): its own top corners
+        // follow the card's, inside the card's 1px rim, rather than poking out
+        // of them square (JAN-1130).
+        const qreal radius = App::Glass::kCardRadius - 1;
+        QPainterPath round;
+        round.addRoundedRect(QRectF(r).adjusted(0, 0, 0, radius), radius, radius);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setClipPath(round);
+    }
 
     if (m_collapsed) {
         // The art's top row is all background: the lettering starts below it.

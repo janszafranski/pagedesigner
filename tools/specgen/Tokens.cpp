@@ -164,7 +164,11 @@ json::Value buildTokens(const md::Doc& doc, Lint& lint)
 
     // §3.11 glass: a tint and a solidity per region and theme. Kept out of
     // `colour` on purpose -- the app reads every entry there into its colour
-    // table, and until a stage reads glass nothing may change what it paints.
+    // table and the palette, and glass is a layer only the see-through main
+    // window wears (`Tokens::glassColour`). Columns: token, light tint, light
+    // solidity, dark tint, dark solidity, region. A tint is a colour token or a
+    // `#rrggbb` literal: Jan chose the glass by eye from photographs (JAN-1134),
+    // and its sheet is the wallpaper's purple, which is on no ramp here.
     {
         const char* where = "tokens \xC2\xA7" "3.11";
         const md::Table& t = doc.table("3.11");
@@ -177,19 +181,19 @@ json::Value buildTokens(const md::Doc& doc, Lint& lint)
             if (token.rfind("--glass-", 0) != 0)
                 lint.fail(where, token + ": a glass token is named --glass-<region>");
             if (!seen.insert(token).second) lint.fail(where, token + " is listed twice");
-            const std::string tint = firstCode(t.cell(row, 1));
-            if (tint == "--page")
-                lint.fail(where, token + ": the page is paper in both modes and is never a "
-                                         "glass tint (\xC2\xA7" "1 rule 2)");
             for (int theme = 0; theme < 2; ++theme) {
                 const auto& src = theme == 0 ? light : dark;
                 const char* key = theme == 0 ? "light" : "dark";
+                const std::string tint = firstCode(t.cell(row, theme == 0 ? 1 : 3));
+                if (tint == "--page")
+                    lint.fail(where, token + ": the page is paper in both modes and is never a "
+                                             "glass tint (\xC2\xA7" "1 rule 2)");
                 const std::string resolved = resolve(src, tint);
-                if (tint.rfind("--", 0) != 0 || !parseHex(resolved).ok)
+                if (!parseHex(resolved).ok)
                     lint.fail(where, token + ": the tint " + tint + " does not resolve to a "
                                                                     "colour in the " + key
                                          + " theme");
-                const std::string stated = stripCode(t.cell(row, theme == 0 ? 2 : 3));
+                const std::string stated = stripCode(t.cell(row, theme == 0 ? 2 : 4));
                 double solidity = -1;
                 try {
                     std::size_t used = 0;
@@ -204,7 +208,7 @@ json::Value buildTokens(const md::Doc& doc, Lint& lint)
                 v.set("tint", json::Value::string(tint));
                 v.set("resolved", json::strOrNull(resolved));
                 v.set("solidity", json::Value::number(solidity));
-                v.set("region", json::strOrNull(dashToEmpty(stripCode(t.cell(row, 4)))));
+                v.set("region", json::strOrNull(dashToEmpty(stripCode(t.cell(row, 5)))));
                 byTheme[theme].set(token, std::move(v));
             }
         }

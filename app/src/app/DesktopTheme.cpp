@@ -602,7 +602,14 @@ void stateBar(QMenuBar *bar)
     const int rung = Flat::barRung(pal);
     const QColor body = Flat::tone(pal, rung);
     const QColor hover = Flat::tone(pal, rung + 1);
-    const QString ink = pal.color(QPalette::WindowText).name();
+    QString ink = pal.color(QPalette::WindowText).name();
+    // Glass (JAN-1130): the main window's bar sits on the window's one sheet
+    // with nothing of its own, in §3.11's glass text. Its seam stays solid.
+    QString fill = body.name();
+    if (Tokens::glass() && bar->window()->objectName() == QLatin1String("MainWindow")) {
+        fill = QStringLiteral("transparent");
+        ink = Tokens::glassColour(QStringLiteral("glass-text")).name();
+    }
 
     // This sheet is on the widget, so it beats `app/app.qss` for every property
     // it names — which means it has to name all of them. JAN-461: `border:none`
@@ -642,7 +649,7 @@ void stateBar(QMenuBar *bar)
                        "border:none;border-radius:%6px;padding:%7px %8px;}"
                        "QMenuBar QToolButton:hover,"
                        "QMenuBar QToolButton:pressed{background:%9;}")
-            .arg(body.name(), ink)
+            .arg(fill, ink)
             .arg(seam)
             .arg(Flat::seamColour(pal).name())
             .arg(Flat::RadiusFlush)
@@ -1429,6 +1436,11 @@ void restyle()
         qWarning("%s", qPrintable(error));
     qApp->setStyleSheet(qss);
     applyChromeFont();
+    for (QWidget *w : QApplication::allWidgets()) {
+        auto *bar = qobject_cast<QMenuBar *>(w);
+        if (bar && bar->property(kGuardedBar).toBool())
+            stateBar(bar);
+    }
 }
 
 void install()

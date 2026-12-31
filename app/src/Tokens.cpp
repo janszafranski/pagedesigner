@@ -23,6 +23,15 @@ QHash<QString, QColor> g_dark;
 /** Jan's live desktop scheme, over the top of both. See `setOverrides`. */
 QHash<QString, QColor> g_override;
 QHash<QString, int> g_metrics;
+/** §3.11's glass table, per theme: the tint as written (a token name or a
+ *  `#rrggbb` literal) and its solidity. Never in g_light / g_dark: glass is a
+ *  layer only the see-through main window wears. */
+struct GlassEntry {
+    QString tint;
+    double solidity = 1;
+};
+QHash<QString, GlassEntry> g_glassLight;
+QHash<QString, GlassEntry> g_glassDark;
 Theme g_theme = Theme::Light;
 double g_scale = 1.0;
 bool g_loaded = false;
@@ -160,6 +169,20 @@ bool load(QString *error)
     readColours(colours.value(QStringLiteral("light")).toObject(), &g_light);
     readColours(colours.value(QStringLiteral("dark")).toObject(), &g_dark);
 
+    const QJsonObject glassTable = root.value(QStringLiteral("glass")).toObject();
+    for (int t = 0; t < 2; ++t) {
+        QHash<QString, GlassEntry> &into = t == 0 ? g_glassLight : g_glassDark;
+        into.clear();
+        const QJsonObject rows =
+            glassTable.value(t == 0 ? QStringLiteral("light") : QStringLiteral("dark")).toObject();
+        for (auto it = rows.constBegin(); it != rows.constEnd(); ++it) {
+            const QJsonObject row = it.value().toObject();
+            into.insert(strip(it.key()),
+                        {row.value(QStringLiteral("tint")).toString(),
+                         row.value(QStringLiteral("solidity")).toDouble(1)});
+        }
+    }
+
     g_metrics.clear();
     const QJsonObject metrics = root.value(QStringLiteral("metrics")).toObject();
     for (auto it = metrics.constBegin(); it != metrics.constEnd(); ++it)
@@ -239,6 +262,28 @@ QColor colour(const QString &name)
             return *fallback;
     }
     return {};
+}
+
+QColor glassColour(const QString &name)
+{
+    const QHash<QString, GlassEntry> &table = g_theme == Theme::Dark ? g_glassDark : g_glassLight;
+    const auto found = table.constFind(strip(name));
+    if (found == table.cend())
+        return {};
+    // A token tint goes through colour(), so it follows the live desktop scheme
+    // the way the solid surface does; a literal is Jan's chosen colour as is.
+    QColor c = found->tint.startsWith(QLatin1String("--")) ? colour(found->tint)
+                                                           : QColor(found->tint);
+    if (c.isValid())
+        c.setAlphaF(qBound(0.0, found->solidity, 1.0) * c.alphaF());
+    return c;
+}
+
+QStringList glassNames()
+{
+    QStringList out = g_glassLight.keys();
+    out.sort();
+    return out;
 }
 
 int px(const QString &name, int fallback)
@@ -369,9 +414,18 @@ QString resolve(QString qss, QStringList *unresolved, bool solidities)
                     out += m.captured(0);
                 }
             } else {
-                const QColor c = colour(name);
+                // In the glass layer `@glass-…` is §3.11's own colour, alpha and
+                // all; nowhere else does it resolve (app.qss is solid mode).
+                const QColor g = solidities ? glassColour(name) : QColor();
+                const QColor c = g.isValid() ? g : colour(name);
                 const QString solidity = m.captured(2);
-                if (c.isValid() && !solidity.isEmpty())
+                if (g.isValid())
+                    out += QStringLiteral("rgba(%1, %2, %3, %4)")
+                               .arg(g.red())
+                               .arg(g.green())
+                               .arg(g.blue())
+                               .arg(g.alpha());
+                else if (c.isValid() && !solidity.isEmpty())
                     out += QStringLiteral("rgba(%1, %2, %3, %4%)")
                                .arg(c.red())
                                .arg(c.green())

@@ -1,6 +1,7 @@
 #include "app/Glass.h"
 
 #include "app/Options.h"
+#include "../Tokens.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -9,6 +10,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPen>
 #include <QLocalSocket>
 #include <QTimer>
 #include <QWidget>
@@ -21,6 +25,7 @@ namespace App::Glass {
 namespace {
 
 bool g_photographing = false;
+bool g_assumeDesktop = false;
 bool g_painting = false;
 
 /** How long one question to the desktop may take. Hyprland answers in well
@@ -64,6 +69,7 @@ bool wanted()
 }
 
 void setPhotographing(bool photographing) { g_photographing = photographing; }
+void assumeDesktopForTests(bool assume) { g_assumeDesktop = assume; }
 bool photographing() { return g_photographing; }
 
 QString whyNotSeeThrough()
@@ -73,7 +79,7 @@ QString whyNotSeeThrough()
     if (g_photographing)
         return QStringLiteral("the window is being photographed");
     const QString platform = QGuiApplication::platformName();
-    if (platform != QLatin1String("wayland"))
+    if (platform != QLatin1String("wayland") && !g_assumeDesktop)
         return QStringLiteral("the %1 platform has no desktop to frost the window").arg(platform);
     return {};
 }
@@ -84,6 +90,30 @@ bool paints(const QWidget *widget)
 }
 
 void setPainting(bool painting) { g_painting = painting; }
+
+void paintSheet(QWidget *window)
+{
+    QPainter p(window);
+    p.setCompositionMode(QPainter::CompositionMode_Source);
+    p.fillRect(window->rect(), Tokens::glassColour(QStringLiteral("glass-sheet")));
+    p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+
+    const QColor edge = Tokens::glassColour(QStringLiteral("glass-edge"));
+    if (!edge.isValid() || edge.alpha() == 0)
+        return;
+    QColor quarter = edge, bottom = edge;
+    quarter.setAlphaF(edge.alphaF() * kRimFadeQuarter);
+    bottom.setAlphaF(edge.alphaF() * kRimFadeBottom);
+    QLinearGradient fade(0, 0, 0, window->height());
+    fade.setColorAt(0.0, edge);
+    fade.setColorAt(0.25, quarter);
+    fade.setColorAt(1.0, bottom);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(QBrush(fade), kRimWidth));
+    p.setBrush(Qt::NoBrush);
+    p.drawRoundedRect(QRectF(window->rect()).adjusted(1.0, 1.0, -1.0, -1.0), kRimRadius,
+                      kRimRadius);
+}
 
 QString hyprlandSocketDir()
 {

@@ -1,55 +1,144 @@
-/* The glass layer (JAN-1129, Stage 2 of JAN-1123).
+/* The glass layer (JAN-1129 made the window see-through; JAN-1130 dresses it).
  *
  * Appended to app.qss only while the main window is see-through *and* the
  * desktop is frosting it (`app/src/app/Glass.h`). With glass off, or on a
  * desktop that is not frosting the window, this file is not in the sheet at all
  * and the window is today's solid look.
  *
- * `@token/NN` is the token's own colour at NN% solid. Every tint is the solid
- * surface the region already wears, which is §3.11's rule; the solidities are
- * §3.11's starting values (62 for the chrome, 78 for the desk, which
- * CanvasView paints itself). Stage 3 replaces this interim layer with each
- * region's own `--glass-*` token, the fields and the line under the icon bar.
+ * The look is the one Jan chose from photographs (JAN-1134), built the way
+ * docs/DESIGN-TOKENS.md §3.11 describes it: `MainWindow` paints one sheet over
+ * the whole window (`App::Glass::paintSheet`), and everything here is either
+ * transparent over that sheet — the menu bar, the icon bars, the Tools rail,
+ * the hint line, the status bar, the cap round the rulers — or one more layer
+ * painted over it: a Studio panel's card, its tabs, a field on the card. The
+ * rulers and the desk round the page paint themselves (`Ruler.cpp`,
+ * `CanvasView.cpp`). `@glass-…` is §3.11's colour with its solidity as alpha.
+ *
+ * **No line under the horizontal icon bar.** Nothing here draws one: the bar,
+ * the cap under it and the ruler are all the sheet. `tst_glass` fails if one
+ * comes back. The seam under the menu bar is drawn by the bar's own sheet
+ * (`DesktopTheme::stateBar`) and stays solid.
  *
  * **Every selector is anchored in the docked main window**, never a bare type.
  * The app's sheet is application-wide, so a bare `QDialog` or `#floatingPanel`
  * here would reach the Startup Assistant, the torn-off Studio panels, the
- * flyouts and every dialog — which is exactly how the Stage 0 trial left the
- * Startup Assistant see-through over the page. Those all keep app.qss's solid
- * surfaces: anything that floats over the page stays solid. */
+ * flyouts and every dialog. Those all keep app.qss's solid surfaces: anything
+ * that floats over the page stays solid. */
 
 QMainWindow#MainWindow {
     background: transparent;
 }
 
 QMainWindow#MainWindow::separator {
-    background: @surface-toolbar/62;
+    background: transparent;
 }
 
-QMainWindow#MainWindow > QToolBar {
-    background: @surface-toolbar/62;
+/* ------------------------------------------------ the bars, on the sheet */
+
+QMainWindow#MainWindow > QToolBar,
+QMainWindow#MainWindow > QToolBar QLabel#hintBar,
+QMainWindow#MainWindow > QToolBar > QAbstractItemView,
+QMainWindow#MainWindow > QStatusBar,
+QMainWindow#MainWindow #canvasArea,
+QMainWindow#MainWindow #pageNotesRow {
+    background: transparent;
+    border-color: transparent;
 }
 
-QMainWindow#MainWindow > QToolBar QLabel#hintBar {
-    background: @surface-toolbar/62;
+/* Text on the bars is §3.11's glass text: on light glass today's text measured
+ * 4.0 and 3.1 to 1, so there both are black. */
+QMainWindow#MainWindow > QToolBar QWidget,
+QMainWindow#MainWindow > QStatusBar QWidget,
+QMainWindow#MainWindow #pageNotesRow QLabel {
+    color: @glass-text;
 }
 
-QMainWindow#MainWindow > QStatusBar {
-    background: @surface-chrome/62;
+QMainWindow#MainWindow > QToolBar QLabel#hintBar,
+QMainWindow#MainWindow > QStatusBar,
+QMainWindow#MainWindow > QStatusBar QLabel {
+    color: @glass-text-muted;
 }
 
-QMainWindow#MainWindow #canvasArea {
-    background: @surface-toolbar/62;
+QMainWindow#MainWindow > QToolBar QWidget:disabled,
+QMainWindow#MainWindow > QStatusBar QWidget:disabled {
+    color: @glass-text-faint;
 }
+
+/* The checked and pressed tool button keeps app.qss's own ink: it sits on the
+ * solid `--surface-active` plate, not on glass. */
+QMainWindow#MainWindow > QToolBar QToolButton:pressed,
+QMainWindow#MainWindow > QToolBar QToolButton:checked {
+    color: @text-on-active;
+}
+
+/* ------------------------------------------- the Studio panels: cards */
 
 QMainWindow#MainWindow > QDockWidget > #dockGroup {
-    background: @surface-panel/62;
+    background: @glass-panel;
+    border: 1px solid @glass-panel-rim;
+    border-radius: 10px;
+    margin: 5px;
 }
 
-QMainWindow#MainWindow > QDockWidget QScrollArea {
-    background: @surface-panel/62;
+QMainWindow#MainWindow > QDockWidget QWidget[studioTitle="true"] {
+    background: transparent;
+    border-bottom-color: transparent;
 }
 
+QMainWindow#MainWindow > QDockWidget StudioTabs,
+QMainWindow#MainWindow > QDockWidget QTabBar[studioTabs="true"],
+QMainWindow#MainWindow > QDockWidget QTabWidget::pane,
+QMainWindow#MainWindow > QDockWidget QScrollArea,
+QMainWindow#MainWindow > QDockWidget QScrollArea > QWidget,
+QMainWindow#MainWindow > QDockWidget QScrollArea > QWidget > QWidget,
 QMainWindow#MainWindow > QDockWidget QScrollArea[studioPanel="true"] > #qt_scrollarea_viewport > QWidget {
-    background: @surface-chrome/62;
+    background: transparent;
+    border-top-color: transparent;
+}
+
+QMainWindow#MainWindow > QDockWidget QTabBar[studioTabs="true"]::tab {
+    background: @glass-tab;
+    border: 1px solid @glass-tab-border;
+}
+
+QMainWindow#MainWindow > QDockWidget QTabBar[studioTabs="true"]::tab:selected {
+    background: @glass-tab-selected;
+}
+
+/* The corner where a panel's two scroll bars would meet: transparent, or it is
+ * a solid square on the card. */
+QMainWindow#MainWindow > QDockWidget QAbstractScrollArea::corner {
+    background: transparent;
+}
+
+/* Fields and lists on a card: one more layer over it. */
+QMainWindow#MainWindow > QDockWidget QAbstractItemView,
+QMainWindow#MainWindow > QDockWidget QLineEdit,
+QMainWindow#MainWindow > QDockWidget QAbstractSpinBox,
+QMainWindow#MainWindow > QDockWidget QComboBox,
+QMainWindow#MainWindow > QDockWidget QPlainTextEdit,
+QMainWindow#MainWindow > QDockWidget QTextEdit {
+    background: @glass-field;
+}
+
+/* A field that is switched off has no box in solid mode either (app.qss), so
+ * it has none on the card. */
+QMainWindow#MainWindow > QDockWidget QLineEdit:disabled,
+QMainWindow#MainWindow > QDockWidget QAbstractSpinBox:disabled,
+QMainWindow#MainWindow > QDockWidget QComboBox:disabled,
+QMainWindow#MainWindow > QDockWidget QPlainTextEdit:disabled {
+    background: transparent;
+}
+
+/* A combo's drop-down list is a pop-up over the page, not a field on a card:
+ * it stays solid, as app.qss has it. Without this the field rule above,
+ * which reaches it through the combo, would make it see-through. */
+QMainWindow#MainWindow QComboBox QAbstractItemView {
+    background: @surface-raised;
+    color: @text;
+}
+
+/* Dimmed text on glass has its own colour: `--text-faint` nearly vanished. */
+QMainWindow#MainWindow > QDockWidget QWidget:disabled {
+    color: @glass-text-faint;
 }

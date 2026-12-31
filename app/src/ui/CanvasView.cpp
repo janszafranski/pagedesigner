@@ -3481,14 +3481,14 @@ void CanvasView::paintEvent(QPaintEvent *event)
     // background is solid, and over a scroll the strip Qt exposes would
     // otherwise build up layer on layer (the Stage 0 trial's smear, JAN-1124).
     // The page and everything on it is painted over this as before — solid.
-    QColor desk = token("pasteboard", QColor("#8e959d"));
+    // Its glass is §3.11's `--glass-desk`, in place of the window's sheet: its
+    // own tint, more solid than the chrome, so the publication stays the subject.
     if (App::Glass::paints(viewport())) {
-        desk.setAlphaF(App::Glass::kDeskSolidityPercent / 100.0);
         p.setCompositionMode(QPainter::CompositionMode_Source);
-        p.fillRect(viewport()->rect(), desk);
+        p.fillRect(viewport()->rect(), Tokens::glassColour(QStringLiteral("glass-desk")));
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
     } else {
-        p.fillRect(viewport()->rect(), desk);
+        p.fillRect(viewport()->rect(), token("pasteboard", QColor("#8e959d")));
     }
 
     if (!m_publication)
