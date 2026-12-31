@@ -229,17 +229,22 @@ jobs:
             "-DZLIB_ROOT=$env:ZLIB_ROOT"
 
       - name: Build
-        run: cmake --build build
+        # -k 0: every MSVC error in one run, not the first one.
+        run: cmake --build build -- -k 0
 
+      # The same nine exclusions as the Linux gate (hints.yml, "Not covered"),
+      # each machine-bound for the reason given there: no Serif corpus, no
+      # darkly6.so, Jan's install tree, the collection's working tree, and the
+      # byte-exact PDFs.
       - name: Tests, glass off
         shell: pwsh
-        run: ctest --test-dir build --output-on-failure --no-tests=error
+        run: ctest --test-dir build --output-on-failure --no-tests=error -E '^(tst_ppp|tst_ppack|tst_theme|install-destinations|resolver-not-forked|guides-lint|guides-portable|guides-populated)$'
 
       - name: Tests, glass on (PAGEDESIGNER_GLASS=1)
         shell: pwsh
         env:
           PAGEDESIGNER_GLASS: '1'
-        run: ctest --test-dir build --output-on-failure --no-tests=error
+        run: ctest --test-dir build --output-on-failure --no-tests=error -E '^(tst_ppp|tst_ppack|tst_theme|install-destinations|resolver-not-forked|guides-lint|guides-portable|guides-populated)$'
 
       # What the runner's own Windows desktop answers when a see-through window
       # asks for Mica: the build, Transparency effects, and the two HRESULTs
