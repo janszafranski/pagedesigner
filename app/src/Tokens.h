@@ -94,4 +94,12 @@ void setGlass(bool glass);
 bool glass();
 QString glassSheet(QString *error = nullptr);
 
+/** A §3.11 glass layer (`glass-sheet`, `--glass-desk`, …) in the current
+ *  theme: its tint with the solidity as alpha. A token tint follows the live
+ *  scheme like `colour()`. Invalid for a name the table does not have. Kept
+ *  apart from `colour()`: nothing but the glass window reads these
+ *  (JAN-1130). */
+QColor glassColour(const QString &name);
+QStringList glassNames();
+
 } // namespace Tokens

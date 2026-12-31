@@ -15,10 +15,13 @@
 
 #include "Tokens.h"
 #include "UiSpec.h"
+#include "app/DesktopTheme.h"
 #include "app/Glass.h"
 #include "app/Options.h"
+#include "asset/Templates.h"
 #include "ui/CanvasView.h"
 #include "ui/MainWindow.h"
+#include "ui/Ruler.h"
 
 #include <QApplication>
 #include <QDir>
@@ -31,6 +34,10 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QMenuBar>
+#include <QStatusBar>
+#include <QToolBar>
+#include <QtMath>
 
 #include <memory>
 
@@ -174,6 +181,14 @@ private slots:
     void theDeskIsSolidWithGlassOff();
     void theDeskReplacesWhatIsUnderItWithGlassOn();
 
+    // --- the glass window itself (JAN-1130), built against a fake desktop
+    void aGlassWindowIsOneSheet();
+    void thereIsNoLineUnderTheIconBar_data();
+    void thereIsNoLineUnderTheIconBar();
+    void solidModeHasNoLineUnderTheIconBarEither();
+    void thePageStaysSolidPaperOnGlass();
+    void glassOffPaintsTheWindowAsBefore();
+
     // --- asking the desktop
     void theDesktopsAnswersAreRead_data();
     void theDesktopsAnswersAreRead();
@@ -210,11 +225,15 @@ void TestGlass::init()
 
 void TestGlass::cleanup()
 {
+    App::Glass::assumeDesktopForTests(false);
     App::Glass::setPainting(false);
     App::Glass::setPhotographing(false);
     Tokens::setGlass(false);
     qunsetenv("PAGEDESIGNER_GLASS");
     App::setPreferences(App::Preferences());
+    // A glass window restyles the application; put the solid sheet back for
+    // the next case.
+    DesktopTheme::restyle();
 }
 
 // ------------------------------------------------------------------ setting
@@ -354,14 +373,16 @@ void TestGlass::theGlassLayerResolvesEveryToken()
     const QString layer = Tokens::glassSheet(&error);
     QVERIFY2(error.isEmpty(), qPrintable(error));
     QVERIFY2(!layer.contains(QLatin1Char('@')), qPrintable(layer));
-    // Every tint is a solid surface at the interim solidity, read from the
-    // spec's own colours.
-    const QColor toolbar = Tokens::colour(QStringLiteral("surface-toolbar"));
-    QVERIFY(layer.contains(QStringLiteral("rgba(%1, %2, %3, %4%)")
-                               .arg(toolbar.red())
-                               .arg(toolbar.green())
-                               .arg(toolbar.blue())
-                               .arg(App::Glass::kChromeSolidityPercent)));
+    // Every `@glass-…` is §3.11's own colour with its solidity as alpha: the
+    // panel's card, for one.
+    const QColor card = Tokens::glassColour(QStringLiteral("glass-panel"));
+    QVERIFY(card.isValid() && card.alpha() < 255);
+    QVERIFY2(layer.contains(QStringLiteral("rgba(%1, %2, %3, %4)")
+                                .arg(card.red())
+                                .arg(card.green())
+                                .arg(card.blue())
+                                .arg(card.alpha())),
+             qPrintable(layer));
 }
 
 void TestGlass::theGlassLayerReachesNothingThatFloats()
@@ -382,7 +403,7 @@ void TestGlass::theGlassLayerReachesNothingThatFloats()
         QStringLiteral("QDialog"),       QStringLiteral("QMenu"),
         QStringLiteral("QToolTip"),      QStringLiteral("ToolFlyout"),
         QStringLiteral("floatingPanel"), QStringLiteral("floatTitle"),
-        QStringLiteral("StartupAssistant"), QStringLiteral("QComboBox"),
+        QStringLiteral("StartupAssistant"),
     };
     for (QString selector : selectors) {
         selector = selector.simplified();
@@ -393,6 +414,19 @@ void TestGlass::theGlassLayerReachesNothingThatFloats()
         for (const QString &f : floating)
             QVERIFY2(!selector.contains(f), qPrintable(selector + " reaches " + f));
     }
+    // A combo box on a panel is a field and wears glass, and its drop-down
+    // list — a pop-up, reached through the combo — is put back to solid by a
+    // later rule of the same weight.
+    const QString raised = Tokens::colour(QStringLiteral("surface-raised")).name(QColor::HexRgb);
+    const QString full = Tokens::glassSheet(&error);
+    const qsizetype field = full.indexOf(QStringLiteral("QMainWindow#MainWindow > QDockWidget QAbstractItemView"));
+    const QRegularExpressionMatch popup =
+        QRegularExpression(QStringLiteral("QMainWindow#MainWindow QComboBox QAbstractItemView\\s*\\{[^}]*background:\\s*")
+                           + QRegularExpression::escape(raised))
+            .match(full);
+    QVERIFY2(field >= 0 && popup.hasMatch() && popup.capturedStart() > field,
+             "a combo's drop-down list on a glass panel is not put back to solid");
+
     // And the floating panel's own rule in app.qss is solid, so the Startup
     // Assistant and a torn-off group sit on a solid surface.
     Tokens::setGlass(true);
@@ -442,8 +476,9 @@ void TestGlass::theDeskReplacesWhatIsUnderItWithGlassOn()
     canvas.resize(400, 300);
     App::Glass::setPainting(true);
     const QColor first = deskOverRed(canvas.viewport());
-    const QColor want = Tokens::colour(QStringLiteral("pasteboard"));
-    QVERIFY(qAbs(first.alpha() - qRound(255 * App::Glass::kDeskSolidityPercent / 100.0)) <= 1);
+    const QColor want = Tokens::glassColour(QStringLiteral("glass-desk"));
+    QVERIFY(want.isValid() && want.alpha() < 255);
+    QVERIFY(qAbs(first.alpha() - want.alpha()) <= 1);
     QVERIFY2(qAbs(first.red() - want.red()) <= 2 && qAbs(first.green() - want.green()) <= 2
                  && qAbs(first.blue() - want.blue()) <= 2,
              qPrintable(first.name(QColor::HexArgb) + " is not " + want.name()));
@@ -453,6 +488,292 @@ void TestGlass::theDeskReplacesWhatIsUnderItWithGlassOn()
     canvas.viewport()->render(&image, QPoint(), QRegion(), QWidget::DrawChildren);
     canvas.viewport()->render(&image, QPoint(), QRegion(), QWidget::DrawChildren);
     QCOMPARE(image.pixelColor(image.width() / 2, image.height() / 2), first);
+}
+
+// ------------------------------------------------------- the glass window
+
+namespace {
+
+/** A real `MainWindow` wearing glass, offscreen: the offscreen platform is
+ *  taken for a desktop (`assumeDesktopForTests`) and a fake Hyprland says it
+ *  frosts the window. Everything after that is the app's own path — the window
+ *  made see-through in its constructor, FrostWatch asking, `applyGlass`. */
+class GlassWindow
+{
+public:
+    explicit GlassWindow(Tokens::Theme theme)
+        : m_xdg("XDG_RUNTIME_DIR", m_runtime.path().toUtf8()),
+          m_sig("HYPRLAND_INSTANCE_SIGNATURE", "test-signature"),
+          m_on("PAGEDESIGNER_GLASS", "1"),
+          m_desktop(m_runtime.path()),
+          m_was(Tokens::theme())
+    {
+        Tokens::setTheme(theme);
+        App::Glass::assumeDesktopForTests(true);
+        window = std::make_unique<MainWindow>();
+        window->resize(1600, 1000);
+        window->show();
+    }
+    ~GlassWindow()
+    {
+        window.reset();
+        App::Glass::assumeDesktopForTests(false);
+        Tokens::setTheme(m_was);
+    }
+    bool ready() const { return m_desktop.listening(); }
+
+    /** The whole window as Qt composes it, on a clear ground: what the desktop
+     *  is handed to frost behind. */
+    QImage picture() const
+    {
+        QCoreApplication::processEvents();
+        QImage image(window->size(), QImage::Format_ARGB32);
+        image.fill(Qt::transparent);
+        window->render(&image, QPoint(), QRegion(), QWidget::DrawWindowBackground | QWidget::DrawChildren);
+        return image;
+    }
+
+    std::unique_ptr<MainWindow> window;
+
+private:
+    QTemporaryDir m_runtime;
+    EnvGuard m_xdg;
+    EnvGuard m_sig;
+    EnvGuard m_on;
+    FakeDesktop m_desktop;
+    Tokens::Theme m_was;
+};
+
+/** The same colour to within the rounding of one composition. */
+bool same(const QColor &a, const QColor &b)
+{
+    return qAbs(a.alpha() - b.alpha()) <= 2 && qAbs(a.red() - b.red()) <= 2
+           && qAbs(a.green() - b.green()) <= 2 && qAbs(a.blue() - b.blue()) <= 2;
+}
+
+QString argb(const QColor &c) { return c.name(QColor::HexArgb); }
+
+/** The lowest edge of the horizontal icon bars along the top of @a w, in
+ *  window coordinates, and the horizontal ruler. */
+int iconBarsBottom(MainWindow *w)
+{
+    int bottom = -1;
+    for (QToolBar *bar : w->findChildren<QToolBar *>()) {
+        if (bar->parentWidget() != w || !bar->isVisible() || bar->orientation() != Qt::Horizontal
+            || w->toolBarArea(bar) != Qt::TopToolBarArea)
+            continue;
+        bottom = qMax(bottom, bar->geometry().bottom());
+    }
+    return bottom;
+}
+
+/** Whether column @a x of the window is over the page, where the ruler shades
+ *  the page's own extent in solid `--surface-raised` on purpose (Ruler.cpp). */
+bool overThePage(MainWindow *w, int x)
+{
+    CanvasView *c = w->canvas();
+    if (!c->publication())
+        return false;
+    const QRectF page = c->toViewport(c->pageRect());
+    const int at = x - c->viewport()->mapTo(w, QPoint(0, 0)).x();
+    return at >= qFloor(page.left()) - 1 && at <= qCeil(page.right()) + 1;
+}
+
+Ruler *horizontalRuler(MainWindow *w)
+{
+    for (Ruler *r : w->findChildren<Ruler *>()) {
+        if (r->isVisible() && r->width() > r->height())
+            return r;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+void TestGlass::aGlassWindowIsOneSheet()
+{
+    // §3.11: the window is one sheet in `--glass-sheet`, and the menu bar, the
+    // icon bars, the rulers and the status bar paint nothing of their own over
+    // it. So a point on each is the sheet, and see-through.
+    GlassWindow g(Tokens::Theme::Dark);
+    QVERIFY(g.ready());
+    QTRY_VERIFY_WITH_TIMEOUT(g.window->glassActive(), 5000);
+    QVERIFY(Tokens::glass());
+    const QImage image = g.picture();
+    const QColor sheet = Tokens::glassColour(QStringLiteral("glass-sheet"));
+    QVERIFY(sheet.alpha() < 255);
+
+    MainWindow *w = g.window.get();
+    Ruler *ruler = horizontalRuler(w);
+    QVERIFY(ruler);
+    const QPoint rulerAt = ruler->mapTo(w, QPoint(2, 1));
+    const QPoint statusAt = w->statusBar()->mapTo(w, QPoint(w->statusBar()->width() / 2, 2));
+    const QPoint menuAt = w->menuBar()->mapTo(w, QPoint(w->menuBar()->width() - 300, 4));
+    for (const auto &[what, at] : {std::pair{"the ruler", rulerAt}, std::pair{"the status bar", statusAt},
+                                   std::pair{"the menu bar", menuAt}}) {
+        const QColor got = image.pixelColor(at);
+        QVERIFY2(same(got, sheet), qPrintable(QStringLiteral("%1 at %2,%3 is %4, the sheet is %5")
+                                                  .arg(QLatin1String(what))
+                                                  .arg(at.x())
+                                                  .arg(at.y())
+                                                  .arg(argb(got), argb(sheet))));
+    }
+    // The desk round the page is its own tint, more solid than the sheet.
+    const QWidget *vp = w->canvas()->viewport();
+    const QColor desk = image.pixelColor(vp->mapTo(w, QPoint(3, 3)));
+    QVERIFY2(same(desk, Tokens::glassColour(QStringLiteral("glass-desk"))), qPrintable(argb(desk)));
+    QVERIFY(desk.alpha() > sheet.alpha());
+}
+
+void TestGlass::thereIsNoLineUnderTheIconBar_data()
+{
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("light") << false;
+    QTest::newRow("dark") << true;
+}
+
+void TestGlass::thereIsNoLineUnderTheIconBar()
+{
+    // Jan: the line under the horizontal icon bar in the concept pictures must
+    // not exist (JAN-1123). With glass on, the bottom row of the icon bars, the
+    // cap below them and the top of the ruler are all the one sheet: every row
+    // from the last of the bar to the first of the ruler is the same colour.
+    // A border, a hairline, a cap or a shadow put back between them is a row
+    // that differs, and fails here.
+    QFETCH(bool, dark);
+    GlassWindow g(dark ? Tokens::Theme::Dark : Tokens::Theme::Light);
+    QVERIFY(g.ready());
+    QTRY_VERIFY_WITH_TIMEOUT(g.window->glassActive(), 5000);
+    MainWindow *w = g.window.get();
+    const QImage image = g.picture();
+    const QColor sheet = Tokens::glassColour(QStringLiteral("glass-sheet"));
+
+    const int barBottom = iconBarsBottom(w);
+    Ruler *ruler = horizontalRuler(w);
+    QVERIFY(barBottom > 0 && ruler);
+    const QRect rulerRect(ruler->mapTo(w, QPoint(0, 0)), ruler->size());
+    QVERIFY2(rulerRect.top() > barBottom, "the ruler is not below the icon bars");
+
+    // Columns across the ruler that no button on a bar covers, so what is
+    // measured is the bars' own surface and not an icon.
+    int columns = 0;
+    for (int x = rulerRect.left() + 4; x < rulerRect.right() - 4; x += 37) {
+        QWidget *above = w->childAt(x, barBottom);
+        if (above && !qobject_cast<QToolBar *>(above) && above != w)
+            continue;
+        ++columns;
+        // Down to the ruler's first two rows, except over the page, where they
+        // are the ruler's own solid page extent and the cap above is measured.
+        const int last = overThePage(w, x) ? rulerRect.top() - 1 : rulerRect.top() + 1;
+        for (int y = barBottom; y <= last; ++y) {
+            const QColor got = image.pixelColor(x, y);
+            QVERIFY2(same(got, sheet),
+                     qPrintable(QStringLiteral("a line under the icon bar: %1 at %2,%3 between the "
+                                               "bar (bottom row %4) and the ruler (top row %5); "
+                                               "the sheet is %6")
+                                    .arg(argb(got))
+                                    .arg(x)
+                                    .arg(y)
+                                    .arg(barBottom)
+                                    .arg(rulerRect.top())
+                                    .arg(argb(sheet))));
+        }
+    }
+    QVERIFY2(columns >= 5, "too few clear columns under the icon bar to measure");
+}
+
+void TestGlass::solidModeHasNoLineUnderTheIconBarEither()
+{
+    // The card asks: if solid mode has a line there today, report it rather
+    // than remove it. It has none — the cap and the ruler are the bars' own
+    // `--surface-toolbar` (app.qss, `#canvasArea`; Ruler.cpp) — and this holds
+    // that, so the report stays true.
+    MainWindow w;
+    w.resize(1600, 1000);
+    w.show();
+    QCoreApplication::processEvents();
+    QVERIFY(!w.glassActive());
+    QImage image(w.size(), QImage::Format_ARGB32);
+    image.fill(Qt::transparent);
+    w.render(&image, QPoint(), QRegion(), QWidget::DrawWindowBackground | QWidget::DrawChildren);
+    const int barBottom = iconBarsBottom(&w);
+    Ruler *ruler = horizontalRuler(&w);
+    QVERIFY(barBottom > 0 && ruler);
+    const QRect rulerRect(ruler->mapTo(&w, QPoint(0, 0)), ruler->size());
+    int columns = 0;
+    for (int x = rulerRect.left() + 4; x < rulerRect.right() - 4; x += 37) {
+        QWidget *above = w.childAt(x, barBottom);
+        if (above && !qobject_cast<QToolBar *>(above) && above != &w)
+            continue;
+        ++columns;
+        const QColor bar = image.pixelColor(x, barBottom);
+        const int last = overThePage(&w, x) ? rulerRect.top() - 1 : rulerRect.top() + 1;
+        for (int y = barBottom; y <= last; ++y)
+            QVERIFY2(same(image.pixelColor(x, y), bar),
+                     qPrintable(QStringLiteral("solid mode: %1 at %2,%3 under a bar of %4")
+                                    .arg(argb(image.pixelColor(x, y)))
+                                    .arg(x)
+                                    .arg(y)
+                                    .arg(argb(bar))));
+    }
+    QVERIFY(columns >= 5);
+}
+
+void TestGlass::thePageStaysSolidPaperOnGlass()
+{
+    // §1 rules 2 and 4: the page is solid white paper in both modes.
+    GlassWindow g(Tokens::Theme::Dark);
+    QVERIFY(g.ready());
+    QTRY_VERIFY_WITH_TIMEOUT(g.window->glassActive(), 5000);
+    MainWindow *w = g.window.get();
+    Doc::Publication *pub = Asset::createFromTemplate(QStringLiteral("poster-event"), QString(), w);
+    QVERIFY(pub);
+    w->adoptForScreenshot(pub);
+    CanvasView *canvas = w->canvas();
+    canvas->zoomToRect(canvas->pageRect());
+    QCoreApplication::processEvents();
+    const QImage image = g.picture();
+    // Nowhere on the page is glass.
+    const QRect page = canvas->toViewport(canvas->pageRect())
+                           .toAlignedRect()
+                           .intersected(canvas->viewport()->rect())
+                           .translated(canvas->viewport()->mapTo(w, QPoint(0, 0)));
+    QVERIFY2(!page.isEmpty(), "no page on the canvas");
+    int opaque = 0, seeThrough = 0;
+    for (int y = page.top() + 2; y < page.bottom() - 2; y += 7) {
+        for (int x = page.left() + 2; x < page.right() - 2; x += 7) {
+            const QColor c = image.pixelColor(x, y);
+            (c.alpha() == 255 ? opaque : seeThrough)++;
+        }
+    }
+    QVERIFY(opaque > 0);
+    QCOMPARE(seeThrough, 0);
+}
+
+void TestGlass::glassOffPaintsTheWindowAsBefore()
+{
+    // "With glass off, the app looks the same as before this stage": a window
+    // that is see-through but not wearing glass — the desktop is not frosting
+    // it — is painted solid all over, menu bar and status bar included.
+    QTemporaryDir runtime;
+    const EnvGuard xdg("XDG_RUNTIME_DIR", runtime.path().toUtf8());
+    const EnvGuard sig("HYPRLAND_INSTANCE_SIGNATURE", "test-signature");
+    const EnvGuard on("PAGEDESIGNER_GLASS", "1");
+    FakeDesktop desktop(runtime.path());
+    desktop.noBlur = true;
+    App::Glass::assumeDesktopForTests(true);
+    MainWindow w;
+    w.resize(1600, 1000);
+    w.show();
+    QVERIFY(w.testAttribute(Qt::WA_TranslucentBackground));
+    QTest::qWait(200);
+    QVERIFY(!w.glassActive());
+    QImage image(w.size(), QImage::Format_ARGB32);
+    image.fill(Qt::transparent);
+    w.render(&image, QPoint(), QRegion(), QWidget::DrawWindowBackground | QWidget::DrawChildren);
+    for (const QPoint at : {w.menuBar()->mapTo(&w, QPoint(w.menuBar()->width() - 300, 4)),
+                            w.statusBar()->mapTo(&w, QPoint(w.statusBar()->width() / 2, 2))})
+        QCOMPARE(image.pixelColor(at).alpha(), 255);
 }
 
 // ----------------------------------------------------------- the desktop

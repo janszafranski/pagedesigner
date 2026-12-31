@@ -141,16 +141,17 @@ void Ruler::paintEvent(QPaintEvent *)
     //
     // The page extent below keeps `--surface-raised` and is the one part of
     // this widget that is supposed to stand out.
-    QColor band = token("surface-toolbar", QColor("#eef1f4"));
     if (App::Glass::paints(this)) {
-        // Glass (JAN-1129): replace, not blend, for the same reason as the
-        // canvas's desk — a ruler repaints a strip at a time while scrolling.
-        band.setAlphaF(App::Glass::kChromeSolidityPercent / 100.0);
+        // Glass: the ruler is the window's one sheet, like the bars, so it and
+        // the icon bar above it are one tone with nothing between them
+        // (§3.11). It *replaces* what is under it with the sheet rather than
+        // painting nothing, because a ruler repaints a strip at a time while
+        // scrolling and must not build up layers (JAN-1129).
         p.setCompositionMode(QPainter::CompositionMode_Source);
-        p.fillRect(rect(), band);
+        p.fillRect(rect(), Tokens::glassColour(QStringLiteral("glass-sheet")));
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
     } else {
-        p.fillRect(rect(), band);
+        p.fillRect(rect(), token("surface-toolbar", QColor("#eef1f4")));
     }
 
     if (!m_canvas->publication())
@@ -183,8 +184,13 @@ void Ruler::paintEvent(QPaintEvent *)
     // Walk from the first minor tick at or before the left edge.
     double first = qFloor((from - origin) / minor) * minor + origin;
 
-    const QColor ink = token("text-muted", QColor("#5a646f"));
-    const QColor faint = token("text-faint", QColor("#8d97a1"));
+    // On glass the numerals stand on the sheet, so they are §3.11's glass text
+    // like the bars' (today's text-muted is 3.1 to 1 on light glass).
+    const bool glass = App::Glass::paints(this);
+    const QColor ink = glass ? Tokens::glassColour(QStringLiteral("glass-text-muted"))
+                             : token("text-muted", QColor("#5a646f"));
+    const QColor faint = glass ? Tokens::glassColour(QStringLiteral("glass-text-faint"))
+                               : token("text-faint", QColor("#8d97a1"));
     // `--type-xs`, which is what the token table has always said ruler numerals
     // are set in; this was a bare 8px, a third smaller than the smallest size
     // in the scale, and it is the text JAN-461 is hardest to read (the ruler is

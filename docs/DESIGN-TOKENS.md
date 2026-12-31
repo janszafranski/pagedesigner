@@ -16,9 +16,10 @@ truth; the JSON is a build output and is never hand-edited.
 > a spin box looks. Everything in §3.9 (press furniture) and §5.3 (regions) is
 > this application's own, because a press sheet is not a drawing.
 >
-> The glass table (§3.11) is written to be **taken across to GRAPHICartist
-> unchanged** — the same token names, the same solidities — and is this
-> application's alone until it is (JAN-1123, Stage 7).
+> The glass table (§3.11) is written so GRAPHICartist can take its token names
+> and its layers (JAN-1123, Stage 7). Its sheet and desk tints are Jan's
+> wallpaper, chosen by eye on this application, and are this application's alone
+> until GRAPHICartist chooses its own.
 
 ---
 
@@ -40,12 +41,16 @@ truth; the JSON is a build output and is never hand-edited.
      the darkest the scheme has, not a literal black. No bevels, no inner
      glows, no gradients, nothing see-through, and no control outlined at rest.
    - **Glass mode** makes the chrome see-through so the desktop frosts what is
-     behind the window (§3.11). It is the same flat tones at less than full
-     solidity, and nothing more: still no bevels, no inner glows, no
-     gradients, and no control outlined at rest. **The application never
-     paints frost of its own** — no blurred copy of the wallpaper, no noise, no
-     highlight band along an edge. The desktop does the frosting or there is
-     no glass (JAN-1124, Route A).
+     behind the window (§3.11). It is the look Jan chose by eye from real
+     photographs on 30 December 2026 (JAN-1134): the whole window is **one
+     tinted sheet**, the bars sit on it with nothing of their own, the Studio
+     panels are rounded **cards** on it with a light rim, and the window has a
+     light **rim** of its own that fades down its height. That rim is the one
+     highlight along an edge and the one gradient glass mode has; the cards'
+     rims are the one outline at rest. Still no bevels, no inner glows, and no
+     control outlined at rest. **The application never paints frost of its
+     own** — no blurred copy of the wallpaper and no grain or noise. The desktop
+     does the frosting or there is no glass (JAN-1124, Route A).
    - **The page is solid paper in both modes**, and so is everything that is
      part of the publication — pictures, guides, frames, the text on the page.
      See rule 4.
@@ -550,88 +555,108 @@ Glass mode (§1 rule 2) makes the window see-through and lets the desktop frost
 what is behind it. Jan chose that route on 30 December 2026 (JAN-1124, Route A),
 and it decides what a glass token can mean: the application does not paint frost
 and cannot ask for more of it in one place than another. All it can choose,
-region by region, is **a tint and how solid that tint is painted**.
+layer by layer, is **a tint and how solid that tint is painted**.
 
-- **Tint** is the colour a region is painted in glass mode. It is always the
-  surface that region already wears in solid mode, named as a token so it
-  resolves per theme and follows the live desktop scheme the same way (§3.4).
-  Glass mode is therefore the solid look with the desktop showing through it,
-  never a second palette.
+Jan then chose the look itself by eye, from real photographs of the window on
+his own desktop: **strong glass in both themes, no grain** (JAN-1134, 30
+December 2026). The numbers below are that choice, exactly as photographed. They
+were tuned by eye on purpose, and that is Jan's call, not an oversight: a floor
+computed from the readability rules would put light glass back near the
+"subtle" look he did not pick, so on light glass readability comes from darker
+text (the text rows below) rather than from more solidity.
+
+**How the window is built.** The window is one **sheet**, painted once in one
+tint (`--glass-sheet`). The menu bar, the icon bars, the Tools rail, the rulers,
+the hint line and the status bar paint nothing of their own over it, so all
+seven are one tint at one solidity and cannot drift apart. A Studio panel is a
+**card** painted *over* the sheet (`--glass-panel`), with a rim and a gap round
+it. A field or a list in a panel is one more layer painted over the card
+(`--glass-field`). The area round the page *replaces* the sheet with its own tint
+and solidity (`--glass-desk`).
+
+- **Tint** is the colour a layer is painted, per theme: a colour token, which
+  resolves per theme and follows the live desktop scheme (§3.4), or a literal.
+  The sheet and the desk are literals: they are the wallpaper's purple, taken
+  from Jan's wallpaper, and are on no ramp in this document. A layer painted over
+  another is white or black, lifting or sinking what is under it.
 - **Light** and **Dark** are the **solidity** in each theme: the fraction of the
-  tint that is painted, from `0` (nothing — all desktop) to `1` (fully solid —
-  today's look). A solidity is a fraction and not a percentage so that it can
-  be multiplied straight into an alpha.
+  tint that is painted, from `0` (nothing) to `1` (fully solid). A fraction and
+  not a percentage so it multiplies straight into an alpha. The two themes
+  differ: light glass is more solid than dark.
 
-| Token | Tint | Light | Dark | Region |
-| --- | --- | --- | --- | --- |
-| `--glass-menubar` | `--surface-chrome` | `0.62` | `0.62` | the menu bar |
-| `--glass-toolbar` | `--surface-toolbar` | `0.62` | `0.62` | the horizontal icon bars, the context toolbar included |
-| `--glass-tools` | `--surface-toolbar` | `0.62` | `0.62` | the Tools rail down the left edge |
-| `--glass-panel` | `--surface-panel` | `0.62` | `0.62` | Studio panel bodies |
-| `--glass-ruler` | `--surface-toolbar` | `0.62` | `0.62` | the horizontal and vertical rulers |
-| `--glass-hint` | `--surface-toolbar` | `0.62` | `0.62` | the hint line |
-| `--glass-status` | `--surface-chrome` | `0.62` | `0.62` | the status bar |
-| `--glass-field` | `--surface-field` | `0.80` | `0.80` | input boxes and lists inside a panel |
-| `--glass-desk` | `--pasteboard` | `0.78` | `0.78` | the area around the page |
-| `--glass-edge` | `--border-hard` | `1` | `1` | the window's own edge, a `--hairline` round it |
+| Token | Light tint | Light | Dark tint | Dark | Region |
+| --- | --- | --- | --- | --- | --- |
+| `--glass-sheet` | `#f6f0fa` | `0.45` | `#181320` | `0.25` | the one sheet under the whole window: the menu bar, the icon bars, the Tools rail, the rulers, the hint line and the status bar wear it and paint nothing of their own |
+| `--glass-desk` | `#9690a0` | `0.72` | `#0f0c14` | `0.56` | the area around the page, painted in place of the sheet |
+| `--glass-panel` | `#ffffff` | `0.28` | `#ffffff` | `0.06` | a Studio panel's card, painted over the sheet |
+| `--glass-panel-rim` | `#ffffff` | `0.71` | `#ffffff` | `0.24` | the card's 1px rim |
+| `--glass-tab` | `#ffffff` | `0.16` | `#ffffff` | `0.05` | a Studio panel tab at rest, over the card |
+| `--glass-tab-selected` | `#ffffff` | `0.43` | `#ffffff` | `0.13` | the open Studio panel tab |
+| `--glass-tab-border` | `#000000` | `0.16` | `#ffffff` | `0.11` | a Studio panel tab's 1px border |
+| `--glass-field` | `#ffffff` | `0.35` | `#000000` | `0.20` | input boxes and lists inside a panel, over the card |
+| `--glass-edge` | `#ffffff` | `0.71` | `#ffffff` | `0.35` | the window's rim, at the top of the window |
+| `--glass-text` | `#000000` | `1` | `--text` | `1` | text on the bars, the rail, the hint line and the status bar |
+| `--glass-text-muted` | `#000000` | `1` | `--text-muted` | `1` | secondary text on the same |
+| `--glass-text-faint` | `#565656` | `1` | `#6e6e6e` | `1` | dimmed text anywhere in the glass window |
 
-**These are starting values, not the floor.** 0.62 for the menu bar, the icon
-bars and the panels and 0.78 for the desk are what the trial ran on Jan's own
-wallpaper (JAN-1124). The rulers, the hint line and the status bar start where
-the bars beside them do. Stage 4 replaces every number here with a floor
-computed from the readability rules (§8) against the wallpaper actually behind
-the window, so none of them should be tuned by eye in the meantime.
+**The shapes that go with the table**, fixed numbers rather than metric tokens
+because the gap and the window rim are odd and §1 rule 6 keeps metric tokens
+even: a card has corner radius `10` and a gap of `5`px round it; the window rim
+is `1.5`px wide with corner radius `18`, full strength at the top, 55% of it a
+quarter of the way down and 35% of it at the bottom (`App::Glass` in
+`app/src/app/Glass.h`). No grain: Jan dropped it.
 
-**"Frosted more heavily" around the page means "more solid".** The plan asks for
-the desk to be frosted more heavily than the chrome, so that the publication
-stays the subject. Under Route A the desktop frosts the whole window by one
-amount and the application cannot ask for more of it in one place. What it
-*can* do is let less of the frosted desktop through, so the desk is the one
-region with a higher solidity than the chrome round it (`--glass-desk` 0.78
-against 0.62). Its tint is `--pasteboard`, so the page edge is read against the
-same tone it is read against today (§3.8).
+**Text on glass.** Measured on the no-grain photographs at their weakest spot,
+today's text on the light bars is 4.0 to 1 and secondary text 3.1 — under §8's
+4.5. Text there has to be `10,10,10` or darker to reach 4.5, and pure black
+reaches 4.9, so on light glass both are black: secondary text on a light bar
+cannot be a lighter shade than ordinary text. Dimmed text nearly vanished
+(`--text-faint` was 1.1 on a light panel and 1.3 on a dark one), so glass has its
+own: `#565656` gives about 2 to 1 on a light bar and 2.9 on a light panel, and
+`#6e6e6e` about 3.2 on a dark bar and 2.8 on a dark panel — about what solid mode
+has today. Dark bars and panels keep today's ordinary and secondary text (10.6
+and 8.0). These text rows are calculated, not yet photographed; Stage 3
+photographs them (JAN-1130). Solid mode keeps its own text colours.
 
-**A field is more solid than the panel it sits in.** `--glass-field` holds the
-text a person is editing, and the contents of an input box or a list have to stay
-crisp whatever the wallpaper is doing behind them. It is still glass, so a field
-on a panel reads as one more step of the same material rather than as a hole cut
-through it. 0.80 is a starting value like the rest and is above the 74% the plan
-calculates main labels need on dark glass in the worst case.
+**"Frosted more heavily" around the page means "more solid".** Under Route A the
+desktop frosts the whole window by one amount. What the application *can* do is
+let less of the frosted desktop through, so the desk is more solid than the
+sheet the chrome wears (light `0.72` against `0.45`, dark `0.56` against `0.25`),
+and the publication stays the subject.
+
+**A field is more solid than the panel it sits in**: it is one more layer over
+the card, so it is the card's lift and then some, in the colour that keeps its
+contents crisp — white on light glass, black on dark.
 
 **What is never glass.** The page (`--page`) and everything drawn on it — the
-publication is solid paper in both modes (§1 rules 2 and 4), so no token in this
+publication is solid paper in both modes (§1 rules 2 and 4), so no row in this
 table may name `--page` as its tint and `tools/specgen` fails one that does.
-Menus, pop-ups, flyouts, tooltips and dialogs (`--surface-raised`) stay solid:
-the desktop does not blur pop-ups, so they would be see-through without being
-frosted. The window edge is listed at `1` because it is solid; it is in the
-table because a see-through window needs one, not because it is glass.
+Menus, pop-ups, flyouts, tooltips, dialogs, torn-off panels and the Startup
+Assistant stay solid: the desktop does not blur pop-ups, so they would be
+see-through without being frosted.
 
 **The seams.** The seam under the menu bar stays, solid, in glass mode exactly as
 in solid mode: it is `--border-hard` at `--seam`, and it has no glass token
 because it is not glass. **There is no line under the horizontal icon bar.** In
-glass mode the icon bar meets what is below it by tone only, and no seam,
-hairline, cap or shadow is drawn there. That has a consequence worth writing
-down before the stage that draws it: the horizontal ruler wears
-`--surface-toolbar` as the bars do, so with the cap gone the two are one tone,
-and any step that tells them apart has to come from the tint or the solidity in
-this table — never from a line. Jan's approved concept pictures
-show a thin line in that place and he has said it must not exist. In solid mode
-that edge is the `--region-cap` band of §5.3, Jan's own ask, and solid mode is
-unchanged by this section.
+glass mode the icon bar, the cap below it and the ruler are all the one sheet,
+and no seam, hairline, cap or shadow is drawn there (`tst_glass` fails if one
+comes back). Jan's approved concept pictures show a thin line in that place and
+he has said it must not exist. In solid mode that edge is the `--region-cap`
+band of §5.3 in `--surface-toolbar`, the bars' own grey, so solid mode has no
+line there either, and is unchanged by this section.
 
-**Shared with GRAPHICartist.** The token names, the regions and the solidities
-are written so GRAPHICartist can take this table as it stands (JAN-1123, Stage
-7): the regions are the ones both windows have, the solidities are numbers with
-no reference to anything in this application, and every tint resolves to the
-grey ramp of §3.1, which the two already share. Only the *Tint* column is
-allowed to differ there, because a tint names the surface that region wears in
-solid mode and GRAPHICartist's regions wear its own surfaces (its menu bar is its
-`--surface-sunken`, for instance).
+**Shared with GRAPHICartist.** The token names and the layers are written so
+GRAPHICartist can take this table (JAN-1123, Stage 7): one sheet, cards on it,
+fields on the cards, the desk in place of the sheet. The sheet and desk tints are
+Jan's wallpaper and not the grey ramp of §3.1, so they are a choice GRAPHICartist
+makes again with its own photographs, not a value it inherits. The tints are
+fixed per theme for now; deriving them from the live desktop scheme would mean
+reading desktop settings while the app runs, which is a separate question.
 
-**Nothing reads these yet.** They are generated into `spec/tokens.json` as a
-`glass` object of their own, beside `colour` and not in it, so `Tokens::load`
-does not pick them up and the window looks exactly as it did before this section
-existed. Glass is off by default in the code; a later stage reads this table.
+**Who reads it.** `tools/specgen` generates the table into `spec/tokens.json` as a
+`glass` object of its own, beside `colour` and not in it, so it never reaches the
+colour table or the palette. `Tokens::glassColour()` reads it, and `app/glass.qss`
+names it as `@glass-…`; both only while the main window wears glass (§3.12).
 
 ### 3.12 The see-through window
 
@@ -661,8 +686,7 @@ window wears glass; §3.11 is what it wears.
   menus and dialogs keep their solid surfaces (`tst_glass` holds this). The desk
   and the rulers paint themselves, and replace what is under them
   (`CompositionMode_Source`) rather than blend over it, so a scroll cannot
-  smear. Stage 2 paints them at §3.11's starting solidities as constants; Stage
-  3 reads each region's own token.
+  smear. They and the sheet read §3.11 through `Tokens::glassColour()`.
 - **Changing the setting** while the app is open takes effect at once in a window
   that was opened with glass on (off, and on again). Turning it on in a window
   opened with it off takes effect at the next start: a window cannot be made

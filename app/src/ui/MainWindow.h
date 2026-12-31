@@ -224,6 +224,10 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *event) override;
+    /** While wearing glass, the window's own surface — the one sheet and its
+     *  rim (`App::Glass::paintSheet`) — before QMainWindow paints its
+     *  separators over it (JAN-1130). */
+    bool event(QEvent *event) override;
     /** The first show is when the Studio's columns first have their real
      *  height, so it is when `StudioDock::fitColumns()` can share them out. */
     void showEvent(QShowEvent *event) override;

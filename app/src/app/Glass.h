@@ -55,6 +55,11 @@ bool photographing();
  *  which the tests, `tools/guidegen`, `tools/bookgen` and
  *  `tools/howto-shots.sh` all use, has no desktop behind it at all). */
 QString whyNotSeeThrough();
+
+/** Tests only: treat the offscreen platform as a desktop that could frost
+ *  the window, so a test can build a real see-through `MainWindow` against a
+ *  fake Hyprland and measure what glass paints. Never set by the app. */
+void assumeDesktopForTests(bool assume);
 inline bool windowMaySeeThrough() { return whyNotSeeThrough().isEmpty(); }
 
 /** Whether @a widget should paint glass now: the main window it sits in was
@@ -65,11 +70,25 @@ inline bool windowMaySeeThrough() { return whyNotSeeThrough().isEmpty(); }
 bool paints(const QWidget *widget);
 void setPainting(bool painting);
 
-/** How solid the interim glass is, Stage 2 only. These are §3.11's starting
- *  solidities for the chrome and the desk (docs/DESIGN-TOKENS.md); Stage 3
- *  replaces them with each region's own `--glass-*` token. */
-constexpr int kChromeSolidityPercent = 62;
-constexpr int kDeskSolidityPercent = 78;
+/** The shapes of the glass Jan chose (JAN-1134; docs/DESIGN-TOKENS.md §3.11).
+ *  Fixed numbers, not metric tokens: the gap and the window rim are odd, and
+ *  §1 rule 6 keeps metric tokens even. A Studio panel is a card with corner
+ *  radius kCardRadius and kCardGap px of sheet round it; the window's rim is
+ *  kRimWidth px, corner radius kRimRadius, and fades from full strength at the
+ *  top to kRimFadeQuarter of it a quarter of the way down and kRimFadeBottom
+ *  at the bottom. */
+constexpr int kCardRadius = 10;
+constexpr int kCardGap = 5;
+constexpr double kRimWidth = 1.5;
+constexpr double kRimRadius = 18;
+constexpr double kRimFadeQuarter = 0.55;
+constexpr double kRimFadeBottom = 0.35;
+
+/** Paints the glass window's own surface on @a window: the one sheet
+ *  (`--glass-sheet`) over the whole of it, *replacing* what was there, and the
+ *  window's rim (`--glass-edge`) on top. Everything the chrome paints sits on
+ *  this. Only called while the window wears glass. */
+void paintSheet(QWidget *window);
 
 /** Hyprland's socket directory for this session, from `XDG_RUNTIME_DIR` and
  *  `HYPRLAND_INSTANCE_SIGNATURE`; empty when either is missing, which is any

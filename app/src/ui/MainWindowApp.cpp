@@ -1156,6 +1156,13 @@ void MainWindow::applyGlass()
         m_vRuler->update();
 }
 
+bool MainWindow::event(QEvent *event)
+{
+    if (event->type() == QEvent::Paint && m_glassActive)
+        App::Glass::paintSheet(this);
+    return QMainWindow::event(event);
+}
+
 void MainWindow::holdSolid(bool hold)
 {
     m_solidHolds += hold ? 1 : -1;
