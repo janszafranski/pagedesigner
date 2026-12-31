@@ -272,5 +272,5 @@ jobs:
           JUSTA_THEME_FILE: ${{ runner.temp }}\suite-theme-native.json
         run: |
           [System.Environment]::OSVersion.Version
-          build\app\tests\tst_glass.exe aRealWindowsDesktopIsAsked -v1
+          build\app\tst_glass.exe aRealWindowsDesktopIsAsked -v1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
