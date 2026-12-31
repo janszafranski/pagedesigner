@@ -107,6 +107,9 @@ public:
      *  marker moves it. The eight handles all resize.
      *  True when the selection shows the stalk, the knob and the marker. */
     bool showsTurnHandle() const;
+    /** True when the selection is drawn: its outline and handles. Not while
+     *  text started with a click is typed (JAN-1106). */
+    bool selectionBoxShown() const;
     /** The knob on the end of the stalk, in page points: the Pointer's, or
      *  the marching ants' under a selection tool — or a null point when
      *  neither shows one. It turns with the object, so it is "above" it in
@@ -1012,6 +1015,11 @@ private:
     /** The edit of @a frame has just ended: if it is the artistic text the
      *  tool has just drawn and nothing was typed, take it away (JAN-1071). */
     void dropNewArtisticIfEmpty(const QString &frame);
+    /** Escape or a click away finishing the text being typed: the edit ends
+     *  and a text tool goes back to the Pointer (JAN-1142). */
+    void finishTextToolEdit();
+    /** A press on @a handle of the selection: the resize starts. */
+    void beginResize(Handle handle);
 
     QPointer<Doc::Publication> m_publication;
     QPointer<Doc::UndoStack> m_undo;

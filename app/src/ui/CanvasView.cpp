@@ -32,6 +32,12 @@ using Doc::Snap::Source;
 
 namespace {
 
+/** The two tools whose press in text is a text gesture (JAN-1055). */
+bool isTextTool(const QString &tool)
+{
+    return tool == QLatin1String("frame-text") || tool == QLatin1String("artistic-text");
+}
+
 /** The zoom stops Ctrl+plus, the wheel and the status bar's slider step
  *  through. */
 const double kZoomStops[] = {0.05,  0.1,  0.125, 0.25, 0.333, 0.5,  0.667,
@@ -890,6 +896,12 @@ void CanvasView::setTool(const QString &id)
     if (m_tool == id) {
         if (cropToAnts)
             cropToPixelSelection(id == QLatin1String("irregular-crop"));
+        // JAN-1142: choosing a text tool again while its text is still being
+        // typed is starting afresh, so the next press draws a new box rather
+        // than being spent finishing the old one. Jan had to pick another
+        // tool and come back before the Text tool would draw again.
+        if (isTextTool(id))
+            endTextEdit();
         return;
     }
     endTextEdit();
@@ -1017,6 +1029,11 @@ QString CanvasView::hoverCursorName(const QPoint &vp, const QPointF &page,
         || m_tool == QLatin1String("artistic-text");
     if (m_spacePanning)
         return toolCursorName(modifiers);
+    // The handles on the box being typed into resize it (JAN-1142).
+    if (textTool) {
+        if (const Handle h = handleAt(vp); h != NoHandle)
+            return cursorForHandle(h);
+    }
     // Over the text being edited, the pointer and the text tools both place
     // the caret, which blinks in the text (TextEditor).
     if ((textTool || m_tool == QLatin1String("pointer")) && m_text && m_text->isActive()
@@ -1505,9 +1522,12 @@ CanvasView::Handle CanvasView::handleAt(const QPoint &viewportPoint) const
     // does the Square Crop tool, whose eight handles crop rather than resize
     // (§9.18). All three ask the same question the Pointer does; what differs
     // is what the drag then means.
+    // JAN-1142: and a text tool, on the box round the text it is typing,
+    // which shows handles and so has to answer to them.
     if (m_selection.isEmpty()
         || (m_tool != QLatin1String("pointer") && m_tool != QLatin1String("rotate")
-            && m_tool != QLatin1String("square-crop")))
+            && m_tool != QLatin1String("square-crop")
+            && !(isTextTool(m_tool) && isEditingText() && selectionBoxShown())))
         return NoHandle;
     const QRectF bounds = selectionBounds();
     if (bounds.isNull())
@@ -1714,7 +1734,13 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         // With a text tool in hand every press in text is a text gesture: a
         // caret, a drag across letters, a double-click for the word. That is
         // the whole difference between this tool and the Pointer, whose drag
-        // moves the box (JAN-1055) — so it is asked before anything else.
+        // moves the box (JAN-1055) — so it is asked before anything else,
+        // bar the handles on the box being typed into (JAN-1142), which sit
+        // outside the letters.
+        if (const Handle handle = handleAt(vp); handle != NoHandle) {
+            beginResize(handle);
+            return;
+        }
         if (textPress(event, page, false))
             return;
         // Clicking an existing text frame with a text tool puts a caret in it
@@ -1737,7 +1763,7 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         // says. Only the next click draws a new object: otherwise every click
         // that meant "done" leaves an empty text object behind on the page.
         if (m_text && m_text->isActive()) {
-            endTextEdit();
+            finishTextToolEdit();
             m_drag = Drag::None;
             return;
         }
@@ -1786,19 +1812,7 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
 
     const Handle handle = handleAt(vp);
     if (handle != NoHandle) {
-        m_drag = Drag::Resize;
-        m_handle = handle;
-        m_dragOriginals.clear();
-        m_dragStories.clear();
-        for (const QString &id : m_selection) {
-            const PageObject *o = m_publication->object(id);
-            if (!o)
-                continue;
-            m_dragOriginals.append(*o);
-            if (const Text::Story *story = m_publication->story(o->storyId))
-                m_dragStories.insert(o->storyId, *story);
-        }
-        m_dragOriginalBounds = selectionBounds();
+        beginResize(handle);
         return;
     }
 
@@ -3093,7 +3107,7 @@ void CanvasView::keyPressEvent(QKeyEvent *event)
         else if (!m_wrapOutlineId.isEmpty())
             endWrapOutlineEdit();
         else if (isEditingText())
-            endTextEdit();
+            finishTextToolEdit();
         else if (m_tool == QLatin1String("guide"))
             setGuideSelection({});
         else if (hasPixelSelection())
@@ -3322,6 +3336,35 @@ void CanvasView::endTextEdit()
     dropNewArtisticIfEmpty(frame);
     Q_EMIT textEditingChanged();
     viewport()->update();
+}
+
+void CanvasView::beginResize(Handle handle)
+{
+    m_drag = Drag::Resize;
+    m_handle = handle;
+    m_dragOriginals.clear();
+    m_dragStories.clear();
+    for (const QString &id : m_selection) {
+        const PageObject *o = m_publication->object(id);
+        if (!o)
+            continue;
+        m_dragOriginals.append(*o);
+        if (const Text::Story *story = m_publication->story(o->storyId))
+            m_dragStories.insert(o->storyId, *story);
+    }
+    m_dragOriginalBounds = selectionBounds();
+}
+
+void CanvasView::finishTextToolEdit()
+{
+    endTextEdit();
+    // JAN-1142: the text tool stays in hand while its text is typed (JAN-1055)
+    // and goes back to the Pointer when the typing is finished, as every
+    // other drawing tool does once its object is made. Left in hand, the next
+    // click on the finished text put a caret in it instead of selecting it,
+    // so it could not be picked up, moved, resized or turned.
+    if (isTextTool(m_tool))
+        Q_EMIT toolFinished();
 }
 
 void CanvasView::dropNewArtisticIfEmpty(const QString &frame)
@@ -3885,10 +3928,10 @@ void CanvasView::paintGuides(QPainter &p, const Placement &placement)
     draw(guides, true);
 }
 
-void CanvasView::paintSelection(QPainter &p)
+bool CanvasView::selectionBoxShown() const
 {
     if (m_selection.isEmpty())
-        return;
+        return false;
     // A selection tool's ants on a picture are a region of it, not the
     // picture picked up (JAN-1105): the picture is selected underneath, so
     // Fill, Delete and Crop to Selection know whose pixels to change, but its
@@ -3899,16 +3942,21 @@ void CanvasView::paintSelection(QPainter &p)
         || m_tool == QLatin1String("rectangle-select")
         || m_tool == QLatin1String("ellipse-select") || m_tool == QLatin1String("magic-wand");
     if (selecting && hasPixelSelection() && m_selection == QStringList{m_pixelPicture})
-        return;
+        return false;
     // JAN-1106: text started with a click is a caret and the letters, with no
     // box round them while they are typed. The box comes when the typing is
     // finished, which is when `m_newArtisticId` is let go.
     if (m_newArtisticByClick && !m_newArtisticId.isEmpty() && isEditingText()
         && m_text->frameId() == m_newArtisticId)
+        return false;
+    return !selectionBounds().isNull();
+}
+
+void CanvasView::paintSelection(QPainter &p)
+{
+    if (!selectionBoxShown())
         return;
     const QRectF bounds = selectionBounds();
-    if (bounds.isNull())
-        return;
 
     // Every selected object gets a thin outline, and the selection as a whole
     // gets the handles — so a multiple selection shows both what is in it and

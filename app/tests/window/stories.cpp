@@ -3503,7 +3503,10 @@ void JanTextToolRow::aClickTypesAtABlinkingCaretAndTheBoxComesAfter()
              qPrintable(QStringLiteral("%1 pixels of box edge once finished, box %2 wide")
                             .arg(finished.first).arg(finished.second)));
 
-    // Empty: nothing is left.
+    // Finishing hands back to the Pointer (JAN-1142), so the tool is chosen
+    // again for the next one. Empty: nothing is left.
+    QCOMPARE(s.w.activeTool(), QStringLiteral("pointer"));
+    chooseTool(&s.w, QStringLiteral("artistic-text"));
     s.click(QPointF(120, 500));
     QVERIFY(s.canvas()->isEditingText());
     QCOMPARE(s.pub()->objects().size(), 2);
@@ -3512,6 +3515,7 @@ void JanTextToolRow::aClickTypesAtABlinkingCaretAndTheBoxComesAfter()
     QCOMPARE(s.pub()->objects().first().id, id);
 
     // A drawn box shows while it is typed into: that one is a size.
+    chooseTool(&s.w, QStringLiteral("artistic-text"));
     s.drag(QPointF(100, 300), QPointF(300, 360));
     QVERIFY(s.canvas()->isEditingText());
     s.type(QStringLiteral("Big"));
@@ -3650,6 +3654,220 @@ void JanTextToolRow::anOutlineIsDrawnRoundTheLettersAndSaved()
         QCOMPARE(back.outlineWidth, 3.0);
         QCOMPARE(Ink::display(back.outline, pub->inkContext()).name(), red.name());
     });
+}
+
+// JAN-1142: Jan, 31 Dec 2026, *"The text feature is too buggy. First time I
+// selected it and made the box, as soon as I typed the box vanished and
+// default text typed. This new box wouldn't move nor resize... and when I
+// clicked elsewhere could not be reselected. I had to control+z to make it go
+// away. I then had to choose another icon before re-choosing the text one.
+// This time the text fit the box I drew... but again could not be moved,
+// resized, rotated etc"*. Every case starts from a fresh window and reaches
+// the tool the way a hand does — resting on the rail and clicking — and
+// never picks the Pointer itself: Jan did not.
+class JanTextToolBugsRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theFirstBoxDrawnFillsWithLettersAndStays();
+    void finishedTextIsReselectedByAClick();
+    void finishedTextMovesResizesAndTurns();
+    void theTextToolWorksTwiceInARow();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextToolBugsRow, "stories/JanTextToolBugsRow", 2530, 4);
+
+namespace {
+
+/** Choose @a id from the Tools rail as a hand does: the pointer rests on
+ *  the slot, long enough for its flyout, then clicks. */
+void handPicksTool(StoryWindow &s, const QString &id)
+{
+    auto *slot = s.w.findChild<QToolButton *>(QStringLiteral("tool:%1").arg(id));
+    QVERIFY2(slot, qPrintable(id));
+    const QPoint middle = slot->rect().center();
+    QTest::mouseMove(slot, middle);
+    QTest::qWait(ToolFlyout::kOpenDelayMs + 100);
+    QTest::mouseClick(slot, Qt::LeftButton, Qt::NoModifier, middle);
+    s.settle();
+    QCOMPARE(s.w.activeTool(), id);
+    // And over to the page, hovering on the way as a pointer does.
+    for (const QPointF page : {QPointF(30, 30), QPointF(60, 80), QPointF(90, 150)})
+        QTest::mouseMove(s.canvas()->viewport(), s.at(page));
+    s.settle();
+}
+
+/** Somewhere on @a id's letters that hits it, in page coordinates. */
+QPointF onLetters(Doc::Publication *pub, const QString &id)
+{
+    const QRectF ink = letterInk(pub, id);
+    const PageObject *o = pub->object(id);
+    for (double y = ink.center().y(); y < ink.bottom(); y += 0.5)
+        for (double x = ink.left(); x < ink.right(); x += 0.5)
+            if (pub->hits(*o, QPointF(x, y)))
+                return QPointF(x, y);
+    return {};
+}
+
+} // namespace
+
+void JanTextToolBugsRow::theFirstBoxDrawnFillsWithLettersAndStays()
+{
+    // Story: "I open the app, pick Artistic Text for the first time and drag a
+    // box. I type, and the letters fill the box I drew. The box stays round
+    // them."
+    StoryWindow s(QStringLiteral("jan1142-first"));
+    handPicksTool(s, QStringLiteral("artistic-text"));
+    s.drag(QPointF(100, 200), QPointF(400, 300));
+    QVERIFY(s.canvas()->isEditingText());
+    // The pointer comes off the page after the drag before a key is pressed.
+    QTest::mouseMove(s.canvas()->viewport(), s.at(QPointF(420, 320)));
+    s.settle();
+    s.type(QStringLiteral("HELLO"));
+    s.shot(QStringLiteral("typed"));
+    const PageObject *o = onlyObject(s.pub());
+    QVERIFY(o);
+    const QString id = o->id;
+    const double size = firstChar(s.pub(), id).size;
+    QVERIFY2(size > 100.0, qPrintable(QStringLiteral("a 100pt-tall box typed at %1pt").arg(size)));
+    const QRectF ink = letterInk(s.pub(), id);
+    QVERIFY2(qAbs(ink.top() - 200) < 4.0 && qAbs(ink.bottom() - 300) < 4.0,
+             qPrintable(QStringLiteral("drew 200..300, the capitals are %1..%2")
+                            .arg(ink.top()).arg(ink.bottom())));
+    // The box is shown round what is typed: it is selected and drawn.
+    QCOMPARE(s.canvas()->selection(), QStringList{id});
+    QVERIFY(s.canvas()->selectionBoxShown());
+
+    // And its handles work while it is typed into: the bottom one, dragged
+    // down, makes the letters bigger, and the typing carries on.
+    const QRectF box = s.pub()->object(id)->box;
+    const QPointF bottom(box.center().x(), box.bottom());
+    s.drag(bottom, bottom + QPointF(0, 60));
+    QVERIFY2(s.pub()->object(id)->box.height() > box.height() * 1.3,
+             qPrintable(QStringLiteral("the box went %1 -> %2 tall")
+                            .arg(box.height()).arg(s.pub()->object(id)->box.height())));
+    QVERIFY(firstChar(s.pub(), id).size > size * 1.3);
+    QVERIFY(s.canvas()->isEditingText());
+    QCOMPARE(s.pub()->objects().size(), 1);
+}
+
+void JanTextToolBugsRow::finishedTextIsReselectedByAClick()
+{
+    // Story: "I type a headline and click away. I click on it again and it is
+    // selected, with its handles, ready to move."
+    StoryWindow s(QStringLiteral("jan1142-reselect"));
+    handPicksTool(s, QStringLiteral("artistic-text"));
+    s.drag(QPointF(100, 200), QPointF(400, 260));
+    s.type(QStringLiteral("HELLO"));
+    const QString id = onlyObject(s.pub())->id;
+    s.click(QPointF(500, 700));
+    QVERIFY(!s.canvas()->isEditingText());
+    QCOMPARE(s.pub()->objects().size(), 1);
+    // Clicking away again lets it go.
+    s.click(QPointF(500, 700));
+    QVERIFY(s.canvas()->selection().isEmpty());
+    QCOMPARE(s.pub()->objects().size(), 1);
+
+    const QPointF letter = onLetters(s.pub(), id);
+    QVERIFY(!letter.isNull());
+    s.click(letter);
+    QCOMPARE(s.canvas()->selection(), QStringList{id});
+    QVERIFY(!s.canvas()->isEditingText());
+    QVERIFY(s.canvas()->selectionBoxShown());
+    QCOMPARE(s.pub()->objects().size(), 1);
+    s.shot(QStringLiteral("reselected"));
+}
+
+void JanTextToolBugsRow::finishedTextMovesResizesAndTurns()
+{
+    // Story: "I type a headline and click away. I drag it somewhere else, drag
+    // its corner to make it bigger, and turn it by its knob."
+    StoryWindow s(QStringLiteral("jan1142-transform"));
+    s.canvas()->setViewOption(QStringLiteral("snapping"), false);
+    handPicksTool(s, QStringLiteral("artistic-text"));
+    s.drag(QPointF(100, 200), QPointF(400, 260));
+    s.type(QStringLiteral("HELLO"));
+    const QString id = onlyObject(s.pub())->id;
+    s.click(QPointF(500, 700));
+    QVERIFY(!s.canvas()->isEditingText());
+
+    // Moved by its letters.
+    const QRectF before = s.pub()->object(id)->box;
+    const QPointF letter = onLetters(s.pub(), id);
+    QVERIFY(!letter.isNull());
+    s.drag(letter, letter + QPointF(60, 120));
+    const QRectF moved = s.pub()->object(id)->box;
+    QVERIFY2(QLineF(moved.topLeft(), before.topLeft() + QPointF(60, 120)).length() < 2.0,
+             qPrintable(QStringLiteral("dragged by (60,120), the box went from (%1,%2) to (%3,%4)")
+                            .arg(before.left()).arg(before.top())
+                            .arg(moved.left()).arg(moved.top())));
+    QCOMPARE(moved.size(), before.size());
+    QCOMPARE(s.canvas()->selection(), QStringList{id});
+
+    // Resized from its bottom handle: the letters grow with it.
+    const double size = firstChar(s.pub(), id).size;
+    const QPointF bottom(moved.center().x(), moved.bottom());
+    s.drag(bottom, bottom + QPointF(0, 60));
+    const QRectF grown = s.pub()->object(id)->box;
+    QVERIFY2(grown.height() > moved.height() * 1.3,
+             qPrintable(QStringLiteral("the box went %1 -> %2 tall")
+                            .arg(moved.height()).arg(grown.height())));
+    QVERIFY(firstChar(s.pub(), id).size > size * 1.3);
+
+    // Turned by its knob.
+    QVERIFY(s.canvas()->showsTurnHandle());
+    const QPointF knob = s.canvas()->turnKnob();
+    const QPointF centre = grown.center();
+    const QPointF arm = knob - centre;
+    const QPointF quarter(-arm.y(), arm.x());
+    s.drag(knob, centre + quarter, 8);
+    const double turned = s.pub()->object(id)->rotation;
+    QVERIFY2(qAbs(qAbs(turned) - 90) < 5,
+             qPrintable(QStringLiteral("turned %1°").arg(turned)));
+    QCOMPARE(s.pub()->objects().size(), 1);
+    s.shot(QStringLiteral("turned"));
+}
+
+void JanTextToolBugsRow::theTextToolWorksTwiceInARow()
+{
+    // Story: "I type one headline, click away, pick Artistic Text again and
+    // drag another box: it fills with letters too. I take the second back with
+    // Ctrl+Z, pick Artistic Text again and drag a third, and that works."
+    StoryWindow s(QStringLiteral("jan1142-twice"));
+    handPicksTool(s, QStringLiteral("artistic-text"));
+    s.drag(QPointF(100, 100), QPointF(400, 160));
+    s.type(QStringLiteral("ONE"));
+    s.click(QPointF(500, 700));
+    QCOMPARE(s.pub()->objects().size(), 1);
+
+    const auto drawAndType = [&](double top, const QString &word) -> QString {
+        handPicksTool(s, QStringLiteral("artistic-text"));
+        const int was = s.pub()->objects().size();
+        s.drag(QPointF(100, top), QPointF(400, top + 80));
+        if (!s.canvas()->isEditingText() || s.pub()->objects().size() != was + 1)
+            return {};
+        s.type(word);
+        return s.pub()->objects().last().id;
+    };
+
+    const QString two = drawAndType(300, QStringLiteral("TWO"));
+    QVERIFY2(!two.isEmpty(), "the second drag with the tool picked again drew nothing");
+    QVERIFY2(firstChar(s.pub(), two).size > 80.0,
+             qPrintable(QStringLiteral("an 80pt box typed at %1pt")
+                            .arg(firstChar(s.pub(), two).size)));
+    QCOMPARE(s.pub()->objects().size(), 2);
+
+    // Jan's way out: Ctrl+Z while typing, and the tool chosen again.
+    s.undo();
+    s.settle();
+    const QString three = drawAndType(500, QStringLiteral("THREE"));
+    QVERIFY2(!three.isEmpty(), "after Ctrl+Z the tool picked again drew nothing");
+    QVERIFY2(firstChar(s.pub(), three).size > 80.0,
+             qPrintable(QStringLiteral("an 80pt box typed at %1pt")
+                            .arg(firstChar(s.pub(), three).size)));
+    QVERIFY(s.canvas()->selectionBoxShown());
+    s.shot(QStringLiteral("third"));
 }
 
 #include "stories.moc"
