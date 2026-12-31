@@ -157,7 +157,8 @@ QLabel *note(const QString &text, QWidget *parent)
 } // namespace
 
 
-bool options(QWidget *parent, App::Preferences *preferences, const QString &openOnPage)
+bool options(QWidget *parent, App::Preferences *preferences, const QString &openOnPage,
+             const App::Glass::Switch &glassSwitch)
 {
     if (!preferences)
         return false;
@@ -291,6 +292,22 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     theme->addItem(QStringLiteral("Dark"), QStringLiteral("dark"));
     theme->setCurrentIndex(theme->findData(p.theme));
     appearanceForm->addRow(QStringLiteral("Theme"), theme);
+    // Glass (JAN-1132): beside the theme, not one of its choices — light and
+    // dark glass follow whichever theme is in force. Greyed out and not ticked
+    // where glass cannot work, with the one line that says why.
+    auto *glass = new QCheckBox(QStringLiteral("Glass"), appearance);
+    glass->setObjectName(QStringLiteral("optionsGlass"));
+    glass->setToolTip(QStringLiteral(
+        "A see-through window the desktop frosts, in the light or dark theme. The page "
+        "itself stays solid paper"));
+    glass->setEnabled(glassSwitch.available);
+    glass->setChecked(glassSwitch.on);
+    appearanceForm->addRow(glass);
+    if (!glassSwitch.note.isEmpty()) {
+        QLabel *why = note(glassSwitch.note, appearance);
+        why->setObjectName(QStringLiteral("optionsGlassNote"));
+        appearanceForm->addRow(why);
+    }
     auto *iconSize = new QComboBox(appearance);
     iconSize->setObjectName(QStringLiteral("optionsIconSize"));
     for (int size : App::kIconSizes)
@@ -590,6 +607,10 @@ bool options(QWidget *parent, App::Preferences *preferences, const QString &open
     p.dynamicGuides = dynamic->isChecked();
     p.crosshairCursor = crosshair->isChecked();
     p.theme = theme->currentData().toString();
+    // Only when it was changed: a switch shown on because PAGEDESIGNER_GLASS
+    // forces glass for this run must not store it on when OK is pressed.
+    if (glass->isEnabled() && glass->isChecked() != glassSwitch.on)
+        p.glass = glass->isChecked();
     p.iconSize = iconSize->currentData().toInt();
     p.showTooltips = tooltips->isChecked();
     p.showHintBar = hintBar->isChecked();

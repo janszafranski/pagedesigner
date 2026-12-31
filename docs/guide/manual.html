@@ -1007,6 +1007,15 @@
 </table>
 <div class="note">These follow your session's XDG directories rather than <code>$HOME</code>. That is not pedantry: a session that sets <code>XDG_CONFIG_HOME</code> somewhere unusual, as Jan's does, would otherwise get an application that starts, looks right, and silently has defaults. The roots are <code>$XDG_CONFIG_HOME</code> (<code>~/.config</code> when your session does not set it) and <code>$XDG_DATA_HOME</code> (<code>~/.local/share</code> when your session does not set it).</div>
 <p>For the resolved paths on <i>this</i> machine, in <i>this</i> session, the application is the one to ask: <b>Tools ▸ Options ▸ Where</b> lists them, and <code>pagedesigner --paths</code> prints them. The guide prints the roots rather than one machine's answer, because a printed path from somebody else's session is worse than no path at all.</p>
+<h3>Light, dark and glass</h3>
+<p><b>View ▸ Appearance</b> and <b>Tools ▸ Options ▸ Appearance</b> choose <i>Follow desktop</i>, <i>Light</i> or <i>Dark</i>, and the choice is the same in every just a… window. Beside it is <b>Glass</b>, a switch of its own. With it on, the window is see-through and the desktop frosts what is behind it, in light or dark, whichever is in force. The page stays solid paper, and so do menus and dialogs. The glass is made as solid as the wallpaper needs for the text on it to stay readable.</p>
+<ul>
+<li>Glass is <b>off</b> until you switch it on, and the choice is remembered.</li>
+<li>Switching it off takes effect at once. Switching it on in a window that opened without glass takes effect the next time PAGEdesigner opens, and the line under the switch says so.</li>
+<li>Glass needs a desktop that frosts the window: Hyprland, with frost on for PAGEdesigner's windows. Anywhere else the switch is greyed out with a line saying why, and the window keeps its solid look.</li>
+<li>From a terminal, <code>pagedesigner --glass on</code> stores the same setting without opening a window, for switching glass on once when PAGEdesigner is installed; <code>--glass off</code> puts it back.</li>
+</ul>
+<div class="note">The pictures in this guide are always taken without glass.</div>
 <h3>Updates</h3>
 <p><b>Help ▸ Check for Updates</b> reads <code>https://raw.githubusercontent.com/janszafranski/pagedesigner/main/VERSION</code> and compares it with this build (2.612-03). When there is an update and you are running out of a checkout, it gives you the command that applies it.</p>
 <h2 id="credits-and-licences">Credits and licences</h2>

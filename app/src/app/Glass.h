@@ -61,6 +61,22 @@ bool photographing();
  *  `tools/howto-shots.sh` all use, has no desktop behind it at all). */
 QString whyNotSeeThrough();
 
+/** The half of `whyNotSeeThrough()` the setting has nothing to do with: why
+ *  this run could not have glass even with it switched on (photographing, or
+ *  not a Wayland desktop). Empty when it could. */
+QString whyUnavailable();
+
+/** What the Glass switch shows (JAN-1132), in Tools ▸ Options ▸ Appearance and
+ *  in View ▸ Appearance. Where glass cannot work it is greyed out and not
+ *  ticked, whatever the stored setting says, so it never looks on while the
+ *  window is solid; `note` is the one short line that says why. The stored
+ *  setting is left alone: a greyed-out switch does not write. */
+struct Switch {
+    bool available = false;
+    bool on = false;
+    QString note;
+};
+
 /** Tests only: treat the offscreen platform as a desktop that could frost
  *  the window, so a test can build a real see-through `MainWindow` against a
  *  fake Hyprland and measure what glass paints. Never set by the app. */
@@ -249,6 +265,8 @@ public:
     bool frosted() const { return m_frosted; }
     /** Why the last answer was what it was, in a few words. */
     QString why() const { return m_why; }
+    /** Whether the desktop has answered at least once. */
+    bool answered() const { return m_answered; }
     /** How the desktop finishes its frost, read in the same round as a
      *  "frosted" answer; not known otherwise. */
     BlurFinish finish() const { return m_finish; }
@@ -259,6 +277,8 @@ public:
 
 Q_SIGNALS:
     void frostedChanged(bool frosted);
+    /** After every answer, changed or not — `why()` may have. */
+    void settled();
     /** After every round of questions that read finish(). */
     void finishRead();
 

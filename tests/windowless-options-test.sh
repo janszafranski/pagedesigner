@@ -99,6 +99,48 @@ set -e
 [ -s "$WORK/icon.png" ] || fail "--write-icon wrote no icon"
 ok "--write-icon answers without a display"
 
+# ----------------------------------------------------------------------- --glass
+# The deliberate way to switch glass on for one computer at installation
+# (JAN-1132): install.sh writes no settings for anybody, so this is run once,
+# by hand, by whoever installs it there. It stores the one setting, keeps the
+# rest of the file, opens no window, and says where it wrote.
+SETTINGS="$(printf '%s\n' "$PATHS_OUT" | sed -n 's/^settings\t//p')"
+[ -n "$SETTINGS" ] || fail "--paths gave no settings path to check --glass against"
+mkdir -p "$(dirname "$SETTINGS")"
+printf '[General]\nrecentCount=7\n' >"$SETTINGS"
+grep -q '^glass=' "$SETTINGS" && fail "the settings file has a glass line before --glass ran"
+
+set +e
+GLASS_OUT="$(blind --glass on 2>"$WORK/glass.err")"
+GLASS_STATUS=$?
+set -e
+[ "$GLASS_STATUS" = 0 ] \
+    || fail "--glass on exited $GLASS_STATUS with no display; stderr: $(cat "$WORK/glass.err")"
+[ "$GLASS_OUT" = "glass	on	$SETTINGS" ] \
+    || fail "--glass on did not say what it stored and where: $GLASS_OUT"
+grep -q '^glass=true$' "$SETTINGS" || fail "--glass on did not store glass=true in $SETTINGS: $(cat "$SETTINGS")"
+grep -q '^recentCount=7$' "$SETTINGS" || fail "--glass on lost the rest of the settings: $(cat "$SETTINGS")"
+ok "--glass on stores the setting, keeps the rest, opens no window"
+
+set +e
+blind --glass off >/dev/null 2>"$WORK/glass.err"
+GLASS_STATUS=$?
+set -e
+[ "$GLASS_STATUS" = 0 ] || fail "--glass off exited $GLASS_STATUS; stderr: $(cat "$WORK/glass.err")"
+# Off is the default, and a default is not written.
+grep -q '^glass=' "$SETTINGS" && fail "--glass off left a glass line: $(cat "$SETTINGS")"
+grep -q '^recentCount=7$' "$SETTINGS" || fail "--glass off lost the rest of the settings"
+ok "--glass off takes it out again"
+
+set +e
+blind --glass maybe >/dev/null 2>"$WORK/glass.err"
+GLASS_STATUS=$?
+set -e
+[ "$GLASS_STATUS" = 2 ] || fail "--glass maybe exited $GLASS_STATUS, not 2"
+grep -q 'on or off' "$WORK/glass.err" || fail "--glass maybe did not say what it takes"
+grep -q '^glass=' "$SETTINGS" && fail "--glass maybe wrote a glass line"
+ok "--glass refuses anything but on or off"
+
 # ------------------------------------------------------- --screenshot of a dud
 # A file the application cannot read, photographed with no display. The answer
 # has to be an answer: say why and exit non-zero.

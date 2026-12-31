@@ -389,10 +389,18 @@ MainWindow::MainWindow(QWidget *parent)
     // with glass off the window is built exactly as it was. Being see-through
     // is not wearing glass: until the desktop says it is frosting this window
     // every surface is painted solid, so the window looks as it does today.
-    if (App::Glass::windowMaySeeThrough()) {
+    if (App::Glass::windowMaySeeThrough())
         setAttribute(Qt::WA_TranslucentBackground);
+    // Whether the desktop frosts this window is asked even when glass is off
+    // and the window is solid (JAN-1132): it is what the Glass switch needs to
+    // know to be greyed out where glass cannot work, before anyone ticks it.
+    // Asking changes nothing on the screen; a solid window stays solid.
+    if (App::Glass::whyUnavailable().isEmpty()) {
         m_frost = new App::Glass::FrostWatch(this);
         connect(m_frost, &App::Glass::FrostWatch::frostedChanged, this, [this] { applyGlass(); });
+        connect(m_frost, &App::Glass::FrostWatch::settled, this, [this] { refreshGlassSwitch(); });
+    }
+    if (testAttribute(Qt::WA_TranslucentBackground)) {
         // What the frost has behind it decides how solid the sheet is
         // (JAN-1131): the wallpaper, as the desktop finishes its frost.
         QString configHome = qEnvironmentVariable("XDG_CONFIG_HOME");
@@ -633,6 +641,28 @@ void MainWindow::buildMenus()
                                                         + mode->text().toLower(),
                                                 mode->text()));
             }
+            // The Glass switch (JAN-1132), beside the scheme and not one of
+            // its choices: light and dark glass follow whichever scheme is in
+            // force. Added here rather than in the kit for the same reason as
+            // the hints above. The line under it says why it is greyed out, or
+            // that it takes effect at the next start; hidden when it has
+            // nothing to say.
+            appearance->addSeparator();
+            m_glassSwitch = appearance->addAction(QStringLiteral("Glass"));
+            m_glassSwitch->setObjectName(QStringLiteral("view.appearance.glass"));
+            m_glassSwitch->setCheckable(true);
+            m_glassSwitch->setToolTip(
+                    Hints::forMenu(QStringLiteral("view.appearance.glass"),
+                                   m_glassSwitch->text()));
+            connect(m_glassSwitch, &QAction::triggered, this,
+                    [this](bool on) { setGlassWanted(on); });
+            m_glassNote = appearance->addAction(QString());
+            m_glassNote->setObjectName(QStringLiteral("view.appearance.glass-note"));
+            m_glassNote->setEnabled(false);
+            m_glassNote->setToolTip(QStringLiteral(
+                    "Why Glass cannot be switched on here, or when it takes effect"));
+            connect(appearance, &QMenu::aboutToShow, this, [this] { refreshGlassSwitch(); });
+            refreshGlassSwitch();
         }
         // Tools ▸ Update Contents and Index is not in the specification either,
         // and for the same reason: PagePlus X8 had no command of this name, so

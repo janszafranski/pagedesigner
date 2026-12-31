@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../app/Glass.h"
 #include "../app/Options.h"
 #include "../app/Session.h"
 
@@ -31,9 +32,13 @@ namespace AppDialogs {
  *  specification names, plus §14.12's User Details and the update source.
  *
  *  Edits a copy and returns it, so Cancel is Cancel. Returns false when the
- *  user cancelled; @a preferences is untouched in that case. */
+ *  user cancelled; @a preferences is untouched in that case.
+ *
+ *  @a glass is what the Appearance page's Glass switch shows (JAN-1132),
+ *  `MainWindow::glassSwitch()`. Greyed out, it leaves `glass` as it was. */
 bool options(QWidget *parent, App::Preferences *preferences,
-             const QString &openOnPage = QString());
+             const QString &openOnPage = QString(),
+             const App::Glass::Switch &glass = App::Glass::Switch());
 
 /** §14.20 **Resource Manager** — every picture and every font the publication
  *  uses, with where each is and what state it is in.

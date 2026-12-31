@@ -1059,6 +1059,34 @@ void filesAndPreferences(Guide &g)
         "rather than one machine's answer, because a printed path from somebody "
         "else's session is worse than no path at all."));
 
+    // JAN-1132. Written rather than generated: View ▸ Appearance is not in the
+    // specification's menu tree (MainWindow.cpp says why), so "Every menu
+    // item" cannot reach it. No picture: a picture of glass is a picture of
+    // whatever desktop it was taken on, and the guide's pictures are solid.
+    g.section(QStringLiteral("Light, dark and glass"));
+    g.prose(QStringLiteral(
+        "<b>View ▸ Appearance</b> and <b>Tools ▸ Options ▸ Appearance</b> choose "
+        "<i>Follow desktop</i>, <i>Light</i> or <i>Dark</i>, and the choice is the same "
+        "in every just a… window. Beside it is <b>Glass</b>, a switch of its own. With "
+        "it on, the window is see-through and the desktop frosts what is behind it, in "
+        "light or dark, whichever is in force. The page stays solid paper, and so do "
+        "menus and dialogs. The glass is made as solid as the wallpaper needs for the "
+        "text on it to stay readable."));
+    g.list({QStringLiteral("Glass is <b>off</b> until you switch it on, and the choice is "
+                           "remembered."),
+            QStringLiteral("Switching it off takes effect at once. Switching it on in a "
+                           "window that opened without glass takes effect the next time "
+                           "PAGEdesigner opens, and the line under the switch says so."),
+            QStringLiteral("Glass needs a desktop that frosts the window: Hyprland, with frost "
+                           "on for PAGEdesigner's windows. Anywhere else the switch is "
+                           "greyed out with a line saying why, and the window keeps its "
+                           "solid look."),
+            QStringLiteral("From a terminal, <code>pagedesigner --glass on</code> stores the "
+                           "same setting without opening a window, for switching glass on "
+                           "once when PAGEdesigner is installed; "
+                           "<code>--glass off</code> puts it back.")});
+    g.note(QStringLiteral("The pictures in this guide are always taken without glass."));
+
     g.section(QStringLiteral("Updates"));
     g.prose(QStringLiteral(
         "<b>Help ▸ Check for Updates</b> reads <code>%1</code> and compares it with "

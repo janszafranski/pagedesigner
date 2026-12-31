@@ -985,9 +985,12 @@ void MainWindow::showOptions(const QString &page)
     p.theme = DesktopTheme::preferenceKey(DesktopTheme::mode());
     const double scaleWas = p.uiScale;
     const int iconWas = p.iconSize;
-    if (!AppDialogs::options(this, &p, page))
+    const bool glassWas = p.glass;
+    if (!AppDialogs::options(this, &p, page, glassSwitch()))
         return;
     App::setPreferences(p);
+    if (p.glass != glassWas)
+        setGlassWanted(p.glass); // and the other windows
     // The Appearance page's Theme and View ▸ Appearance are two controls for one
     // setting, so the dialog's answer goes where the menu's goes: the
     // collection's shared `theme.json` (JAN-256, app/src/app/SuiteTheme.h), with
@@ -1135,8 +1138,62 @@ QString MainWindow::glassWhy() const
     return m_frost ? m_frost->why() : QString();
 }
 
+App::Glass::Switch MainWindow::glassSwitch() const
+{
+    App::Glass::Switch s;
+    const QString cannot = App::Glass::whyUnavailable();
+    if (!cannot.isEmpty()) {
+        s.note = QStringLiteral("Not available: %1.").arg(cannot);
+        return s;
+    }
+    if (!m_frost || !m_frost->frosted()) {
+        // The desktop's own reason — "the desktop does not frost this window",
+        // "the desktop has frost switched off" — is already the line.
+        s.note = QStringLiteral("Not available: %1.")
+                     .arg(m_frost && m_frost->answered()
+                              ? m_frost->why()
+                              : QStringLiteral("the desktop has not said yet whether it frosts "
+                                               "this window"));
+        return s;
+    }
+    s.available = true;
+    // What is in force, which `PAGEDESIGNER_GLASS` can override for one run.
+    s.on = App::Glass::wanted();
+    if (s.on && !testAttribute(Qt::WA_TranslucentBackground))
+        s.note = QStringLiteral("Glass starts the next time PAGEdesigner opens.");
+    return s;
+}
+
+void MainWindow::setGlassWanted(bool on)
+{
+    App::Preferences p = App::preferences();
+    if (p.glass != on) {
+        p.glass = on;
+        App::setPreferences(p);
+    }
+    // Every window, not only this one: the glass layer of the stylesheet is
+    // the application's, so one window going solid while another still paints
+    // its glass sheet would be half of each.
+    for (QWidget *top : QApplication::topLevelWidgets()) {
+        if (auto *w = qobject_cast<MainWindow *>(top))
+            w->applyGlass();
+    }
+}
+
+void MainWindow::refreshGlassSwitch()
+{
+    if (!m_glassSwitch)
+        return;
+    const App::Glass::Switch s = glassSwitch();
+    m_glassSwitch->setEnabled(s.available);
+    m_glassSwitch->setChecked(s.on);
+    m_glassNote->setText(s.note);
+    m_glassNote->setVisible(!s.note.isEmpty());
+}
+
 void MainWindow::applyGlass()
 {
+    refreshGlassSwitch();
     const bool on = testAttribute(Qt::WA_TranslucentBackground) && m_frost && m_frost->frosted()
                     && App::Glass::wanted() && m_solidHolds == 0;
     if (on == m_glassActive)

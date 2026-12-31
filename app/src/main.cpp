@@ -104,6 +104,7 @@ void platformForWindowlessOptions(int argc, char *argv[])
     static const char *const kWindowless[] = {
         "--version", "-v", "--help", "-h", "--help-all",
         "--paths",   "--write-icon", "--screenshot", "--howto-shots",
+        "--glass",
     };
     for (const char *option : kWindowless) {
         if (namesOption(argc, argv, option)) {
@@ -203,6 +204,17 @@ int main(int argc, char *argv[])
                        "tools/howto-shots.sh."),
         QStringLiteral("dir"));
     parser.addOption(howToShotsOption);
+    // Glass (JAN-1132) is off in the code, and is switched on for one computer
+    // by whoever installs it there, on purpose and once — not by install.sh,
+    // which writes no settings for anybody. This stores the same setting as
+    // the Glass switch in Tools ▸ Options ▸ Appearance, and opens no window.
+    const QCommandLineOption glassOption(
+        QStringLiteral("glass"),
+        QStringLiteral("Store the Glass setting, on or off, in this account's settings and "
+                       "exit without opening a window. The same switch as Tools > Options > "
+                       "Appearance > Glass; for switching glass on once at installation."),
+        QStringLiteral("on|off"));
+    parser.addOption(glassOption);
     parser.process(app);
 
     if (parser.isSet(pathsOption)) {
@@ -275,6 +287,21 @@ int main(int argc, char *argv[])
     const QString moved = App::Migrate::fromPython().summary();
     if (!moved.isEmpty())
         QTextStream(stderr) << moved << '\n';
+
+    // After Migrate, so the setting is written into preferences that are
+    // already this application's, and the rest of the file is kept as it is.
+    if (parser.isSet(glassOption)) {
+        const QString value = parser.value(glassOption).trimmed().toLower();
+        if (value != QLatin1String("on") && value != QLatin1String("off")) {
+            QTextStream(stderr) << "--glass takes on or off\n";
+            return 2;
+        }
+        App::Preferences p = App::preferences();
+        p.glass = value == QLatin1String("on");
+        App::setPreferences(p);
+        QTextStream(stdout) << "glass\t" << value << '\t' << App::preferencesPath() << '\n';
+        return 0;
+    }
 
     // §14.26's two Appearance/Accessibility metrics, into the one place every
     // metric in the window comes from. JAN-456: before this, `uiScale` and

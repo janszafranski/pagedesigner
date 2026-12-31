@@ -21,6 +21,7 @@
 #include <QPainter>
 #include <QPen>
 #include <QLocalSocket>
+#include <QScopeGuard>
 #include <QTimer>
 #include <QWidget>
 
@@ -89,6 +90,11 @@ QString whyNotSeeThrough()
 {
     if (!wanted())
         return QStringLiteral("glass is off");
+    return whyUnavailable();
+}
+
+QString whyUnavailable()
+{
     if (g_photographing)
         return QStringLiteral("the window is being photographed");
     const QString platform = QGuiApplication::platformName();
@@ -564,6 +570,7 @@ void FrostWatch::settle(bool frosted, const QString &why)
     m_why = why;
     const bool first = !m_answered;
     m_answered = true;
+    const auto said = qScopeGuard([this] { Q_EMIT settled(); });
     if (frosted == m_frosted && !first)
         return;
     if (qEnvironmentVariableIsSet("PAGEDESIGNER_GLASS"))
