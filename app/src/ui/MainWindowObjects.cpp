@@ -770,6 +770,31 @@ void MainWindow::showCanvasMenu(const QString &id, const QPoint &global)
         m_canvasMenu->addAction(a);
     };
 
+    // JAN-1143: a right-click on highlighted text is about those letters and
+    // nothing else — the clipboard, and Delete taking the letters rather than
+    // the frame they are in. Cut, Copy and Paste are the Edit menu's, which
+    // are the text's own clipboard while a caret is in a story.
+    TextEditor *text = m_canvas->textEditor();
+    if (text && text->isActive() && text->hasSelection() && !id.isEmpty()) {
+        add("edit.cut");
+        add("edit.copy");
+        add("edit.paste");
+        own(QStringLiteral("pasteUnformatted"), QStringLiteral("Paste Unformatted Text"),
+            [this] {
+                TextEditor *t = m_canvas->textEditor();
+                if (t && t->isActive())
+                    t->pasteUnformatted();
+            });
+        m_canvasMenu->addSeparator();
+        own(QStringLiteral("deleteText"), QStringLiteral("Delete"), [this] {
+            TextEditor *t = m_canvas->textEditor();
+            if (t && t->isActive())
+                t->deleteSelection();
+        });
+        m_canvasMenu->popup(global);
+        return;
+    }
+
     const PageObject *o = id.isEmpty() ? nullptr : m_publication->object(id);
     if (!o) {
         // Bare page: what can be put on it, and the whole of what is on it.

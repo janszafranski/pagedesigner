@@ -3,6 +3,7 @@
 // One of `tst_window`'s files of row groups, a class per row: see
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
+#include "ui/TextFloatBar.h"
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
@@ -1225,6 +1226,12 @@ void WindowParityNotesRow::parityAsOwnNotesAreStillTrue()
 
     // The cursor readout, which was built and never written to until section
     // M — the note above had claimed it since `P2`.
+    // Find left "needle" highlighted in the text editor, and the text bar
+    // (JAN-1143) floats above a highlight, over the empty page this hovers.
+    // Leaving the text puts both away.
+    w.canvas()->endTextEdit();
+    QApplication::processEvents();
+    QVERIFY(!w.canvas()->textBar()->isVisible());
     w.canvas()->zoomToFitPage();
     QApplication::processEvents();
     QTest::mouseMove(w.canvas()->viewport(),
@@ -1948,6 +1955,11 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
         QStringLiteral("panel:layers:contextMenu"), // JAN-1108 — the two Flattens
         QStringLiteral("pageNotes"),            // JAN-1089 — right-click the Notes field
         QStringLiteral("toolbarAreaMenu"),      // Qt's own, with our toolbars in it
+        // JAN-1143 — the four pulldowns on the bar over highlighted text.
+        QStringLiteral("textBar:styleMenu"),
+        QStringLiteral("textBar:colourMenu"),
+        QStringLiteral("textBar:alignMenu"),
+        QStringLiteral("textBar:moreMenu"),
         // The rail's flyouts are not here since JAN-996: they are rows
         // of icon buttons with hint tips now, not menus, and
         // WindowToolsRailRow::aFlyoutOpensOnHoverAsARowOfIconsWithTips holds

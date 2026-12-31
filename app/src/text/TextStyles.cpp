@@ -107,6 +107,8 @@ StyleSheet StyleSheet::withDefaults()
         {"Heading 1", 19.5, 14.0, 6.0},
         {"Heading 2", 15.0, 12.0, 5.0},
         {"Heading 3", 12.0, 10.0, 4.0},
+        // JAN-1143: the text bar's block type list goes to four headings.
+        {"Heading 4", 11.0, 8.0, 3.0},
     };
     for (const Heading &heading : headings) {
         CharFormat character;
@@ -162,6 +164,44 @@ StyleSheet StyleSheet::withDefaults()
         sheet.m_styles.append(paragraphStyle(QStringLiteral("Numbered List"),
                                              QStringLiteral("Body"), {}, paragraph,
                                              QStringLiteral("Numbered List")));
+    }
+
+    // JAN-1143: the three block types the text bar offers that the presets
+    // above had no style for. Each says only how it differs from Body.
+    {
+        CharFormat character;
+        character.family = QStringLiteral("Noto Sans Mono");
+        character.size = 9.5;
+        character.gposKerning = false;
+        ParaFormat paragraph;
+        paragraph.indentLeft = 12.0;
+        paragraph.hyphenate = false;
+        sheet.m_styles.append(paragraphStyle(QStringLiteral("Code"), QStringLiteral("Body"),
+                                             character, paragraph, QStringLiteral("Code")));
+    }
+    {
+        CharFormat character;
+        character.family = QStringLiteral("Noto Sans");
+        character.colour = Ink::Colour::rgb8(0x1d, 0x4f, 0x6e);
+        ParaFormat paragraph;
+        paragraph.indentLeft = 18.0;
+        paragraph.indentRight = 18.0;
+        paragraph.spaceBefore = 6.0;
+        paragraph.spaceAfter = 6.0;
+        sheet.m_styles.append(paragraphStyle(QStringLiteral("Callout"), QStringLiteral("Body"),
+                                             character, paragraph, QStringLiteral("Body")));
+    }
+    {
+        CharFormat character;
+        character.italic = true;
+        character.colour = Ink::Colour::rgb8(0x4a, 0x55, 0x5c);
+        ParaFormat paragraph;
+        paragraph.indentLeft = 24.0;
+        paragraph.indentRight = 24.0;
+        paragraph.spaceBefore = 4.0;
+        paragraph.spaceAfter = 8.0;
+        sheet.m_styles.append(paragraphStyle(QStringLiteral("Quote"), QStringLiteral("Body"),
+                                             character, paragraph, QStringLiteral("Body")));
     }
 
     // The note area's own styles (§14.43). Named styles rather than six fields

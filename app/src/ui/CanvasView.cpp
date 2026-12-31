@@ -7,6 +7,7 @@
 #include "Render.h"
 #include "SizingReadout.h"
 #include "TextEditor.h"
+#include "TextFloatBar.h"
 #include "ToolCursors.h"
 
 #include <QApplication>
@@ -91,6 +92,7 @@ CanvasView::CanvasView(QWidget *parent)
     viewport()->setAcceptDrops(true);
     m_text = new TextEditor(this, this);
     connect(m_text, &TextEditor::changed, this, &CanvasView::textEditingChanged);
+    m_textBar = new TextFloatBar(this);
     setMinimumSize(Tokens::px(QStringLiteral("region-canvas-min-w"), 320),
                    Tokens::px(QStringLiteral("region-canvas-min-h"), 240));
     // The starting policy only; `updateScrollBars()` decides it from here on,
@@ -2339,6 +2341,37 @@ void CanvasView::setToolLine(const Ink::Stroke &line, LineField field)
 void CanvasView::setToolFill(const Ink::Fill &fill)
 {
     m_toolFill = fill;
+}
+
+QVector<QRectF> CanvasView::textSelectionOnScreen() const
+{
+    QVector<QRectF> out;
+    if (!m_publication || !m_text || !m_text->isActive())
+        return out;
+    const QPointF currentOrigin = currentPageOrigin();
+    const QRectF visible = viewport()->rect();
+    for (const auto &[frameId, rect] : m_text->selectionRects()) {
+        const Doc::Publication::FrameSite site = m_publication->frameSite(frameId);
+        QPointF offset;
+        if (site.found && site.page >= 0 && site.page != m_publication->currentPageIndex()) {
+            // Another page of the spread: where that page is drawn, or not at
+            // all when it is not on screen.
+            bool shown = false;
+            for (const Placement &place : placements()) {
+                if (place.page == site.page) {
+                    offset = place.origin - currentOrigin;
+                    shown = true;
+                    break;
+                }
+            }
+            if (!shown)
+                continue;
+        }
+        const QRectF onScreen = toViewport(rect.translated(offset));
+        if (onScreen.intersects(visible))
+            out.append(onScreen);
+    }
+    return out;
 }
 
 void CanvasView::contextClick(const QPoint &vp, const QPoint &global)

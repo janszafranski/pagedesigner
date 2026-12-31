@@ -10,6 +10,8 @@
 #include "CanvasView.h"
 #include "Ruler.h"
 #include "StudioDock.h"
+#include "TextEditor.h"
+#include "TextFloatBar.h"
 #include "ToolFlyout.h"
 #include "../asset/HowTo.h"
 #include "../doc/Publication.h"
@@ -583,7 +585,110 @@ QImage MainWindow::howToShot(const QString &target, QString *error)
         return shot;
     }
 
-    return fail(QStringLiteral("“%1” is not menu:, tool:, panel: or dialog:").arg(kind));
+    // --------------------------------------------- the bar over highlighted text
+    // JAN-1143. `textbar:bar` is the bar over a highlighted word; `style`,
+    // `colour`, `align` and `more` add that pulldown open under its button;
+    // `menu` is the right-click menu on the highlighted word instead.
+    if (kind == QLatin1String("textbar")) {
+        if (!m_canvas || !m_publication)
+            return fail(QStringLiteral("no publication"));
+        QString frame;
+        for (const Doc::PageObject &o : m_publication->objectsInPaintOrder(0)) {
+            const Text::Story *story = o.type == Doc::ObjectType::TextFrame
+                    ? m_publication->story(o.storyId)
+                    : nullptr;
+            if (story && !story->isEmpty()) {
+                frame = o.id;
+                break;
+            }
+        }
+        // A blank publication has none, so one is put down for the picture and
+        // taken away again afterwards.
+        QString made;
+        if (frame.isEmpty()) {
+            const QRectF margins = m_publication->setup().marginRect();
+            made = frame = m_publication->addTextFrame(
+                    QRectF(margins.topLeft() + QPointF(0, 80), QSizeF(260, 120)));
+        }
+        m_canvas->beginTextEdit(frame);
+        TextEditor *text = m_canvas->textEditor();
+        if (!made.isEmpty())
+            text->insertText(QStringLiteral("Summer Festival on the green"));
+        const auto endEdit = qScopeGuard([this, made] {
+            m_canvas->endTextEdit();
+            if (!made.isEmpty())
+                m_publication->removeObject(made);
+        });
+        const Text::Story *story = m_publication->story(text->storyId());
+        // The first word or two of the first paragraph, as a person would drag.
+        const QString first = story->paragraphs.at(0).text;
+        int to = first.indexOf(QLatin1Char(' '), qMin(6, int(first.size())));
+        if (to < 0)
+            to = first.size();
+        text->setSelection(Text::Range(Text::Caret{0, 0}, Text::Caret{0, to}));
+        settle();
+        TextFloatBar *bar = m_canvas->textBar();
+        bar->refresh();
+        settle();
+        if (!bar->isVisible())
+            return fail(QStringLiteral("the text bar did not show over the highlight"));
+
+        QWidget *vp = m_canvas->viewport();
+        QRectF letters;
+        for (const QRectF &r : m_canvas->textSelectionOnScreen())
+            letters = letters.isNull() ? r : letters.united(r);
+        QRect area = bar->geometry().united(letters.toAlignedRect()).adjusted(-24, -16, 24, 24);
+
+        QImage popupImage;
+        QPoint popupAt;
+        QRect ringed;
+        if (what == QLatin1String("menu")) {
+            showCanvasMenu(frame, vp->mapToGlobal(letters.center().toPoint()));
+            settle();
+            if (!m_canvasMenu || !m_canvasMenu->isVisible())
+                return fail(QStringLiteral("no right-click menu on the highlight"));
+            popupImage = pixelsOf(m_canvasMenu);
+            popupAt = letters.center().toPoint();
+            m_canvasMenu->hide();
+        } else if (what != QLatin1String("bar")) {
+            QMenu *menu = bar->menu(what);
+            QToolButton *button = bar->button(what);
+            if (!menu || !button)
+                return fail(QStringLiteral("the text bar has no %1 pulldown").arg(what));
+            const QPoint below = button->mapTo(vp, QPoint(0, button->height()));
+            menu->popup(vp->mapToGlobal(below));
+            settle();
+            popupImage = pixelsOf(menu);
+            popupAt = below;
+            menu->hide();
+            ringed = QRect(button->mapTo(vp, QPoint(0, 0)), button->size());
+        }
+        if (!popupImage.isNull())
+            area = area.united(QRect(popupAt, popupImage.deviceIndependentSize().toSize())
+                                       .adjusted(-8, -8, 8, 8));
+        area = area.intersected(vp->rect().adjusted(0, 0, 0, 400));
+        settle();
+
+        const QImage canvas = pixelsOf(vp);
+        QImage out = blank(area.size(), ratio);
+        QPainter p(&out);
+        p.fillRect(QRect(QPoint(0, 0), area.size()), pal.color(QPalette::Window));
+        blit(p, QPoint(0, 0), canvas, area.intersected(vp->rect()));
+        if (!popupImage.isNull()) {
+            const QPoint origin = popupAt - area.topLeft();
+            p.drawImage(origin, popupImage);
+            p.setPen(pal.color(QPalette::Mid));
+            p.drawRect(QRect(origin, popupImage.deviceIndependentSize().toSize())
+                               .adjusted(0, 0, -1, -1));
+        }
+        if (!ringed.isNull())
+            ring(p, ringed.translated(-area.topLeft()), accent);
+        else if (what == QLatin1String("bar"))
+            ring(p, bar->geometry().translated(-area.topLeft()), accent);
+        return out;
+    }
+
+    return fail(QStringLiteral("“%1” is not menu:, tool:, panel:, dialog: or textbar:").arg(kind));
 }
 
 QImage MainWindow::guideShot(const QString &part, QString *error)

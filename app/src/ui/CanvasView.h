@@ -20,6 +20,8 @@
 #include <memory>
 #include <optional>
 
+class TextFloatBar;
+
 
 /** The canvas: the page, the pasteboard around it, and everything on them.
  *
@@ -746,6 +748,11 @@ public:
      *  them. The window's panels, menus and context toolbar drive the text
      *  through this. Never null. */
     TextEditor *textEditor() const { return m_text; }
+    /** The bar that floats over highlighted text (JAN-1143). Never null. */
+    TextFloatBar *textBar() const { return m_textBar; }
+    /** The selected letters' rectangles in viewport coordinates, on the pages
+     *  that are on screen — what the text bar keeps clear of. */
+    QVector<QRectF> textSelectionOnScreen() const;
 
     // --- TextEditorHost: the page, as the caret sees it --------------------
     // `publication()` and `undoStack()` above answer two of the seven; these
@@ -1104,6 +1111,7 @@ private:
     Doc::Snap::Line m_snapLineY;
 
     TextEditor *m_text = nullptr;
+    TextFloatBar *m_textBar = nullptr;
     /** Which step of Serif's four-step click ladder @a event is: 1 = the caret,
      *  2 = the word, 3 = the paragraph, 4 = the whole story (JAN-931). Counts
      *  the click and remembers it, so it is called exactly once per click —

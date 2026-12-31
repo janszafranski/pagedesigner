@@ -1,7 +1,9 @@
 #include "WindowTest.h"
 #include "pic/SelectionMask.h"
 #include "text/TextOutline.h"
+#include "colour/Pipeline.h"
 #include "ui/ColourPanels.h"
+#include "ui/TextFloatBar.h"
 
 #include <QClipboard>
 #include <QCheckBox>
@@ -11,6 +13,9 @@
 #include <QListWidget>
 #include <cmath>
 #include <QInputDialog>
+#include <QJsonArray>
+#include <QMenu>
+#include <QToolButton>
 #include <QTimer>
 #include <QLineEdit>
 #include <QPointer>
@@ -3868,6 +3873,484 @@ void JanTextToolBugsRow::theTextToolWorksTwiceInARow()
                             .arg(firstChar(s.pub(), three).size)));
     QVERIFY(s.canvas()->selectionBoxShown());
     s.shot(QStringLiteral("third"));
+}
+
+// --------------------------------------------------------------------------
+// JAN-1143: the bar that floats over highlighted text, from Jan's screenshots
+// of a notes editor's selection bar. Each case runs on Artistic Text and on
+// frame text, because those are the two ways text is typed on a PAGE page.
+
+class JanTextBarRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theBarShowsOverAHighlightAndHidesWhenItCollapses();
+    void theToggleButtonsEachApplyAndUndoInOneStep();
+    void eachPulldownAppliesAndUndoesInOneStep();
+    void aStyleTheFileLacksIsAddedInTheSameUndo();
+    void theRightClickMenuOnHighlightedText();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextBarRow, "stories/JanTextBarRow", 2540, 5);
+
+namespace {
+
+/** Draw a frame with the Frame Text tool and type @a words into it. */
+QString typeFrameText(StoryWindow &s, const QString &words)
+{
+    s.w.setTool(QStringLiteral("frame-text"));
+    s.drag(QPointF(100, 160), QPointF(420, 360));
+    s.type(words);
+    const PageObject *o = onlyObject(s.pub());
+    return o ? o->id : QString();
+}
+
+/** The two kinds of text a case is told on, each in its own window. */
+QString typeKind(StoryWindow &s, WindowTest *t, bool frame, const QString &words)
+{
+    return frame ? typeFrameText(s, words) : typeArtisticText(s, t, words);
+}
+
+/** Highlight the last word typed, with the keys a person uses. */
+void highlightLastWord(StoryWindow &s)
+{
+    s.keys(QKeySequence(Qt::Key_End));
+    s.keys(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Left));
+}
+
+/** The resolved formatting of the letter at @a offset of the first paragraph. */
+Text::ResolvedChar charAt(Doc::Publication *pub, int offset)
+{
+    const Text::Story *story = onlyStory(pub);
+    const Text::Paragraph &p = story->paragraphs.at(0);
+    return pub->textStyles().resolve(*story, p, p.formatAt(offset));
+}
+
+/** Right-click the letter at @a offset of the first paragraph and return the
+ *  canvas menu that opens, or null. */
+QMenu *rightClickAt(StoryWindow &s, const QString &storyId, int offset)
+{
+    s.click(letterAt(s.pub(), storyId, 0, offset), Qt::NoModifier, Qt::RightButton);
+    auto *menu = s.w.findChild<QMenu *>(QStringLiteral("canvas:contextMenu"));
+    return menu && menu->isVisible() ? menu : nullptr;
+}
+
+bool sameColour(const QColor &a, const QColor &b)
+{
+    return qAbs(a.red() - b.red()) <= 2 && qAbs(a.green() - b.green()) <= 2
+        && qAbs(a.blue() - b.blue()) <= 2;
+}
+
+QAction *barAction(TextFloatBar *bar, const QString &name)
+{
+    return bar->findChild<QAction *>(name);
+}
+
+/** Open the pulldown behind @a key as the button does, so its about-to-show
+ *  sync runs; `popup` rather than the button's own `exec`, which would be a
+ *  nested event loop nobody under the offscreen platform can close. */
+QMenu *openPulldown(StoryWindow &s, TextFloatBar *bar, const QString &key)
+{
+    QMenu *menu = bar->menu(key);
+    QToolButton *b = bar->button(key);
+    if (!menu || !b)
+        return nullptr;
+    menu->popup(b->mapToGlobal(QPoint(0, b->height())));
+    s.settle();
+    return menu;
+}
+
+} // namespace
+
+void JanTextBarRow::theBarShowsOverAHighlightAndHidesWhenItCollapses()
+{
+    // Story: "I highlight a word and a little bar comes up just above it, not
+    // over it. I press an arrow key and the highlight goes, and so does the
+    // bar. Same in a text frame. Escape finishes and the bar is gone."
+    for (const bool frame : {false, true}) {
+        StoryWindow s(frame ? QStringLiteral("jan1143-bar-frame")
+                            : QStringLiteral("jan1143-bar-artistic"));
+        QVERIFY(!typeKind(s, this, frame, QStringLiteral("Hello world")).isEmpty());
+        TextFloatBar *bar = s.canvas()->textBar();
+        QVERIFY(bar);
+        QVERIFY2(!bar->isVisible(), "the bar is up with only a caret");
+
+        highlightLastWord(s);
+        QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
+        QVERIFY2(bar->isVisible(), "a highlight brought no bar");
+        s.shot(QStringLiteral("shown"));
+        const QVector<QRectF> letters = s.canvas()->textSelectionOnScreen();
+        QVERIFY(!letters.isEmpty());
+        for (const QRectF &r : letters) {
+            QVERIFY2(!QRectF(bar->geometry()).intersects(r),
+                     qPrintable(QStringLiteral("the bar covers the highlight")));
+            // Just above it: its bottom edge within a few rows of the letters.
+            QVERIFY2(bar->geometry().bottom() <= r.top()
+                             && r.top() - bar->geometry().bottom() < 40,
+                     qPrintable(QStringLiteral("bar bottom %1, letters top %2")
+                                        .arg(bar->geometry().bottom())
+                                        .arg(r.top())));
+        }
+        // Every control in the screenshot order, each with its hint.
+        for (const char *key : {"style", "bold", "italic", "underline", "strikethrough", "colour",
+                                "align", "more"}) {
+            QToolButton *b = bar->button(QLatin1String(key));
+            QVERIFY2(b && b->isVisible(), key);
+            QVERIFY2(!b->toolTip().isEmpty(), key);
+            QCOMPARE(b->focusPolicy(), Qt::NoFocus);
+        }
+
+        s.keys(QKeySequence(Qt::Key_Right));
+        QVERIFY2(!bar->isVisible(), "the highlight collapsed and the bar stayed");
+
+        highlightLastWord(s);
+        QVERIFY(bar->isVisible());
+        s.keys(QKeySequence(Qt::Key_Escape));
+        QVERIFY(!s.canvas()->isEditingText());
+        QVERIFY2(!bar->isVisible(), "editing ended and the bar stayed");
+
+        // And it follows the theme: the bar's own surface is the raised
+        // surface of whichever theme is on.
+        if (frame) {
+            s.canvas()->beginTextEdit(onlyObject(s.pub())->id);
+            highlightLastWord(s);
+            for (const Tokens::Theme theme : {Tokens::Theme::Light, Tokens::Theme::Dark}) {
+                Tokens::setTheme(theme);
+                qApp->setStyleSheet(Tokens::stylesheet());
+                s.settle();
+                const QImage image = bar->grab().toImage();
+                const QColor inside = image.pixelColor(image.width() / 2, 2 * image.devicePixelRatio());
+                const QColor wanted = Tokens::colour(QStringLiteral("surface-raised"));
+                QVERIFY2(qAbs(inside.lightness() - wanted.lightness()) < 24,
+                         qPrintable(QStringLiteral("%1 bar is %2, raised surface %3")
+                                            .arg(theme == Tokens::Theme::Dark ? "dark" : "light")
+                                            .arg(inside.name(), wanted.name())));
+                s.shot(theme == Tokens::Theme::Dark ? QStringLiteral("dark")
+                                                    : QStringLiteral("light"));
+            }
+            Tokens::setTheme(Tokens::Theme::Light);
+            qApp->setStyleSheet(Tokens::stylesheet());
+            s.settle();
+        }
+    }
+}
+
+void JanTextBarRow::theToggleButtonsEachApplyAndUndoInOneStep()
+{
+    // Story: "I highlight world and press B on the bar: it goes bold, and one
+    // Ctrl+Z takes it back. I, U and S the same. The button shows which are
+    // on. I keep typing afterwards without clicking back into the text."
+    for (const bool frame : {false, true}) {
+        StoryWindow s(frame ? QStringLiteral("jan1143-toggles-frame")
+                            : QStringLiteral("jan1143-toggles-artistic"));
+        QVERIFY(!typeKind(s, this, frame, QStringLiteral("Hello world")).isEmpty());
+        highlightLastWord(s);
+        TextFloatBar *bar = s.canvas()->textBar();
+        struct Toggle { const char *key; bool Text::ResolvedChar::*field; const char *undo; };
+        const Toggle toggles[] = {
+            {"bold", &Text::ResolvedChar::bold, "Bold"},
+            {"italic", &Text::ResolvedChar::italic, "Italic"},
+            {"underline", &Text::ResolvedChar::underline, "Underline"},
+            {"strikethrough", &Text::ResolvedChar::strikethrough, "Strikethrough"},
+        };
+        for (const Toggle &t : toggles) {
+            QToolButton *b = bar->button(QLatin1String(t.key));
+            QVERIFY(b && b->isVisible());
+            const int was = s.w.undoStack()->stack()->index();
+            QTest::mouseClick(b, Qt::LeftButton);
+            s.settle();
+            QVERIFY2(charAt(s.pub(), 8).*(t.field), t.key);
+            QVERIFY2(!(charAt(s.pub(), 0).*(t.field)), "Hello took it too");
+            QCOMPARE(s.w.undoStack()->stack()->index(), was + 1);
+            QCOMPARE(s.w.undoStack()->undoText(), QLatin1String(t.undo));
+            QVERIFY2(b->isChecked(), t.key);
+            QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
+            s.undo();
+            QVERIFY2(!(charAt(s.pub(), 8).*(t.field)), t.key);
+            QCOMPARE(s.w.undoStack()->stack()->index(), was);
+            highlightLastWord(s);
+        }
+        // Bold once more, then type: the keys still reach the story.
+        QTest::mouseClick(bar->button(QStringLiteral("bold")), Qt::LeftButton);
+        s.settle();
+        s.shot(QStringLiteral("bold"));
+        s.keys(QKeySequence(Qt::Key_End));
+        s.type(QStringLiteral("!"));
+        QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello world!"));
+    }
+}
+
+void JanTextBarRow::eachPulldownAppliesAndUndoesInOneStep()
+{
+    // Story: "From the bar's pulldowns I make the line a Heading 2, colour
+    // the word orange, put a yellow highlight behind it, pick a pair, centre
+    // it, indent it, make it a bulleted list, mark it as code and clear it
+    // again, add a paragraph below, copy it and delete it. Every one of those
+    // is one Ctrl+Z."
+    for (const bool frame : {false, true}) {
+        StoryWindow s(frame ? QStringLiteral("jan1143-pulldowns-frame")
+                            : QStringLiteral("jan1143-pulldowns-artistic"));
+        QVERIFY(!typeKind(s, this, frame, QStringLiteral("Hello world")).isEmpty());
+        TextFloatBar *bar = s.canvas()->textBar();
+        Doc::UndoStack *undo = s.w.undoStack();
+        const QString before = onlyStory(s.pub())->plainText();
+
+        // Run @a step from a highlighted "world", check it with @a check, and
+        // check one Ctrl+Z puts the story back exactly as it was.
+        const auto oneStep = [&](const QString &what, const std::function<void()> &step,
+                                 const std::function<bool()> &check) {
+            highlightLastWord(s);
+            QVERIFY2(bar->isVisible(), qPrintable(what));
+            const QJsonObject was = onlyStory(s.pub())->toJson();
+            const int count = undo->stack()->index();
+            step();
+            s.settle();
+            QVERIFY2(check(), qPrintable(what + QStringLiteral(" did nothing")));
+            QVERIFY2(undo->stack()->index() == count + 1,
+                     qPrintable(QStringLiteral("%1 made %2 undo entries")
+                                        .arg(what).arg(undo->stack()->index() - count)));
+            s.undo();
+            QVERIFY2(onlyStory(s.pub())->toJson() == was,
+                     qPrintable(what + QStringLiteral(": one Ctrl+Z did not put it back")));
+        };
+        const auto trigger = [&](const QString &key, const QString &name) {
+            QMenu *menu = openPulldown(s, bar, key);
+            QVERIFY(menu && menu->isVisible());
+            QAction *a = barAction(bar, name);
+            QVERIFY2(a, qPrintable(name));
+            a->trigger();
+            menu->close();
+        };
+        const auto paragraphStyle = [&] { return onlyStory(s.pub())->paragraphs.at(0).style; };
+
+        // Block type: the list and its order are the reference's.
+        {
+            QMenu *menu = openPulldown(s, bar, QStringLiteral("style"));
+            QVERIFY(menu);
+            QStringList shown;
+            for (QAction *a : menu->actions())
+                if (!a->isSeparator())
+                    shown << a->text();
+            QCOMPARE(shown, TextFloatBar::blockStyles());
+            s.shot(QStringLiteral("style-menu"));
+            menu->close();
+        }
+        for (const QString &style : TextFloatBar::blockStyles()) {
+            if (style == QLatin1String("Normal"))
+                continue;
+            oneStep(style, [&] { trigger(QStringLiteral("style"), QStringLiteral("textBar:style:") + style); },
+                    [&] { return paragraphStyle() == style; });
+        }
+
+        oneStep(QStringLiteral("Orange letters"),
+                [&] {
+                    QMenu *menu = openPulldown(s, bar, QStringLiteral("colour"));
+                    s.shot(QStringLiteral("colour-menu"));
+                    auto *b = menu->findChild<QToolButton *>(QStringLiteral("textBar:colour:text:3"));
+                    QVERIFY(b && b->isVisible());
+                    QTest::mouseClick(b, Qt::LeftButton);
+                },
+                [&] { return sameColour(charAt(s.pub(), 8).colour.rgbApproximation(),
+                                        QColor(0xd9, 0x73, 0x0d))
+                          && charAt(s.pub(), 0).colour == Ink::Colour::defaultInk(); });
+        oneStep(QStringLiteral("Yellow highlight"),
+                [&] {
+                    QMenu *menu = openPulldown(s, bar, QStringLiteral("colour"));
+                    QTest::mouseClick(menu->findChild<QToolButton *>(
+                                              QStringLiteral("textBar:colour:highlight:0:4")),
+                                      Qt::LeftButton);
+                },
+                [&] { return charAt(s.pub(), 8).highlight.isSet()
+                          && !charAt(s.pub(), 0).highlight.isSet(); });
+        oneStep(QStringLiteral("A recommended pair"),
+                [&] {
+                    QMenu *menu = openPulldown(s, bar, QStringLiteral("colour"));
+                    QTest::mouseClick(menu->findChild<QToolButton *>(
+                                              QStringLiteral("textBar:colour:pair:1:7")),
+                                      Qt::LeftButton);
+                },
+                [&] { const Text::ResolvedChar c = charAt(s.pub(), 8);
+                      return c.highlight.isSet()
+                          && sameColour(c.colour.rgbApproximation(), QColor(Qt::white)); });
+
+        {
+            QMenu *menu = openPulldown(s, bar, QStringLiteral("align"));
+            s.shot(QStringLiteral("align-menu"));
+            menu->close();
+        }
+        oneStep(QStringLiteral("Centre"),
+                [&] { trigger(QStringLiteral("align"), QStringLiteral("textBar:align:Centre")); },
+                [&] { return s.canvas()->textEditor()->resolvedParaFormat().align
+                          == Text::Align::Centre; });
+        oneStep(QStringLiteral("Increase Indent"),
+                [&] { trigger(QStringLiteral("align"),
+                              QStringLiteral("textBar:align:Increase Indent")); },
+                [&] { return s.canvas()->textEditor()->resolvedParaFormat().indentLeft >= 18.0; });
+
+        {
+            QMenu *menu = openPulldown(s, bar, QStringLiteral("more"));
+            s.shot(QStringLiteral("more-menu"));
+            menu->close();
+        }
+        oneStep(QStringLiteral("Bulleted List"),
+                [&] { barAction(bar, QStringLiteral("textBar:more:bullets"))->trigger(); },
+                [&] { return !s.canvas()->textEditor()->resolvedParaFormat().list.isEmpty(); });
+        oneStep(QStringLiteral("Mark as Code"),
+                [&] { trigger(QStringLiteral("more"), QStringLiteral("textBar:more:code")); },
+                [&] { return charAt(s.pub(), 8).family == QLatin1String("Noto Sans Mono")
+                          && charAt(s.pub(), 0).family != QLatin1String("Noto Sans Mono"); });
+        // Clear Formatting takes bold off that the bar put on.
+        highlightLastWord(s);
+        QTest::mouseClick(bar->button(QStringLiteral("bold")), Qt::LeftButton);
+        s.settle();
+        QVERIFY(charAt(s.pub(), 8).bold);
+        oneStep(QStringLiteral("Clear Formatting"),
+                [&] { trigger(QStringLiteral("more"), QStringLiteral("textBar:more:clear")); },
+                [&] { return !charAt(s.pub(), 8).bold; });
+        s.undo(); // the bold, too
+        QVERIFY(!charAt(s.pub(), 8).bold);
+        oneStep(QStringLiteral("Insert Below"),
+                [&] { trigger(QStringLiteral("more"), QStringLiteral("textBar:more:insert-below")); },
+                [&] { return onlyStory(s.pub())->paragraphCount() == 2
+                          && onlyStory(s.pub())->paragraphs.at(0).text == before; });
+        oneStep(QStringLiteral("Insert Above"),
+                [&] { trigger(QStringLiteral("more"), QStringLiteral("textBar:more:insert-above")); },
+                [&] { return onlyStory(s.pub())->paragraphCount() == 2
+                          && onlyStory(s.pub())->paragraphs.at(1).text == before; });
+        oneStep(QStringLiteral("Delete"),
+                [&] { trigger(QStringLiteral("more"), QStringLiteral("textBar:more:delete")); },
+                [&] { return onlyStory(s.pub())->plainText() == QStringLiteral("Hello "); });
+
+        // Copy changes nothing and so is no undo entry; it is on the clipboard.
+        highlightLastWord(s);
+        QApplication::clipboard()->clear();
+        const int count = undo->stack()->index();
+        trigger(QStringLiteral("more"), QStringLiteral("textBar:more:copy"));
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("world"));
+        QCOMPARE(undo->stack()->index(), count);
+        QCOMPARE(onlyStory(s.pub())->plainText(), before);
+    }
+}
+
+void JanTextBarRow::aStyleTheFileLacksIsAddedInTheSameUndo()
+{
+    // Story: "In a publication saved before Heading 4 existed I pick Heading 4
+    // from the bar. The style turns up in the Text Styles list and the text is
+    // in it; one Ctrl+Z and both are gone."
+    StoryWindow s(QStringLiteral("jan1143-old-file"));
+    QVERIFY(!typeFrameText(s, QStringLiteral("Hello world")).isEmpty());
+    Text::StyleSheet old = s.pub()->textStyles();
+    for (const QString &name : {QStringLiteral("Heading 4"), QStringLiteral("Quote")})
+        QVERIFY(old.contains(name));
+    // A sheet without the four new styles, as an older file reads in.
+    QJsonObject json = old.toJson();
+    QJsonArray kept;
+    for (const QJsonValue &v : json.value(QStringLiteral("styles")).toArray()) {
+        const QString name = v.toObject().value(QStringLiteral("name")).toString();
+        if (name != QLatin1String("Heading 4") && name != QLatin1String("Code")
+            && name != QLatin1String("Callout") && name != QLatin1String("Quote"))
+            kept.append(v);
+    }
+    json[QStringLiteral("styles")] = kept;
+    s.pub()->setTextStyles(Text::StyleSheet::fromJson(json));
+    QVERIFY(!s.pub()->textStyles().contains(QStringLiteral("Heading 4")));
+    s.w.undoStack()->stack()->clear();
+
+    highlightLastWord(s);
+    TextFloatBar *bar = s.canvas()->textBar();
+    QMenu *menu = openPulldown(s, bar, QStringLiteral("style"));
+    barAction(bar, QStringLiteral("textBar:style:Heading 4"))->trigger();
+    menu->close();
+    s.settle();
+    QVERIFY(s.pub()->textStyles().contains(QStringLiteral("Heading 4")));
+    QCOMPARE(onlyStory(s.pub())->paragraphs.at(0).style, QStringLiteral("Heading 4"));
+    QCOMPARE(charAt(s.pub(), 0).size, 11.0);
+    QCOMPARE(s.w.undoStack()->stack()->index(), 1);
+    s.undo();
+    QVERIFY(!s.pub()->textStyles().contains(QStringLiteral("Heading 4")));
+    QVERIFY(onlyStory(s.pub())->paragraphs.at(0).style != QStringLiteral("Heading 4"));
+}
+
+void JanTextBarRow::theRightClickMenuOnHighlightedText()
+{
+    // Story: "I right-click the highlighted word and get Cut, Copy, Paste,
+    // Paste Unformatted Text and Delete — about the words, not the frame.
+    // Paste keeps the bold I copied; Paste Unformatted Text does not."
+    for (const bool frame : {false, true}) {
+        StoryWindow s(frame ? QStringLiteral("jan1143-rightclick-frame")
+                            : QStringLiteral("jan1143-rightclick-artistic"));
+        const QString id = typeKind(s, this, frame, QStringLiteral("Hello world"));
+        QVERIFY(!id.isEmpty());
+        const QString storyId = onlyObject(s.pub())->storyId;
+        TextFloatBar *bar = s.canvas()->textBar();
+        highlightLastWord(s);
+        QTest::mouseClick(bar->button(QStringLiteral("bold")), Qt::LeftButton);
+        s.settle();
+
+        const auto rightClick = [&] { return rightClickAt(s, storyId, 8); };
+        QMenu *menu = rightClick();
+        QVERIFY2(menu, "no menu on the highlighted text");
+        QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
+        QStringList items;
+        for (QAction *a : menu->actions())
+            if (!a->isSeparator())
+                items << a->text().remove(QLatin1Char('&'));
+        QCOMPARE(items, (QStringList{QStringLiteral("Cut"), QStringLiteral("Copy"),
+                                     QStringLiteral("Paste"),
+                                     QStringLiteral("Paste Unformatted Text"),
+                                     QStringLiteral("Delete")}));
+        s.shot(QStringLiteral("menu"));
+        const auto pick = [&](QMenu *m, const QString &label) {
+            if (!m)
+                return false;
+            for (QAction *a : m->actions()) {
+                if (a->text().remove(QLatin1Char('&')) == label) {
+                    m->close();
+                    a->trigger();
+                    s.settle();
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        // Copy, then Paste at the start keeps the bold; Paste Unformatted
+        // Text at the start does not.
+        QVERIFY(pick(menu, QStringLiteral("Copy")));
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("world"));
+        s.keys(QKeySequence(Qt::Key_Home));
+        s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Right));
+        QVERIFY(pick(rightClickAt(s, storyId, 0), QStringLiteral("Paste")));
+        QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("worldello world"));
+        QVERIFY2(charAt(s.pub(), 0).bold, "Paste dropped the bold it copied");
+        QCOMPARE(s.w.undoStack()->undoText(), QStringLiteral("Paste Text"));
+        s.undo();
+        QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello world"));
+
+        s.keys(QKeySequence(Qt::Key_Home));
+        s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Right));
+        QVERIFY(pick(rightClickAt(s, storyId, 0), QStringLiteral("Paste Unformatted Text")));
+        QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("worldello world"));
+        QVERIFY2(!charAt(s.pub(), 0).bold, "Paste Unformatted Text kept the bold");
+        s.undo();
+
+        // Cut takes the word to the clipboard; Delete takes it and not the
+        // frame; each one Ctrl+Z.
+        highlightLastWord(s);
+        QApplication::clipboard()->clear();
+        QVERIFY(pick(rightClick(), QStringLiteral("Cut")));
+        QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello "));
+        QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("world"));
+        s.undo();
+        QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello world"));
+        highlightLastWord(s);
+        QVERIFY(pick(rightClick(), QStringLiteral("Delete")));
+        QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello "));
+        QCOMPARE(s.pub()->objects().size(), 1);
+        s.undo();
+        QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello world"));
+    }
 }
 
 #include "stories.moc"
