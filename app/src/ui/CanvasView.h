@@ -1077,9 +1077,12 @@ private:
     QStringList m_snapshotSelection;
     /** The text being edited across an undo's reload, and where its caret
      *  was, so that Ctrl+Z while typing leaves the caret in the text rather
-     *  than throwing it out (JAN-1055). Empty when nothing was being edited. */
+     *  than throwing it out (JAN-1055). Empty when nothing was being edited.
+     *  And the other end of the highlight, so Ctrl+Z of a colour leaves the
+     *  same letters highlighted for the next try (JAN-1151). */
     QString m_snapshotTextFrame;
     Text::Caret m_snapshotCaret;
+    Text::Caret m_snapshotAnchor;
     QStringList m_snapshotGuideSelection;
     /** The artistic text the tool has just drawn and is still being typed
      *  into, and the undo index its Draw entry left. If its edit ends with

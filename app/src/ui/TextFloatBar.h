@@ -1,11 +1,14 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QFrame>
 #include <QHash>
 #include <QPointer>
 #include <QTimer>
 
 class CanvasView;
+class QColor;
+class QIcon;
 class QMenu;
 class QToolButton;
 
@@ -28,10 +31,11 @@ struct Colour;
  *  into the story while it is up, and on Wayland it needs no positioning from
  *  the compositor. It shows the moment the editor has a selection — while a
  *  drag is still drawing it out, too (JAN-1150) — sits above the selection,
- *  below it when there is no room above, and hides when the selection
- *  collapses or editing ends.
+ *  below it when there is no room above, beside it when there is room for
+ *  neither, never over it (JAN-1151), and hides when the selection collapses
+ *  or editing ends. Its pulldowns open away from the selection.
  *
- *  Its pulldowns open on hover (JAN-1150): resting the pointer on Style,
+ *  Its pulldowns open on hover (JAN-1150): moving the pointer onto Style,
  *  Colour, Align or More opens that one, moving along the bar swaps it for
  *  the next, and leaving both the bar and the open pulldown closes it after a
  *  short grace, so a diagonal move into the menu does not lose it. A click
@@ -54,6 +58,16 @@ public:
     /** The block types the first pulldown offers, by PAGE paragraph style
      *  name, in the reference's order. */
     static QStringList blockStyles();
+
+    /** The text colour picture (JAN-1151): an A in @a letters over a bar of
+     *  the same colour, on @a behind when that is valid. The bar's colour
+     *  pulldown, its text-colour row and the context toolbar's Text Colour
+     *  swatch all wear it. */
+    static QIcon textColourIcon(const QColor &letters, const QColor &behind, const QColor &ring,
+                                int side);
+    /** The highlight picture: a box filled with @a fill, or struck through in
+     *  red when @a fill is invalid — no highlight. */
+    static QIcon highlightIcon(const QColor &fill, const QColor &ring, int side);
 
     /** How long the pointer rests on a pulldown's button before it opens,
      *  and how long it may be away from the bar and the pulldown before that
@@ -91,4 +105,13 @@ private:
     QTimer m_hoverClose;
     QString m_hoverKey;
     QPointer<QMenu> m_openMenu;
+    /** Which side of the selection place() put the bar, so that its
+     *  pulldowns open away from the selection: up from above, down from
+     *  below, leftwards from the left. */
+    enum class Side { Above, Below, Right, Left };
+    Side m_side = Side::Above;
+    /** The pulldown that closed last, and how long ago, so the click on its
+     *  button that closed it does not open it again. */
+    QString m_lastClosed;
+    QElapsedTimer m_closedClock;
 };

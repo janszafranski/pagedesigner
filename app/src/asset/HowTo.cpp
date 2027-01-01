@@ -132,9 +132,12 @@ const Recipe kTopics[] = {
       "bar and the next one opens instead; move away and it closes. The first "
       "sets the paragraph's style: Normal, Heading 1 to 4, Code, Callout or "
       "Quote.",
-      "The A pulldown colours the letters, puts a highlight behind them, or does "
-      "both at once with one of the Recommended pairs. The next one aligns and "
-      "indents the paragraph.",
+      "The A pulldown says what each row changes. Text colour colours the "
+      "letters and shows each colour as an A over a bar; Highlight puts a "
+      "colour behind them and shows it as a filled box; Both sets the two "
+      "together, an A on its box. The A button itself shows the letters' "
+      "colour in the bar under it and their highlight behind it. The next "
+      "pulldown aligns and indents the paragraph.",
       "⋯ has Lists, Mark as Code, Clear Formatting, a new paragraph above or "
       "below, Copy and Delete. Each change is one Ctrl+Z.",
       "Right-click the highlighted words for Cut, Copy, Paste, Paste Unformatted "
