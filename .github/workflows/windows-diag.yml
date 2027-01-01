@@ -49,9 +49,8 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force asm | Out-Null
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi /FAs /Fa$PWD/asm/" `
+            "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi" `
             "-DCMAKE_EXE_LINKER_FLAGS=/DEBUG /OPT:REF /OPT:ICF" `
             -DBUILD_TESTING=ON "-DZLIB_ROOT=$env:ZLIB_ROOT"
       - name: Build tst_objects
@@ -70,9 +69,10 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: |
-          Get-ChildItem asm | Select-Object -First 5 | Format-Table Name
-          $f = Get-ChildItem asm -Filter 'MeshWarp*' | Select-Object -First 1
-          "listing: $f"
-          $lines = Get-Content $f.FullName
+          $cmd = (ninja -C build -t commands tst_objects | Select-String 'MeshWarp\.cpp' | Select-Object -First 1).Line
+          $cmd = $cmd -replace ' -c ', ' /FAs /FaMeshWarp.asm -c '
+          "command: $cmd"
+          Push-Location build; cmd /c $cmd; Pop-Location
+          $lines = Get-Content build\MeshWarp.asm
           $start = ($lines | Select-String -Pattern 'alongRow.*PROC' | Select-Object -First 1).LineNumber
-          if ($start) { $lines[($start-1)..($start+160)] }
+          if ($start) { $lines[($start-1)..($start+200)] } else { $lines | Select-String 'PROC' }
