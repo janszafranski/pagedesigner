@@ -283,10 +283,14 @@ done
 # because neither belongs in the suite's output: a test that leaves a coredump
 # behind every run is a test that spoils coredumps as evidence, and the three
 # that opened JAN-474 were evidence.
+#
+# And bounded, because on Windows that qFatal is a message box that waits for
+# somebody to close it (JAN-1145). A timeout still counts as obeyed: an
+# override to offscreen would have printed the version and exited 0 at once.
 set +e
 ( ulimit -c 0
   env -u DISPLAY -u WAYLAND_DISPLAY QT_QPA_PLATFORM=no-such-platform \
-      "$EXE" --version >/dev/null 2>&1 ) 2>/dev/null
+      timeout 30 "$EXE" --version >/dev/null 2>&1 ) 2>/dev/null
 OVERRIDE_STATUS=$?
 set -e
 [ "$OVERRIDE_STATUS" != 0 ] \

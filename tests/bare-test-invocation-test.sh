@@ -64,13 +64,20 @@ blind() {
 
 # Under GCC the binaries are in app/tests. Under MSVC they are in app, beside
 # the application, because qt_standard_project_setup() puts every executable
-# in one directory on Windows so each finds the DLLs (JAN-1145).
-TESTS="$BUILD/app/tests"
-ls "$TESTS"/tst_* >/dev/null 2>&1 || TESTS="$BUILD/app"
-# By name on Windows: Git Bash's find does not see the execute bit on an .exe.
-mapfile -t BINARIES < <(find "$TESTS" -maxdepth 1 -type f \
-                             \( -name 'tst_*.exe' -o \( -name 'tst_*' ! -name '*.*' -perm -u+x \) \) \
-                             | sort)
+# in one directory on Windows so each finds the DLLs -- and app/tests holds
+# only their tst_*_autogen directories (JAN-1145).
+BINARIES=()
+for dir in "$BUILD/app/tests" "$BUILD/app"; do
+    for exe in "$dir"/tst_*; do
+        [ -f "$exe" ] && [ -x "$exe" ] || continue
+        case "$(basename "$exe")" in
+            *.exe) ;;
+            *.*) continue ;; # .pdb, .ilk, .manifest
+        esac
+        BINARIES+=("$exe")
+    done
+    [ "${#BINARIES[@]}" -eq 0 ] || break
+done
 [ "${#BINARIES[@]}" -gt 0 ] \
     || fail "no tst_* binaries under $BUILD/app/tests or $BUILD/app — nothing was checked"
 
