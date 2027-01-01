@@ -280,9 +280,10 @@ Measured measure(const QString &path)
 Decoded read(const QString &path)
 {
     Decoded out;
-    out.error = QStringLiteral("This installation cannot read JPEG XR pictures. Install %1.")
-                    .arg(howToInstall());
-    Q_UNUSED(path);
+    // Named, so "this file" and "pictures do not work" are told apart (JAN-1145).
+    out.error = QStringLiteral("%1 is a JPEG XR picture, and this installation cannot read "
+                               "JPEG XR pictures. Install %2.")
+                    .arg(QFileInfo(path).fileName(), howToInstall());
     return out;
 }
 

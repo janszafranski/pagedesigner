@@ -35,12 +35,18 @@
 # Run as:  bash tests/bare-test-invocation-test.sh <binary dir>
 set -euo pipefail
 
+# Under ctest on Windows, Git Bash inherits a PATH with C:\Windows\System32
+# ahead of its own /usr/bin, so `find` and `timeout` are Windows' programs of
+# the same name and not the ones this is written for (JAN-1145).
+if [ -d /usr/bin ] && command -v cygpath >/dev/null 2>&1; then PATH="/usr/bin:$PATH"; fi
+
 BUILD="${1:?usage: bare-test-invocation-test.sh <binary dir>}"
 
 fail() { printf 'bare-test-invocation-test: %s\n' "$*" >&2; exit 1; }
 ok()   { printf '  ok  %s\n' "$*"; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pagedesigner-bare.XXXXXX")"
+if command -v cygpath >/dev/null 2>&1; then WORK="$(cygpath -m "$WORK")"; fi
 trap 'rm -rf "$WORK"' EXIT
 
 # A throwaway HOME and XDG tree as well as no display: the colour-scheme mode
@@ -56,10 +62,24 @@ blind() {
         "$@"
 }
 
-mapfile -t BINARIES < <(find "$BUILD/app/tests" -maxdepth 1 -type f -name 'tst_*' \
-                             -perm -u+x | sort)
+# Under GCC the binaries are in app/tests. Under MSVC they are in app, beside
+# the application, because qt_standard_project_setup() puts every executable
+# in one directory on Windows so each finds the DLLs -- and app/tests holds
+# only their tst_*_autogen directories (JAN-1145).
+BINARIES=()
+for dir in "$BUILD/app/tests" "$BUILD/app"; do
+    for exe in "$dir"/tst_*; do
+        [ -f "$exe" ] && [ -x "$exe" ] || continue
+        case "$(basename "$exe")" in
+            *.exe) ;;
+            *.*) continue ;; # .pdb, .ilk, .manifest
+        esac
+        BINARIES+=("$exe")
+    done
+    [ "${#BINARIES[@]}" -eq 0 ] || break
+done
 [ "${#BINARIES[@]}" -gt 0 ] \
-    || fail "no tst_* binaries under $BUILD/app/tests — nothing was checked"
+    || fail "no tst_* binaries under $BUILD/app/tests or $BUILD/app — nothing was checked"
 
 for exe in "${BINARIES[@]}"; do
     name="$(basename "$exe")"

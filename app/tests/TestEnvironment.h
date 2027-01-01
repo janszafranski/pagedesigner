@@ -1,6 +1,10 @@
 #pragma once
 
 #include <QByteArray>
+#include <QDir>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QString>
 #include <QtEnvironmentVariables>
 
 // The environment `app/tests/CMakeLists.txt` hands every test in its `ENVIRONMENT`
@@ -80,6 +84,39 @@ inline void adopt()
     offerDefault("QT_LOGGING_RULES", "qt.qpa.*=false");
     offerDefault("JUSTA_THEME_FILE",
                  PAGEDESIGNER_BINARY_DIR "/suite-theme/" PAGEDESIGNER_TEST_NAME ".json");
+#ifdef Q_OS_WIN
+    // On Windows the preferences are in the registry, under the same key for
+    // a test as for the person running it, and the XDG variables the tests
+    // set do not move them: `TestApp::init()` clearing its settings would
+    // clear theirs. So the suite keeps them in a file of its own in the build
+    // tree, as it does on Linux (JAN-1145).
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral(PAGEDESIGNER_BINARY_DIR "/settings/" PAGEDESIGNER_TEST_NAME));
+#endif
+}
+
+/** Whether @a path, one of the application's data paths, is inside the
+ *  scratch directory @a dir that a case pointed XDG_DATA_HOME at.
+ *
+ *  Windows reads no XDG_DATA_HOME. There a suite that needs this runs in
+ *  QStandardPaths' test mode, and its scratch is that `qttest` tree beside the
+ *  person's own, emptied here so that a case starts as clean as it would in a
+ *  new QTemporaryDir (JAN-1145). */
+inline bool dataInScratch(const QString &path, const QString &dir)
+{
+#ifdef Q_OS_WIN
+    Q_UNUSED(dir);
+    for (const auto location : {QStandardPaths::GenericDataLocation,
+                                QStandardPaths::AppDataLocation}) {
+        const QString root = QStandardPaths::writableLocation(location);
+        if (root.contains(QLatin1String("/qttest")))
+            QDir(root).removeRecursively();
+    }
+    return path.contains(QLatin1String("/qttest"));
+#else
+    return path.startsWith(dir);
+#endif
 }
 
 } // namespace TestEnvironment

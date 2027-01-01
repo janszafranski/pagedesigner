@@ -3539,9 +3539,18 @@ void TestPictures::withNoNetworkTheAiGeneratorSaysSoInASentence()
     // it. Port 1 on the loopback interface refuses every connection and needs
     // no DNS, so this is the same answer on a machine with the internet and on
     // one without.
+    //
+    // Windows answers that refusal late: it retries a refused connection
+    // before giving up, and at 4 seconds it had not (JAN-1145). So it gets a
+    // budget the refusal fits in, and the case still fails if it never comes.
     Ai::setEndpoint(QStringLiteral("http://127.0.0.1:1/"));
+#ifdef Q_OS_WIN
+    const int budget = 30000;
+#else
+    const int budget = 4000;
+#endif
     const Ai::Result failed =
-        Ai::generate(QStringLiteral("a lighthouse at dawn"), QSize(64, 64), 4000);
+        Ai::generate(QStringLiteral("a lighthouse at dawn"), QSize(64, 64), budget);
     Ai::setEndpoint(QString());
     QCOMPARE(Ai::endpoint(), Ai::defaultEndpoint());
 

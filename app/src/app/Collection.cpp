@@ -237,7 +237,12 @@ PictureEditor pictureEditor(const QString &configured)
     if (found.isEmpty())
         return editor;
     editor.executable = found;
+#ifdef Q_OS_WIN
+    // "Edit in gimp", not "Edit in gimp.exe" (JAN-1145).
+    editor.name = QFileInfo(found).completeBaseName();
+#else
     editor.name = QFileInfo(found).fileName();
+#endif
     editor.isSibling = false;
     return editor;
 }

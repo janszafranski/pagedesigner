@@ -63,8 +63,13 @@ QPointF Mesh::point(int row, int column) const
 {
     if (!isSet())
         return QPointF();
-    const int r = qBound(0, row, rows);
-    const int c = qBound(0, column, columns);
+    // Clamped by value and not with qBound(), which returns a reference: MSVC
+    // 14.52 at /O2 picked between qBound's two references with a cmov from a
+    // stack slot it never wrote, and read the index through whatever was left
+    // there -- an access violation on every smooth mesh, in a Windows user's
+    // mesh-warp drag as in the test (JAN-1145).
+    const int r = row < 0 ? 0 : (row > rows ? rows : row);
+    const int c = column < 0 ? 0 : (column > columns ? columns : column);
     return points.at(r * (columns + 1) + c);
 }
 

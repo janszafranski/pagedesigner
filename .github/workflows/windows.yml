@@ -17,7 +17,7 @@ name: Windows
 # Unsigned: there is no certificate, so SmartScreen warns on first run.
 #
 # The `windows-tests` job builds the application's whole test suite with
-# MSVC from the same commit, and runs it offscreen bar two named exclusion
+# MSVC from the same commit, and runs it offscreen bar the named exclusion
 # lists (see the step): once with glass off and once with PAGEDESIGNER_GLASS=1
 # (JAN-1136). The exe job above keeps BUILD_TESTING=OFF so
 # the installer does not wait for the suite.
@@ -72,10 +72,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "ZLIB_ROOT=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows" >> $env:GITHUB_ENV
 
+      # 14.44, the Visual Studio 2022 compiler Qt 6.9.3 is itself built with,
+      # and not the image's default 14.52: at /O2, 14.52 reads a reference out
+      # of a stack slot it never wrote. It crashed every smooth mesh warp in
+      # the shipped exe; 14.44 builds the same source correctly (JAN-1145).
       - name: MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+          toolset: '14.44'
 
       - name: Configure
         shell: pwsh
@@ -190,7 +195,7 @@ jobs:
     runs-on: windows-latest
     env:
       LINUX_GATE_OUT: tst_ppp|tst_ppack|tst_theme|install-destinations|resolver-not-forked|guides-lint|guides-portable|guides-populated
-      WIN_PENDING: tst_model|tst_objects|tst_pictures|tst_publish|tst_text|tst_assets|tst_app|tst_window|tst_ai|guides-html|workspace-reap|windowless-options|bare-test-invocation|install-scope
+      WIN_OUT: install-scope|workspace-reap|guides-html
     timeout-minutes: 150
 
     steps:
@@ -219,10 +224,21 @@ jobs:
           # The test executables run from the build tree, so zlib's DLL has to be on PATH.
           "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin" >> $env:GITHUB_PATH
 
+      # The suite measures text, and offscreen Qt on Windows reads no system
+      # fonts: without these every layout case fails (JAN-1145).
+      - name: The fonts the suite measures with
+        shell: pwsh
+        run: ./packaging/windows/test-fonts.ps1 -Dir "$env:RUNNER_TEMP\fonts"
+
+      # 14.44, the Visual Studio 2022 compiler Qt 6.9.3 is itself built with,
+      # and not the image's default 14.52: at /O2, 14.52 reads a reference out
+      # of a stack slot it never wrote. It crashed every smooth mesh warp in
+      # the shipped exe; 14.44 builds the same source correctly (JAN-1145).
       - name: MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+          toolset: '14.44'
 
       - name: Configure
         shell: pwsh
@@ -244,19 +260,58 @@ jobs:
       # darkly6.so, Jan's install tree, the collection's working tree, and the
       # byte-exact PDFs.
       #
-      # The second fourteen failed the first time the suite ran under MSVC
-      # (run 53035758142). None of them is glass. Three are crashes in shipped
-      # code; the rest assume Linux paths. JAN-1145 owns them: take each
-      # name out of WIN_PENDING as it passes on Windows.
+      # The second list is what does not exist on Windows, so has nothing
+      # there to test (JAN-1145):
+      #
+      # - install-scope: install.sh and its source guard are the Linux
+      #   installer, into ~/.local. Windows is installed by Inno Setup
+      #   (packaging/windows/pagedesigner.iss), smoke-tested by windows-exe.
+      # - workspace-reap: an agent tool for the Paperclip workspaces on Jan's
+      #   Linux desktop. It is never shipped and never run on Windows.
+      # - guides-html: compares the user guide, built here, with the committed
+      #   one byte for byte. The guide is generated on Linux and its "Where"
+      #   table names the Linux directories; on Windows the same functions
+      #   return %APPDATA% paths, so the comparison measures the platform and
+      #   not the guide. Linux runs it in hints.yml.
       - name: Tests, glass off
         shell: pwsh
-        run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_PENDING }})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_OUT }})$"
 
       - name: Tests, glass on (PAGEDESIGNER_GLASS=1)
         shell: pwsh
         env:
           PAGEDESIGNER_GLASS: '1'
-        run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_PENDING }})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_OUT }})$"
+
+      # A QTest binary's report does not reach a pipe here -- ctest shows a
+      # failed Qt test with no lines at all, and so did pwsh and Git Bash --
+      # but `-o <file>` arrives (JAN-1145). tst_window's row groups each
+      # overwrite that file, so every case is run on its own and only the
+      # ones that fail are printed: a red run says which case, and why.
+      - name: What each failed Qt test said
+        if: failure()
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          out="$RUNNER_TEMP/case.txt"
+          for name in $(cut -d: -f2 build/Testing/Temporary/LastTestsFailed*.log 2>/dev/null | tr -d '\r'); do
+            exe="build/app/$name.exe"
+            [ -f "$exe" ] || continue
+            echo "::group::$name"
+            for fn in $("$exe" -functions | tr -d '\r' | sed -n 's/()$//p'); do
+              rm -f "$out"
+              status=0
+              JUSTA_THEME_FILE="$RUNNER_TEMP/$name-theme.json" "$exe" "$fn" -maxwarnings 0 \
+                -o "$out,txt" >/dev/null 2>"$RUNNER_TEMP/case.err" || status=$?
+              if [ "$status" != 0 ]; then
+                echo "--- $fn exited $status"
+                grep -v '^PASS   :' "$out" 2>/dev/null || true
+                tail -n 20 "$RUNNER_TEMP/case.err"
+              fi
+            done
+            echo "::endgroup::"
+          done
 
       # What the runner's own Windows desktop answers when a see-through window
       # asks for Mica: the build, Transparency effects, and the two HRESULTs
