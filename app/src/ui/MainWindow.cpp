@@ -389,8 +389,11 @@ MainWindow::MainWindow(QWidget *parent)
     // with glass off the window is built exactly as it was. Being see-through
     // is not wearing glass: until the desktop says it is frosting this window
     // every surface is painted solid, so the window looks as it does today.
-    if (App::Glass::windowMaySeeThrough())
+    if (App::Glass::windowMaySeeThrough()) {
         setAttribute(Qt::WA_TranslucentBackground);
+        // And its pop-ups, each before its own window exists (JAN-1152).
+        App::Glass::installPopupGlass();
+    }
     // Whether the desktop frosts this window is asked even when glass is off
     // and the window is solid (JAN-1132): it is what the Glass switch needs to
     // know to be greyed out where glass cannot work, before anyone ticks it.
@@ -398,7 +401,30 @@ MainWindow::MainWindow(QWidget *parent)
     if (App::Glass::whyUnavailable().isEmpty()) {
         m_frost = new App::Glass::FrostWatch(this);
         connect(m_frost, &App::Glass::FrostWatch::frostedChanged, this, [this] { applyGlass(); });
-        connect(m_frost, &App::Glass::FrostWatch::settled, this, [this] { refreshGlassSwitch(); });
+        connect(m_frost, &App::Glass::FrostWatch::settled, this, [this] {
+            refreshGlassSwitch();
+            rememberFrost();
+        });
+        // The window wears last run's answer from its first frame, and the
+        // desktop's answer, once it is on the screen to be asked about, puts
+        // it right (JAN-1152). So glass is in the stylesheet before the first
+        // show, and nothing is restyled a quarter of a second in.
+        if (testAttribute(Qt::WA_TranslucentBackground)) {
+            const QSettings settings;
+            m_frost->presume(settings.value(QStringLiteral("glass/desktopFrosts")).toBool(),
+                             settings.value(QStringLiteral("glass/desktopFrostsPopups")).toBool(),
+                             settings.value(QStringLiteral("glass/popupFloor"), 1.0).toDouble());
+            // And the stylesheet says glass before any widget below exists.
+            // Restyling a built window is what cost the time: 3.0 s on Jan's
+            // machine with the window on the screen, 1.6 s before its first
+            // show. Polished once, in glass, it costs nothing extra.
+            if (m_frost->frosted() && App::Glass::wanted()
+                && (!Tokens::glass() || Tokens::glassPopups() != m_frost->popups())) {
+                Tokens::setGlass(true);
+                Tokens::setGlassPopups(m_frost->popups());
+                DesktopTheme::restyle();
+            }
+        }
     }
     if (testAttribute(Qt::WA_TranslucentBackground)) {
         // What the frost has behind it decides how solid the sheet is
@@ -460,7 +486,9 @@ MainWindow::~MainWindow()
         child->disconnect(this);
     if (m_glassActive) {
         App::Glass::setPainting(false);
+        App::Glass::setPopupsPainting(false);
         Tokens::setGlass(false);
+        Tokens::setGlassPopups(false);
     }
     // What Edit in PAINTcanvas wrote out goes with the window. The bytes are
     // in the publication either way, so there is nothing here to keep.
