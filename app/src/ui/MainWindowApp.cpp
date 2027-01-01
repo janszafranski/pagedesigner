@@ -14,6 +14,10 @@
 #include "TextEditor.h"
 #include "MainWindow.h"
 
+#include <QSettings>
+#include <QElapsedTimer>
+#include <cstdio>
+
 #include "AiDialog.h"
 #include "../doc/AiLayout.h"
 #include "GuideWindow.h"
@@ -1196,15 +1200,43 @@ void MainWindow::applyGlass()
     refreshGlassSwitch();
     const bool on = testAttribute(Qt::WA_TranslucentBackground) && m_frost && m_frost->frosted()
                     && App::Glass::wanted() && m_solidHolds == 0;
-    if (on == m_glassActive)
+    // The pop-ups only where the desktop frosts them as well (JAN-1152).
+    const bool popups = on && m_frost->popups();
+    if (on == m_glassActive && popups == Tokens::glassPopups())
         return;
     m_glassActive = on;
     // The painted surfaces (the desk round the page, the rulers) ask
-    // App::Glass::paints(); the styled ones are app.qss plus glass.qss.
+    // App::Glass::paints(); the styled ones are app.qss plus glass.qss, and
+    // glass-popups.qss for the pop-ups.
     App::Glass::setPainting(on);
-    Tokens::setGlass(on);
-    DesktopTheme::restyle();
+    App::Glass::setPopupsPainting(popups);
+    App::Glass::setPopupFloor(m_frost ? m_frost->popupFloor() : 1);
+    // Only when the stylesheet is not already saying it: the constructor puts
+    // a presumed glass in before the window is built (JAN-1152).
+    if (Tokens::glass() != on || Tokens::glassPopups() != popups) {
+        Tokens::setGlass(on);
+        Tokens::setGlassPopups(popups);
+        QElapsedTimer took;
+        took.start();
+        DesktopTheme::restyle();
+        if (qEnvironmentVariableIsSet("PAGEDESIGNER_GLASS"))
+            fprintf(stderr, "glass: restyled %s in %lld ms\n", on ? "to glass" : "to solid", took.elapsed());
+    }
     repaintGlass();
+}
+
+void MainWindow::rememberFrost()
+{
+    // What the next start presumes (FrostWatch::presume). Only a real answer.
+    if (!m_frost || !m_frost->answered())
+        return;
+    QSettings settings;
+    settings.setValue(QStringLiteral("glass/desktopFrosts"), m_frost->frosted());
+    settings.setValue(QStringLiteral("glass/desktopFrostsPopups"), m_frost->popups());
+    settings.setValue(QStringLiteral("glass/popupFloor"), m_frost->popupFloor());
+    // Now, not whenever Qt next writes the file: a run that ends without
+    // closing its window would otherwise keep nothing.
+    settings.sync();
 }
 
 void MainWindow::repaintGlass()

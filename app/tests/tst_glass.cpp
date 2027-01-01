@@ -27,6 +27,10 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QMenu>
+#include <QToolTip>
+#include <QAbstractItemView>
 #include <QDialog>
 #include <QTimer>
 #include <QDir>
@@ -133,6 +137,10 @@ public:
     /** How the frost is finished: Jan's desktop's own values (JAN-1131). */
     double contrast = 0.89, brightness = 1.0, vibrancy = 0.5;
     bool finishes = true;
+    /** Whether pop-ups are frosted too, and how solid their pixels must be
+     *  (JAN-1152). Jan's desktop today: off, and 0.6. */
+    bool popups = false;
+    double popupFloor = 0.6;
     QList<QByteArray> asked;
 
 private:
@@ -155,6 +163,13 @@ private:
             return QByteArrayLiteral(R"({"no_blur": )") + (noBlur ? "true" : "false") + "}";
         if (request == "j/getprop address:0xbeef opaque")
             return QByteArrayLiteral(R"({"opaque": )") + (opaque ? "true" : "false") + "}";
+        if (request == "j/getoption decoration:blur:popups")
+            return QByteArrayLiteral(R"({"option": "decoration:blur:popups", "bool": )")
+                   + (popups ? "true" : "false") + ", \"set\": true }";
+        if (request == "j/getoption decoration:blur:popups_ignorealpha")
+            return QStringLiteral(R"({"option": "decoration:blur:popups_ignorealpha", "float": %1, "set": true})")
+                .arg(popupFloor, 0, 'f', 6)
+                .toUtf8();
         const QByteArray finish = "j/getoption decoration:blur:";
         if (finishes && request.startsWith(finish)) {
             const QByteArray name = request.mid(finish.size());
@@ -215,6 +230,15 @@ private slots:
     void solidModeHasNoLineUnderTheIconBarEither();
     void thePageStaysSolidPaperOnGlass();
     void glassOffPaintsTheWindowAsBefore();
+
+    // --- the pop-ups, and the first frame (JAN-1152)
+    void thePopupsLayerResolvesEveryToken();
+    void popupsAreMadeSeeThroughBeforeTheyExist();
+    void popupsStaySolidWhereTheDesktopDoesNotFrostThem();
+    void popupsWearGlassWhereTheDesktopFrostsThem_data();
+    void popupsWearGlassWhereTheDesktopFrostsThem();
+    void theWindowWearsGlassFromItsFirstFrame();
+    void aWindowThatIsNoLongerFrostedGoesSolid();
 
     // --- text stays readable on any wallpaper (JAN-1131)
     void theWallpaperIsReadFromTheShellsSettings();
@@ -282,6 +306,10 @@ void TestGlass::cleanup()
     App::Glass::setPainting(false);
     App::Glass::setPhotographing(false);
     Tokens::setGlass(false);
+    Tokens::setGlassPopups(false);
+    App::Glass::setPopupsPainting(false);
+    App::Glass::setPopupFloor(1);
+    QSettings().remove(QStringLiteral("glass")); // the last answer a window kept
     App::Glass::setBackdrop(App::Glass::backdrop({}, {}));
     qunsetenv("PAGEDESIGNER_GLASS");
     App::setPreferences(App::Preferences());
@@ -558,7 +586,7 @@ public:
     /** With @a wallpaper as the shell's wallpaper, in a settings folder of the
      *  test's own — never the settings of the desktop the tests run on. A null
      *  picture is a shell that names none. */
-    explicit GlassWindow(Tokens::Theme theme, const QImage &wallpaper = QImage())
+    explicit GlassWindow(Tokens::Theme theme, const QImage &wallpaper = QImage(), bool show = true)
         : m_xdg("XDG_RUNTIME_DIR", m_runtime.path().toUtf8()),
           m_sig("HYPRLAND_INSTANCE_SIGNATURE", "test-signature"),
           m_on("PAGEDESIGNER_GLASS", "1"),
@@ -573,7 +601,8 @@ public:
         App::Glass::assumeDesktopForTests(true);
         window = std::make_unique<MainWindow>();
         window->resize(1600, 1000);
-        window->show();
+        if (show)
+            window->show();
     }
 
     /** Writes @a wallpaper as @a name and points the shell's settings at it,
@@ -604,6 +633,7 @@ public:
         Tokens::setTheme(m_was);
     }
     bool ready() const { return m_desktop.listening(); }
+    FakeDesktop &desktop() { return m_desktop; }
 
     /** The whole window as Qt composes it, on a clear ground: what the desktop
      *  is handed to frost behind. */
@@ -1776,6 +1806,234 @@ void TestGlass::aNewWallpaperIsMeasuredAgain()
     // And back.
     g.setWallpaper(wallpaper(QStringLiteral("dark")), QStringLiteral("third.png"));
     QTRY_COMPARE_WITH_TIMEOUT(App::Glass::sheetColour().alphaF(), chosenSheet(), 5000);
+}
+
+// ------------------------------------------- the pop-ups, the first frame
+
+namespace {
+
+/** @a popup painted as Qt composes it, on a clear ground: what the desktop is
+ *  handed to frost behind it. */
+QImage popupPicture(QWidget *popup)
+{
+    popup->ensurePolished();
+    QImage image(popup->size(), QImage::Format_ARGB32);
+    image.fill(Qt::transparent);
+    popup->render(&image, QPoint(), QRegion(), QWidget::DrawWindowBackground | QWidget::DrawChildren);
+    return image;
+}
+
+/** A menu the way the app builds them, shown, with its window created. */
+std::unique_ptr<QMenu> openMenu(QWidget *parent)
+{
+    auto menu = std::make_unique<QMenu>(parent);
+    menu->addAction(QStringLiteral("New Publication"));
+    menu->addAction(QStringLiteral("Open…"));
+    menu->addSeparator();
+    menu->addAction(QStringLiteral("A rather longer item to give the menu some width"));
+    menu->popup(QPoint(40, 40));
+    return menu;
+}
+
+QWidget *tooltipWindow()
+{
+    for (QWidget *w : QApplication::topLevelWidgets())
+        if (qstrcmp(w->metaObject()->className(), "QTipLabel") == 0 && w->isVisible())
+            return w;
+    return nullptr;
+}
+
+} // namespace
+
+void TestGlass::thePopupsLayerResolvesEveryToken()
+{
+    QString error;
+    const QString layer = Tokens::popupGlassSheet(&error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QVERIFY(layer.contains(QStringLiteral("QMenu")));
+    QVERIFY(!layer.contains(QLatin1Char('@')));
+    // In the sheet only while the window wears glass and the pop-ups do too.
+    Tokens::setGlassPopups(true);
+    QVERIFY(!Tokens::stylesheet().contains(layer)); // the window is solid
+    Tokens::setGlass(true);
+    QVERIFY(Tokens::stylesheet().endsWith(layer));
+    Tokens::setGlassPopups(false);
+    QVERIFY(!Tokens::stylesheet().contains(layer));
+}
+
+void TestGlass::popupsAreMadeSeeThroughBeforeTheyExist()
+{
+    // A pop-up, like the window, can only be see-through if it is made so
+    // before its native window is created, and Qt creates a menu's, a combo
+    // list's and a tooltip's on their first showing.
+    GlassWindow g(Tokens::Theme::Dark);
+    QVERIFY(g.ready());
+    QTRY_VERIFY_WITH_TIMEOUT(g.window->glassActive(), 5000);
+
+    const auto seeThrough = [](QWidget *w) {
+        return w && w->testAttribute(Qt::WA_WState_Created) && w->testAttribute(Qt::WA_TranslucentBackground)
+               && w->windowHandle() && w->windowHandle()->format().hasAlpha();
+    };
+    const auto menu = openMenu(g.window.get());
+    QTRY_VERIFY_WITH_TIMEOUT(menu->isVisible(), 5000);
+    QVERIFY2(seeThrough(menu.get()), "a menu of the window");
+    menu->close();
+
+    // A right-click menu is built with no parent at all.
+    QMenu loose;
+    loose.addAction(QStringLiteral("Cut"));
+    loose.popup(QPoint(60, 60));
+    QTRY_VERIFY_WITH_TIMEOUT(loose.isVisible(), 5000);
+    QVERIFY2(seeThrough(&loose), "a menu with no parent");
+    loose.close();
+
+    auto *combo = new QComboBox(g.window->statusBar());
+    combo->addItems({QStringLiteral("Millimetres"), QStringLiteral("Inches")});
+    combo->show();
+    combo->showPopup();
+    QWidget *list = combo->view()->window();
+    QTRY_VERIFY_WITH_TIMEOUT(list->isVisible(), 5000);
+    QVERIFY(list != g.window.get());
+    QVERIFY2(seeThrough(list), "a combo box's list");
+    combo->hidePopup();
+
+    QToolTip::showText(g.window->mapToGlobal(QPoint(50, 50)), QStringLiteral("A tooltip"), g.window.get());
+    QTRY_VERIFY_WITH_TIMEOUT(tooltipWindow(), 5000);
+    QVERIFY2(seeThrough(tooltipWindow()), "a tooltip");
+    QToolTip::hideText();
+
+    // With glass off, a new pop-up is built exactly as before.
+    const EnvGuard off("PAGEDESIGNER_GLASS", "0");
+    QMenu solid;
+    solid.addAction(QStringLiteral("Cut"));
+    solid.popup(QPoint(60, 60));
+    QTRY_VERIFY_WITH_TIMEOUT(solid.isVisible(), 5000);
+    QVERIFY(!solid.testAttribute(Qt::WA_TranslucentBackground));
+    solid.close();
+}
+
+void TestGlass::popupsStaySolidWhereTheDesktopDoesNotFrostThem()
+{
+    // Jan's desktop today: the window is frosted, its pop-ups are not
+    // (`decoration:blur:popups` is off). A see-through menu there would be
+    // clear glass, so it is app.qss's solid menu.
+    GlassWindow g(Tokens::Theme::Dark);
+    QVERIFY(g.ready());
+    QTRY_VERIFY_WITH_TIMEOUT(g.window->glassActive() && g.desktop().asked.contains(
+                                 "j/getoption decoration:blur:popups"), 5000);
+    QCoreApplication::processEvents();
+    QVERIFY(!Tokens::glassPopups());
+    QVERIFY(!App::Glass::popupsPainting());
+    const auto menu = openMenu(g.window.get());
+    QTRY_VERIFY_WITH_TIMEOUT(menu->isVisible(), 5000);
+    const QColor got = popupPicture(menu.get()).pixelColor(3, menu->height() / 2);
+    QCOMPARE(got.alpha(), 255);
+    QCOMPARE(got.rgb(), Tokens::colour(QStringLiteral("surface-raised")).rgb());
+}
+
+void TestGlass::popupsWearGlassWhereTheDesktopFrostsThem_data()
+{
+    QTest::addColumn<Tokens::Theme>("theme");
+    QTest::newRow("light") << Tokens::Theme::Light;
+    QTest::newRow("dark") << Tokens::Theme::Dark;
+}
+
+void TestGlass::popupsWearGlassWhereTheDesktopFrostsThem()
+{
+    QFETCH(Tokens::Theme, theme);
+    GlassWindow g(theme, QImage(), false);
+    QVERIFY(g.ready());
+    g.desktop().popups = true;
+    g.desktop().popupFloor = 0.6;
+    g.window->show();
+    QTRY_VERIFY_WITH_TIMEOUT(g.window->glassActive() && Tokens::glassPopups(), 5000);
+    QVERIFY(App::Glass::popupsPainting());
+
+    // The pop-up's sheet: the window's, and never less solid than the pixels
+    // the desktop would otherwise throw away.
+    const QColor sheet = App::Glass::popupSheetColour();
+    QVERIFY2(sheet.alphaF() >= 0.6 && sheet.alpha() >= App::Glass::sheetColour().alpha(),
+             qPrintable(argb(sheet)));
+    QVERIFY(sheet.alpha() < 255);
+    // Glass text on it reads over the worst there is behind it.
+    for (const QColor &behind : {QColor(Qt::white), QColor(Qt::black)}) {
+        const double ratio = App::Glass::contrastRatio(Tokens::glassColour(QStringLiteral("glass-text")),
+                                                       App::Glass::over(sheet, behind));
+        QVERIFY2(ratio >= App::Glass::kTextContrast, qPrintable(QString::number(ratio)));
+    }
+
+    const auto menu = openMenu(g.window.get());
+    QTRY_VERIFY_WITH_TIMEOUT(menu->isVisible(), 5000);
+    const QColor got = popupPicture(menu.get()).pixelColor(3, menu->height() / 2);
+    QVERIFY2(same(got, sheet), qPrintable(argb(got) + " is not the pop-up sheet " + argb(sheet)));
+    menu->close();
+
+    auto *combo = new QComboBox(g.window->statusBar());
+    combo->addItems({QStringLiteral("Millimetres"), QStringLiteral("Inches")});
+    combo->show();
+    combo->showPopup();
+    QWidget *list = combo->view()->window();
+    QTRY_VERIFY_WITH_TIMEOUT(list->isVisible(), 5000);
+    const QImage listPicture = popupPicture(list);
+    const QColor row = listPicture.pixelColor(listPicture.width() - 4, listPicture.height() - 4);
+    QVERIFY2(row.alpha() < 255, qPrintable("a combo's list is solid: " + argb(row)));
+    combo->hidePopup();
+
+    // The desktop stops frosting pop-ups: they go solid, the window stays glass.
+    g.desktop().popups = false;
+    QTRY_COMPARE_WITH_TIMEOUT(g.desktop().listeners(), 1, 5000);
+    g.desktop().reload();
+    QTRY_VERIFY_WITH_TIMEOUT(!Tokens::glassPopups(), 5000);
+    QVERIFY(g.window->glassActive());
+    QVERIFY(!App::Glass::popupsPainting());
+}
+
+void TestGlass::theWindowWearsGlassFromItsFirstFrame()
+{
+    // Hyprland can only answer for a window that is on the screen. The window
+    // used to open solid and turn to glass when the answer came (JAN-1152);
+    // now the answer is kept, and the next start wears it before the first show.
+    {
+        GlassWindow first(Tokens::Theme::Dark, QImage(), false);
+        QVERIFY(first.ready());
+        QVERIFY(!first.window->glassActive()); // nothing kept yet: solid
+        first.window->show();
+        QTRY_VERIFY_WITH_TIMEOUT(first.window->glassActive(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(QSettings().value(QStringLiteral("glass/desktopFrosts")).toBool(), 5000);
+    }
+    Tokens::setGlass(false);
+    App::Glass::setPainting(false);
+    GlassWindow next(Tokens::Theme::Dark, QImage(), false);
+    QVERIFY(!next.window->isVisible());
+    QVERIFY(next.window->glassActive());
+    QVERIFY(Tokens::glass());
+    QVERIFY(App::Glass::paints(next.window.get()));
+    // Painted as glass before it was ever shown.
+    const QImage before = next.picture();
+    const QPoint menuAt = next.window->menuBar()->mapTo(next.window.get(),
+                                                        QPoint(next.window->menuBar()->width() - 300, 4));
+    QVERIFY2(same(before.pixelColor(menuAt), App::Glass::sheetColour()), qPrintable(argb(before.pixelColor(menuAt))));
+
+    // The desktop is still asked, and agrees: nothing changes.
+    next.window->show();
+    QTRY_VERIFY_WITH_TIMEOUT(next.desktop().asked.contains("j/getprop address:0xbeef opaque"), 5000);
+    QTest::qWait(100);
+    QVERIFY(next.window->glassActive());
+}
+
+void TestGlass::aWindowThatIsNoLongerFrostedGoesSolid()
+{
+    // The kept answer is only a start. The desktop's own answer wins, and is
+    // kept in turn, so the start after that is solid from its first frame.
+    QSettings().setValue(QStringLiteral("glass/desktopFrosts"), true);
+    GlassWindow g(Tokens::Theme::Dark, QImage(), false);
+    QVERIFY(g.ready());
+    QVERIFY(g.window->glassActive());
+    g.desktop().noBlur = true;
+    g.window->show();
+    QTRY_VERIFY_WITH_TIMEOUT(!g.window->glassActive(), 5000);
+    QVERIFY(!Tokens::glass());
+    QTRY_VERIFY_WITH_TIMEOUT(!QSettings().value(QStringLiteral("glass/desktopFrosts")).toBool(), 5000);
 }
 
 QTEST_MAIN(TestGlass)

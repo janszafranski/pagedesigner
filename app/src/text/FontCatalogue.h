@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QObject>
 #include <QString>
 #include <QStringList>
 
@@ -42,18 +43,37 @@ public:
     // --- the panel's own lists, which persist between sessions -----------
     QStringList recent() const { return m_recent; }
     void noteUsed(const QString &family);
-    QStringList favourites() const { return m_favourites; }
-    bool isFavourite(const QString &family) const { return m_favourites.contains(family); }
-    void setFavourite(const QString &family, bool favourite);
 
-    /** Read and write both lists. The panel calls `load()` once and `save()`
-     *  whenever either changes. */
+    /** The favourite families, sorted. Read from the settings on every call
+     *  rather than held, because two places keep a catalogue — the Fonts
+     *  panel and the text bar's Font pulldown — and a favourite added in one
+     *  has to be a favourite in the other (JAN-1155). */
+    static QStringList favourites();
+    static bool isFavourite(const QString &family);
+    /** Add or remove @a family, and say so through `FontFavourites` when that
+     *  changed anything. */
+    static void setFavourite(const QString &family, bool favourite);
+
+    /** Read and write the recent list. The panel calls `load()` once and
+     *  `save()` whenever it changes. */
     void load();
     void save() const;
 
 private:
     QStringList m_recent;
-    QStringList m_favourites;
+};
+
+/** Says when the favourite fonts change, wherever they were changed from, so
+ *  every list showing them can redraw. One for the process. */
+class FontFavourites : public QObject
+{
+    Q_OBJECT
+
+public:
+    static FontFavourites &instance();
+
+Q_SIGNALS:
+    void changed();
 };
 
 } // namespace Text

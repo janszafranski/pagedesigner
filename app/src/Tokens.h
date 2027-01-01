@@ -94,6 +94,14 @@ void setGlass(bool glass);
 bool glass();
 QString glassSheet(QString *error = nullptr);
 
+/** The pop-ups' half of glass (JAN-1152): while this and `glass()` are both on,
+ *  `stylesheet()` ends with `popupGlassSheet()` as well, `app/glass-popups.qss`
+ *  — the menus, combo lists and tooltips on their glass sheet. Set by
+ *  `MainWindow` only when the desktop frosts pop-ups too. */
+void setGlassPopups(bool glass);
+bool glassPopups();
+QString popupGlassSheet(QString *error = nullptr);
+
 /** A §3.11 glass layer (`glass-sheet`, `--glass-desk`, …) in the current
  *  theme: its tint with the solidity as alpha. A token tint follows the live
  *  scheme like `colour()`. Invalid for a name the table does not have. Kept

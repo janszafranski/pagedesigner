@@ -330,6 +330,8 @@ set(APP_SOURCES
     src/ui/TextDialogs.h
     src/ui/TranslateDialog.cpp
     src/ui/TranslateDialog.h
+    src/ui/FontRows.cpp
+    src/ui/FontRows.h
     src/ui/TextPanels.cpp
     src/ui/TextPanels.h
     src/ui/TextFloatBar.cpp
@@ -632,7 +634,7 @@ endif()
 qt_add_resources(pagedesigner-core "style"
     PREFIX "/"
     BASE ${CMAKE_CURRENT_SOURCE_DIR}
-    FILES app.qss glass.qss)
+    FILES app.qss glass.qss glass-popups.qss)
 
 qt_add_executable(pagedesigner src/main.cpp)
 target_link_libraries(pagedesigner PRIVATE pagedesigner-core)

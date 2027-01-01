@@ -9,6 +9,7 @@
 #include "../text/SpellChecker.h"
 #include "CanvasView.h"
 #include "ElidingLabel.h"
+#include "FontRows.h"
 #include "PanelCensus.h"
 #include "TextEditor.h"
 
@@ -24,6 +25,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QScrollBar>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
@@ -127,48 +129,8 @@ QIcon noneSwatchIcon(const QColor &colour)
     return QIcon(pixmap);
 }
 
-/** The size a row of @a text drawn in @a face takes, measured from @a base.
- *
- *  This exists to keep a list of *every installed family* out of Qt's text
- *  shaper, and it is worth a great deal more than it looks (JAN-364).
- *
- *  A row with a font of its own and no size hint is measured by
- *  `QCommonStylePrivate::viewItemSize`, which shapes the row's text in that
- *  font. Shaping a string the font cannot spell — and a symbol or icon or
- *  CJK-only face cannot spell its own Latin name — sends Qt to fontconfig for
- *  fallback families, which is an `FcFontSort` across every font installed on
- *  the machine. One row of that is cheap. Seven hundred rows of it, re-measured
- *  every time the whole application is restyled, is not: measured here on 711
- *  families, one `QApplication::setStyleSheet` took 20 seconds, and the third
- *  in a row took 50. That is what a wallpaper change cost, and it is why
- *  `tst_theme`'s `aWallpaperChangeRepaintsAnOpenWindow` could not finish.
- *
- *  A hint set up front avoids all of it, because `QStyledItemDelegate::sizeHint`
- *  returns `Qt::SizeHintRole` without shaping anything. The height is the
- *  face's own, so rows still differ the way the faces do; only the width is
- *  approximated from @a base, and width in a list decides a scrollbar. Both are
- *  pure `QFontMetrics` — ascent and descent off the primary engine, no shaping
- *  and so no fallback query. The row is still *drawn* in its own face, and the
- *  dozen rows on screen shape as they always did. */
-QSize fontRowHint(const QFontMetrics &base, const QFont &face, const QString &text)
-{
-    return QSize(base.horizontalAdvance(text) + pad() * 2,
-                 QFontMetrics(face).height() + 2);
-}
-
-/** Where a Fonts row keeps the family it stands for. §11.3's Preview Text is
- *  "what the rows render", so once a specimen is set the row's *label* is the
- *  specimen and the family is no longer readable off it — and five places used
- *  to read it off it. One role, read through `familyOf()`, is what keeps
- *  `selectedFamily()`, the hover preview, the tooltip, the favourite toggle
- *  and `refresh()`'s "show me where the caret's font is" all answering about
- *  the font rather than about the sample sentence. */
-const int kFontFamilyRole = Qt::UserRole;
-
-QString familyOf(const QListWidgetItem *item)
-{
-    return item ? item->data(kFontFamilyRole).toString() : QString();
-}
+using FontRows::familyOf;
+using FontRows::fontRowHint;
 
 /** §11.3's Preview Size: "12, 18, 24, 36 pt", in that order. */
 const int kPreviewSizes[] = {12, 18, 24, 36};
@@ -1833,7 +1795,7 @@ FontsPanel::FontsPanel(QWidget *parent)
     // has looked at yet is how a window comes to take a second to open.
     connect(m_list, &QListWidget::itemEntered, this, [this](QListWidgetItem *item) {
         const QString family = familyOf(item);
-        if (item && item->toolTip().isEmpty()) {
+        if (item && !family.isEmpty() && item->toolTip().isEmpty()) {
             // The family leads the tooltip now. With a specimen set the row
             // label is the sample sentence, so the hover is the only place left
             // that says which face is under the pointer, and a font browser
@@ -1847,6 +1809,21 @@ FontsPanel::FontsPanel(QWidget *parent)
         Q_EMIT previewRequested(family);
     });
     connect(m_list, &QListWidget::itemDoubleClicked, this, [this] { applySelected(); });
+    // JAN-1155: a right-click on a row adds it to the favourites or takes it
+    // off, a click on the Favourites heading folds it, and a change made from
+    // the text bar's Font pulldown shows here at once.
+    FontRows::offerFavouriteMenu(m_list);
+    connect(m_list, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+        if (FontRows::toggleHeading(item))
+            rebuild();
+    });
+    connect(&Text::FontFavourites::instance(), &Text::FontFavourites::changed, this, [this] {
+        const int scrolled = m_list->verticalScrollBar()->value();
+        rebuild();
+        m_list->verticalScrollBar()->setValue(scrolled);
+        const QSignalBlocker quiet(m_favourite);
+        m_favourite->setChecked(Text::FontCatalogue::isFavourite(selectedFamily()));
+    });
     PanelCensus::wire(m_apply, kFonts, QStringLiteral("Apply"), &QToolButton::clicked, this,
                       &FontsPanel::applySelected);
     PanelCensus::wire(m_swap, kFonts, QStringLiteral("Swap All Instances"),
@@ -1926,8 +1903,6 @@ void FontsPanel::rebuild()
     if (!m_filled)
         return;
     const QString was = selectedFamily();
-    m_list->clear();
-
     QStringList families;
     switch (m_scope->currentIndex()) {
     case 1:
@@ -1943,27 +1918,18 @@ void FontsPanel::rebuild()
         families = Text::FontCatalogue::installed();
         break;
     }
-    const QString filter = m_filter->text().trimmed();
-    const QFontMetrics base(m_list->font());
-    const int size = previewSize();
-    for (const QString &family : families) {
-        if (!filter.isEmpty() && !family.contains(filter, Qt::CaseInsensitive))
-            continue;
-        // The row renders the specimen at the preview size, which is §11.3's
-        // Preview Text and Preview Size and is all they are. Neither adds a
-        // font-database query to a row: the face is still `QFont(family)` and
-        // the hint is still the same two `QFontMetrics` reads, so the reason
-        // the tooltip is worked out on hover rather than here is untouched —
-        // only the *string* being set in the face has changed.
-        const QString label = specimen(family);
-        auto *item = new QListWidgetItem(label, m_list);
-        item->setData(kFontFamilyRole, family);
-        QFont face(family);
-        face.setPointSize(size);
-        item->setFont(face);
-        item->setSizeHint(fontRowHint(base, face, label));
-        if (family == was)
-            m_list->setCurrentItem(item);
+    // Installed is the list the Favourites section sits at the top of; the
+    // others are short lists of their own, and Favourites already is one.
+    FontRows::Fill how;
+    how.pointSize = previewSize();
+    how.label = [this](const QString &family) { return specimen(family); };
+    how.favourites = m_scope->currentIndex() == 0;
+    FontRows::fill(m_list, families, m_filter->text().trimmed(), how);
+    for (int i = 0; i < m_list->count() && !was.isEmpty(); ++i) {
+        if (familyOf(m_list->item(i)) == was) {
+            m_list->setCurrentRow(i);
+            break;
+        }
     }
 }
 

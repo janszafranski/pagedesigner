@@ -925,6 +925,8 @@ public:
     App::Glass::Switch glassSwitch() const;
     /** The Glass switch, flipped: store it and apply it in every window. */
     void setGlassWanted(bool on);
+    /** Keeps the desktop's last answer for the next start (JAN-1152). */
+    void rememberFrost();
 
 private:
     /** Put glass on or take it off to match `glassActive()`'s four conditions. */

@@ -4984,6 +4984,15 @@ void JanFloatBarRow::theBarAndItsPulldownsNeverCoverTheHighlight()
     // beside the highlight — above it, below it or to one side — and never on
     // it, and the pulldowns open away from it."
     StoryWindow s(QStringLiteral("jan1151-clear"));
+    // The left-hand docks away, so the canvas is ~780 pixels rather than ~360:
+    // since JAN-1155 put the Font pulldown on the bar it is ~310 wide, and a
+    // 360-pixel view has no room for it beside a column at the view's edge —
+    // a squeeze of this 1200-pixel window on an 800-pixel test screen, not of
+    // any window a person works in. The view still ends inside the screen.
+    for (QDockWidget *dock : s.w.findChildren<QDockWidget *>())
+        if (s.w.dockWidgetArea(dock) == Qt::LeftDockWidgetArea)
+            dock->hide();
+    StoryWindow::settle();
     const QString id = typeFrameText(s, QStringLiteral("Hello world"));
     QVERIFY(!id.isEmpty());
     s.keys(QKeySequence(Qt::Key_Return));

@@ -25,6 +25,8 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QSettings>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -148,6 +150,8 @@ private Q_SLOTS:
     void aThousandFootnotesLayOutWithoutAStall();
 
     void fontSubstitutionNamesSomethingInstalled();
+    void favouriteFontsAreSavedAndAreOneListForEveryCatalogue();
+    void theFontFilterMatchesAnywhereInTheNameInEitherCase();
     void aPublicationNamingOneOfJansOwnFacesIsSetInIt();
     void spellCheckSaysWhenItHasNoDictionary();
     void theWordCountCountsWords();
@@ -2816,6 +2820,82 @@ void TestText::fontSubstitutionNamesSomethingInstalled()
     QVERIFY(report.contains(missing));
 
     QVERIFY(!FontCatalogue::matching(installed.left(2)).isEmpty());
+}
+
+void TestText::favouriteFontsAreSavedAndAreOneListForEveryCatalogue()
+{
+    // JAN-1155: the Fonts panel and the text bar each keep a catalogue, and a
+    // favourite added through one must be one in the other and after a
+    // restart. Settings of the case's own, so nobody's real favourites move.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QSettings::Format was = QSettings::defaultFormat();
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir.path());
+    QSettings().clear();
+
+    QSignalSpy changed(&FontFavourites::instance(), &FontFavourites::changed);
+    FontCatalogue panel;
+    FontCatalogue bar;
+    QVERIFY(FontCatalogue::favourites().isEmpty());
+    FontCatalogue::setFavourite(QStringLiteral("Zilla Slab"), true);
+    FontCatalogue::setFavourite(QStringLiteral("alegreya"), true);
+    FontCatalogue::setFavourite(QStringLiteral("EB Garamond"), true);
+    QCOMPARE(changed.count(), 3);
+    // Sorted as a person reads, not as the bytes sort.
+    const QStringList three{QStringLiteral("alegreya"), QStringLiteral("EB Garamond"),
+                            QStringLiteral("Zilla Slab")};
+    QCOMPARE(panel.favourites(), three);
+    QCOMPARE(bar.favourites(), three);
+    QVERIFY(bar.isFavourite(QStringLiteral("EB Garamond")));
+
+    // Saying it again changes nothing and so says nothing.
+    FontCatalogue::setFavourite(QStringLiteral("EB Garamond"), true);
+    FontCatalogue::setFavourite(QStringLiteral("Not A Favourite"), false);
+    FontCatalogue::setFavourite(QString(), true);
+    QCOMPARE(changed.count(), 3);
+
+    // On the disk, where the next start reads it.
+    QSettings().sync();
+    QCOMPARE(QSettings().value(QStringLiteral("fonts/favourites")).toStringList(), three);
+    FontCatalogue restarted;
+    QCOMPARE(restarted.favourites(), three);
+
+    // Taken off through one, gone from the other.
+    FontCatalogue::setFavourite(QStringLiteral("alegreya"), false);
+    QCOMPARE(changed.count(), 4);
+    QCOMPARE(panel.favourites(),
+             (QStringList{QStringLiteral("EB Garamond"), QStringLiteral("Zilla Slab")}));
+    QVERIFY(!bar.isFavourite(QStringLiteral("alegreya")));
+
+    // And the recently-used list still keeps itself beside them.
+    panel.noteUsed(QStringLiteral("Noto Sans"));
+    QCOMPARE(FontCatalogue().recent(), QStringList{QStringLiteral("Noto Sans")});
+    QCOMPARE(FontCatalogue::favourites().size(), 2);
+
+    QSettings().clear();
+    QSettings::setDefaultFormat(was);
+}
+
+void TestText::theFontFilterMatchesAnywhereInTheNameInEitherCase()
+{
+    // "gar" is Jan's example; it has to find a Garamond by its middle.
+    const QStringList all = FontCatalogue::installed();
+    QVERIFY(!all.isEmpty());
+    QCOMPARE(FontCatalogue::matching(QString()), all);
+    const QString family = all.at(all.size() / 2);
+    const QString middle = family.mid(family.size() / 3, 3).toUpper();
+    const QStringList found = FontCatalogue::matching(middle);
+    QVERIFY(found.contains(family));
+    for (const QString &each : found)
+        QVERIFY2(each.contains(middle, Qt::CaseInsensitive), qPrintable(each));
+    int expected = 0;
+    for (const QString &each : all)
+        expected += each.contains(middle, Qt::CaseInsensitive) ? 1 : 0;
+    QCOMPARE(found.size(), expected);
+    for (const QString &each : FontCatalogue::matching(QStringLiteral("gar")))
+        QVERIFY2(each.contains(QStringLiteral("gar"), Qt::CaseInsensitive), qPrintable(each));
+    QVERIFY(FontCatalogue::matching(QStringLiteral("\u2603 no such face")).isEmpty());
 }
 
 void TestText::aPublicationNamingOneOfJansOwnFacesIsSetInIt()
