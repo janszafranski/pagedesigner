@@ -377,6 +377,7 @@ bool pillRef(const QString &name, int *out)
 namespace {
 
 bool g_glass = false;
+bool g_glassPopups = false;
 
 /** `app.qss`'s two substitutions, on @a qss. In the glass layer a colour
  *  reference may carry a solidity, `@surface-toolbar/62`, which becomes
@@ -459,6 +460,26 @@ QString readResource(const QString &path)
 
 void setGlass(bool glass) { g_glass = glass; }
 bool glass() { return g_glass; }
+void setGlassPopups(bool glass) { g_glassPopups = glass; }
+bool glassPopups() { return g_glassPopups; }
+
+QString popupGlassSheet(QString *error)
+{
+    const QString source = readResource(QStringLiteral(":/glass-popups.qss"));
+    if (source.isEmpty()) {
+        if (error)
+            *error = QStringLiteral("glass-popups.qss is not compiled into the binary.");
+        return {};
+    }
+    QStringList unresolved;
+    const QString qss = resolve(source, &unresolved, true);
+    if (!unresolved.isEmpty() && error) {
+        unresolved.removeDuplicates();
+        *error = QStringLiteral("glass-popups.qss names tokens that do not exist: %1")
+                     .arg(unresolved.join(QStringLiteral(", ")));
+    }
+    return qss;
+}
 
 QString glassSheet(QString *error)
 {
@@ -500,6 +521,9 @@ QString stylesheet(QString *error)
     // with glass off the sheet is exactly app.qss.
     if (g_glass)
         qss += QLatin1Char('\n') + glassSheet(error && error->isEmpty() ? error : nullptr);
+    // And the pop-ups' layer after it, only while they wear glass too (JAN-1152).
+    if (g_glass && g_glassPopups)
+        qss += QLatin1Char('\n') + popupGlassSheet(error && error->isEmpty() ? error : nullptr);
     return qss;
 }
 

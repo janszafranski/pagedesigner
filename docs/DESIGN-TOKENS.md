@@ -676,9 +676,20 @@ contents crisp — white on light glass, black on dark.
 **What is never glass.** The page (`--page`) and everything drawn on it — the
 publication is solid paper in both modes (§1 rules 2 and 4), so no row in this
 table may name `--page` as its tint and `tools/specgen` fails one that does.
-Menus, pop-ups, flyouts, tooltips, dialogs, torn-off panels and the Startup
-Assistant stay solid: the desktop does not blur pop-ups, so they would be
-see-through without being frosted.
+Flyouts, dialogs, torn-off panels and the Startup Assistant stay solid.
+
+**Pop-ups are glass only where the desktop frosts pop-ups** (JAN-1152). The
+menus (the menu bar's, the right-click menus, the icon bars' and the float
+bar's pull-downs), a combo box's list and the tooltips wear the window's sheet
+(`App::Glass::popupSheetColour()`) with glass text over it (`app/glass-popups.qss`),
+keeping their edge and their solid highlighted row. But Hyprland frosts a
+window's pop-ups by one switch for every application, `decoration:blur:popups`,
+which does not look at a window's `no_blur` rule, and it throws away any pixel
+of a frosted pop-up less solid than `decoration:blur:popups_ignorealpha` — so
+the app asks for both, paints a pop-up's sheet at least a hundredth above that
+floor, and with the switch off (Jan's desktop until it is turned on, the shell's
+default) keeps every pop-up solid, as it always was. On Windows pop-ups stay
+solid: only the main window asks for Mica.
 
 **The seams.** The seam under the menu bar stays, solid, in glass mode exactly as
 in solid mode: it is `--border-hard` at `--seam`, and it has no glass token
@@ -725,10 +736,19 @@ window wears glass; §3.11 is what it wears.
   answer, a window it does not list, or a desktop that is not Hyprland is
   solid. It asks again when the desktop re-reads its settings
   (`configreloaded`) and when the window is activated. `app/src/app/Glass.h`.
+- **Glass from the first frame** (JAN-1152). Hyprland can only answer for a
+  window that is already on the screen, and waiting for it opened the window
+  solid and turned it to glass about a quarter of a second later (233–267 ms,
+  measured). So the last answer is kept (`glass/desktopFrosts` in the app's
+  settings) and the next start wears it before its first show; the desktop is
+  asked as before and a different answer wins and is kept in turn. The price:
+  the first start after the desktop stops frosting PAGEdesigner shows unfrosted
+  glass until the answer comes, at the sheet's worst-case solidity.
 - **What wears glass:** the docked chrome only, through `app/glass.qss`, which is
   appended to `app.qss` while glass is on. Every selector in it starts at
-  `QMainWindow#MainWindow`, so the Startup Assistant, torn-off panels, flyouts,
-  menus and dialogs keep their solid surfaces (`tst_glass` holds this). The desk
+  `QMainWindow#MainWindow`, so the Startup Assistant, torn-off panels, flyouts
+  and dialogs keep their solid surfaces (`tst_glass` holds this); the pop-ups
+  have their own layer, `app/glass-popups.qss`, under the rule in §3.11. The desk
   and the rulers paint themselves, and replace what is under them
   (`CompositionMode_Source`) rather than blend over it, so a scroll cannot
   smear. They and the sheet read §3.11 through `Tokens::glassColour()`.
