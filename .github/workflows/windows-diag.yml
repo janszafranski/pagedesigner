@@ -1,0 +1,66 @@
+name: Windows diagnosis (JAN-1145, temporary)
+
+# Temporary: symbolised crash stacks and the raw output of the tests that
+# fail under MSVC. Deleted before JAN-1145's PR merges.
+
+on:
+  push:
+    branches: [jan1145-windows-tests]
+  workflow_dispatch:
+
+env:
+  QT_VERSION: 6.9.3
+
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtpdf
+          cache: true
+      - name: zlib
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install zlib:x64-windows
+          "ZLIB_ROOT=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows" >> $env:GITHUB_ENV
+          "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin" >> $env:GITHUB_PATH
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure (RelWithDebInfo, no inlining, Q_ASSERT on)
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo `
+            "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=/Zi /O1 /Ob0 /DNDEBUG /DQT_FORCE_ASSERTS" `
+            -DBUILD_TESTING=ON "-DZLIB_ROOT=$env:ZLIB_ROOT"
+      - name: Build
+        run: cmake --build build -- -k 0
+      - name: Run each failing test on its own
+        shell: pwsh
+        continue-on-error: true
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          foreach ($t in 'tst_objects','tst_text','tst_model','tst_assets','tst_pictures','tst_publish','tst_app','tst_ai','tst_window') {
+            "::group::$t"
+            $env:JUSTA_THEME_FILE = "$env:RUNNER_TEMP\$t-theme.json"
+            $p = Start-Process "build\app\$t.exe" -ArgumentList '-o',"$t.txt,txt",'-maxwarnings','0' `
+                   -RedirectStandardError "$t-err.txt" -RedirectStandardOutput "$t-out.txt" -NoNewWindow -Wait -PassThru
+            "exit code: $($p.ExitCode) (0x{0:X8})" -f $p.ExitCode
+            foreach ($f in "$t.txt","$t-out.txt","$t-err.txt") {
+              if (Test-Path $f) { "--- $f"; Get-Content $f | Select-String -NotMatch '^PASS   :' }
+            }
+            "::endgroup::"
+          }
+      - name: ctest for the script tests, verbose
+        shell: pwsh
+        continue-on-error: true
+        run: ctest --test-dir build -V -R "^(guides-html|workspace-reap|windowless-options|bare-test-invocation|install-scope)$"
