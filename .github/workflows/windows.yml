@@ -283,6 +283,30 @@ jobs:
           PAGEDESIGNER_GLASS: '1'
         run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_OUT }})$"
 
+      # A QTest binary's report does not reach ctest's output here: a failed Qt
+      # test shows no lines at all, and neither did a pwsh redirect or `-o`
+      # to a file, which tst_window's row groups each overwrite (JAN-1145).
+      # Through Git Bash it arrives, so a red run says which case.
+      - name: What each failed Qt test said
+        if: failure()
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          for name in $(cut -d: -f2 build/Testing/Temporary/LastTestsFailed*.log 2>/dev/null); do
+            [ -f "build/app/$name.exe" ] || continue
+            echo "::group::$name"
+            JUSTA_THEME_FILE="$RUNNER_TEMP/$name-theme.json" "build/app/$name.exe" -maxwarnings 0 2>&1 \
+              | grep -v '^PASS   :' || true
+            echo "::endgroup::"
+          done
+
+      - name: Tests, glass on (PAGEDESIGNER_GLASS=1)
+        shell: pwsh
+        env:
+          PAGEDESIGNER_GLASS: '1'
+        run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_OUT }})$"
+
       # A QTest binary's report does not survive a pipe here: ctest shows a
       # failed Qt test with no output at all, and so did a pwsh redirect
       # (JAN-1145). Into a file it arrives, so a red run says which case.
