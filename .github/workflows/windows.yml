@@ -293,7 +293,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          for name in $(cut -d: -f2 build/Testing/Temporary/LastTestsFailed*.log 2>/dev/null); do
+          for name in $(cut -d: -f2 build/Testing/Temporary/LastTestsFailed*.log 2>/dev/null | tr -d '\r'); do
             [ -f "build/app/$name.exe" ] || continue
             echo "::group::$name"
             JUSTA_THEME_FILE="$RUNNER_TEMP/$name-theme.json" "build/app/$name.exe" -maxwarnings 0 2>&1 \
