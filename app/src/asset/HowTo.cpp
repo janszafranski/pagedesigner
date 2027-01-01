@@ -183,8 +183,10 @@ const Recipe kTopics[] = {
      "asset assets clip art clipart graphic background frame gallery logo insert design",
      {"The Assets tab on the left holds Pictures, Graphics, Backgrounds, Picture "
       "Frames, Styles and Pages.",
-      "Pick one and click Insert, or drag it onto the page.",
-      "The Gallery tab beside it holds ready-made designs such as logos.",
+      "Double-click one, or pick it and click Insert, to put it in the middle of "
+      "the page — or drag it onto the page to put it where you let go.",
+      "The Gallery tab beside it holds ready-made designs such as logos, banners "
+      "and flashes: double-click, Insert and drag work there the same way.",
       nullptr},
      "1 panel:assets;3 panel:gallery"},
     {"crop-picture", "Pictures", "Crop a picture", "",

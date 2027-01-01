@@ -11,6 +11,7 @@
 #include "doc/Credits.h"
 #include "doc/PagcFile.h"
 #include "out/Preflight.h"
+#include "ui/AssetDrag.h"
 #include "ui/BrandKitDialog.h"
 
 #include <QBuffer>
@@ -19,6 +20,9 @@
 #include <QLineEdit>
 #include <QUrlQuery>
 #include <QDialog>
+#include <QDropEvent>
+#include <QLineF>
+#include <QMimeData>
 #include <QListWidget>
 #include <QScopeGuard>
 #include <QTabBar>
@@ -27,6 +31,8 @@
 #include <QTextBrowser>
 #include <QTextDocument>
 #include <QUrl>
+
+#include <memory>
 
 // the left-hand Studio column
 class AssetBrowserRow : public WindowTest
@@ -649,9 +655,218 @@ class GalleryRow : public WindowTest
 
 private Q_SLOTS:
     void theGalleryInsertsALogoAsAGroup();
+    void aClickedGalleryTabInsertsOnDoubleClick_data();
+    void aClickedGalleryTabInsertsOnDoubleClick();
+    void aClickedGalleryTabInsertsWithTheInsertButton();
+    void aGalleryCellDraggedOntoThePageLandsWhereItWasDropped();
+    void anAssetsCellDraggedOntoThePageLandsWhereItWasDropped();
 };
 
-PAGEDESIGNER_WINDOW_ROW_GROUP(GalleryRow, "assets-browser/GalleryRow", 1730, 1);
+PAGEDESIGNER_WINDOW_ROW_GROUP(GalleryRow, "assets-browser/GalleryRow", 1730, 5);
+
+namespace {
+
+/** Open the left column's @a tab the way Jan does — by clicking it, not by
+ *  Insert ▸ Gallery Item, which is the route that used to hand the panel the
+ *  document (JAN-1159). */
+bool clickStudioTab(QWidget *panel, const QString &tab)
+{
+    QTabWidget *tabs = nullptr;
+    for (QWidget *p = panel; p && !tabs; p = p->parentWidget())
+        tabs = qobject_cast<QTabWidget *>(p);
+    if (!tabs)
+        return false;
+    QTabBar *bar = tabs->tabBar();
+    for (int i = 0; i < bar->count(); ++i) {
+        if (bar->tabText(i) != tab)
+            continue;
+        QTest::mouseClick(bar, Qt::LeftButton, {}, bar->tabRect(i).center());
+        QTest::qWait(50);
+        QApplication::processEvents();
+        return tabs->currentWidget()->isAncestorOf(panel);
+    }
+    return false;
+}
+
+/** Drop what @a grid would drag for its current cell onto the canvas at
+ *  @a pagePoint, as Qt delivers a drop: enter, then drop, on the viewport.
+ *  The MIME data is the grid's own, so the grid's half is tested too. */
+bool dropCurrentCell(CanvasView *canvas, QListWidget *grid, const QPointF &pagePoint)
+{
+    // The half of a real drag this cannot simulate is the grid starting one,
+    // and that is off whenever `setMovement(Static)` runs after drag was
+    // switched on — which is how the first cut of JAN-1159 passed here and
+    // did nothing on the desktop.
+    if (!grid->dragEnabled())
+        return false;
+    std::unique_ptr<QMimeData> mime(
+        grid->model()->mimeData({grid->currentIndex()}));
+    if (!mime)
+        return false;
+    const QPointF at = canvas->toViewport(pagePoint);
+    QDragEnterEvent enter(at.toPoint(), Qt::CopyAction | Qt::MoveAction, mime.get(),
+                          Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(canvas->viewport(), &enter);
+    if (!enter.isAccepted() || enter.dropAction() != Qt::CopyAction)
+        return false;
+    QDropEvent drop(at, Qt::CopyAction | Qt::MoveAction, mime.get(), Qt::LeftButton,
+                    Qt::NoModifier);
+    QApplication::sendEvent(canvas->viewport(), &drop);
+    return drop.isAccepted() && drop.dropAction() == Qt::CopyAction;
+}
+
+} // namespace
+
+void GalleryRow::aClickedGalleryTabInsertsOnDoubleClick_data()
+{
+    QTest::addColumn<int>("category");
+    for (Asset::GalleryCategory category : Asset::galleryCategories())
+        QTest::newRow(qPrintable(Asset::galleryCategoryName(category)))
+            << static_cast<int>(category);
+}
+
+void GalleryRow::aClickedGalleryTabInsertsOnDoubleClick()
+{
+    // JAN-1159, Jan on 1 January 2027: "opened the gallery>logos, but
+    // couldn't drag nor double click the logo to add it to the document".
+    QFETCH(int, category);
+    const auto chosen = static_cast<Asset::GalleryCategory>(category);
+
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    GalleryPanel *panel = w.galleryPanel();
+    QVERIFY(clickStudioTab(panel, QStringLiteral("Gallery")));
+
+    // My Designs is empty on a fresh profile: keep one, as Add Your Own does.
+    QString mine;
+    auto forget = qScopeGuard([&mine] {
+        if (!mine.isEmpty())
+            Asset::removeFromGallery(mine);
+    });
+    if (chosen == Asset::GalleryCategory::MyDesigns) {
+        panel->showCategory(Asset::GalleryCategory::Logos);
+        const QStringList logo = panel->insertCurrent();
+        QVERIFY(!logo.isEmpty());
+        mine = Asset::addToGallery(
+            QStringLiteral("JAN-1159 mine"),
+            Asset::fromPage(w.publication(), w.publication()->currentPageIndex(), logo));
+        QVERIFY(!mine.isEmpty());
+    }
+    panel->showCategory(chosen);
+    QApplication::processEvents();
+    QVERIFY(panel->shownCount() > 0);
+
+    auto *grid = panel->findChild<QListWidget *>();
+    QVERIFY(grid);
+    QVERIFY(grid->currentItem());
+    const int before = w.publication()->currentPage().objects.size();
+    const QPoint cell = grid->visualItemRect(grid->currentItem()).center();
+    // A real double-click is a click and then a double-click event; Qt 6's
+    // `mouseDClick` alone is only the second half, which an item view ignores
+    // because it never saw the press.
+    QTest::mouseClick(grid->viewport(), Qt::LeftButton, {}, cell);
+    QTest::mouseDClick(grid->viewport(), Qt::LeftButton, {}, cell);
+    QApplication::processEvents();
+
+    QVERIFY2(w.publication()->currentPage().objects.size() > before,
+             qPrintable(w.hintText()));
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Insert Gallery Item"));
+    QVERIFY(!w.canvas()->selection().isEmpty());
+    QVERIFY(w.hintText().contains(QStringLiteral("Inserted")));
+}
+
+void GalleryRow::aClickedGalleryTabInsertsWithTheInsertButton()
+{
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    GalleryPanel *panel = w.galleryPanel();
+    QVERIFY(clickStudioTab(panel, QStringLiteral("Gallery")));
+
+    QToolButton *insert = nullptr;
+    for (QToolButton *b : panel->findChildren<QToolButton *>())
+        if (b->text() == QStringLiteral("Insert"))
+            insert = b;
+    QVERIFY(insert);
+    QVERIFY(insert->isEnabled());
+    const int before = w.publication()->currentPage().objects.size();
+    QTest::mouseClick(insert, Qt::LeftButton);
+    QApplication::processEvents();
+    QVERIFY2(w.publication()->currentPage().objects.size() > before,
+             qPrintable(w.hintText()));
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Insert Gallery Item"));
+}
+
+void GalleryRow::aGalleryCellDraggedOntoThePageLandsWhereItWasDropped()
+{
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    GalleryPanel *panel = w.galleryPanel();
+    QVERIFY(clickStudioTab(panel, QStringLiteral("Gallery")));
+    panel->showCategory(Asset::GalleryCategory::Logos);
+    auto *grid = panel->findChild<QListWidget *>();
+    QVERIFY(grid && grid->currentItem());
+    const int cells = grid->count();
+
+    const Doc::Publication *p = w.publication();
+    const QPointF where = p->setup().marginRect().topLeft() + QPointF(120, 90);
+    QVERIFY(dropCurrentCell(w.canvas(), grid, where));
+    QApplication::processEvents();
+
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Insert Gallery Item"));
+    const QStringList ids = w.canvas()->selection();
+    QVERIFY(ids.size() > 1);
+    // The design's box — what the thumbnail shows — is centred on the point
+    // it was let go at. The drawn parts can sit inside that box off-centre,
+    // so the check is that they cover the point, and that a second drop
+    // moves them by exactly the distance between the two points.
+    const QRectF first = p->boundsOf(ids);
+    QVERIFY(first.contains(where));
+    const QPointF step(60, 40);
+    QVERIFY(dropCurrentCell(w.canvas(), grid, where + step));
+    QApplication::processEvents();
+    const QRectF second = p->boundsOf(w.canvas()->selection());
+    QVERIFY(QLineF(second.topLeft() - first.topLeft(), step).length() < 0.01);
+    QVERIFY(w.hintText().contains(QStringLiteral("Inserted")));
+    // A copy, never a move: the logo is still in the gallery.
+    QCOMPARE(grid->count(), cells);
+}
+
+void GalleryRow::anAssetsCellDraggedOntoThePageLandsWhereItWasDropped()
+{
+    MainWindow w;
+    w.resize(1440, 900);
+    w.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&w));
+    AssetsPanel *panel = w.assetsPanel();
+    QVERIFY(clickStudioTab(panel, QStringLiteral("Assets")));
+    panel->showCategory(Asset::Category::Graphics);
+    QApplication::processEvents();
+    if (panel->shownCount() == 0)
+        QSKIP("no Graphics assets in this library");
+    auto *grid = panel->findChild<QListWidget *>();
+    QVERIFY(grid);
+    grid->setCurrentRow(0);
+    QVERIFY(!panel->currentItem().isNull());
+
+    const Doc::Publication *p = w.publication();
+    const QPointF where = p->setup().marginRect().topLeft() + QPointF(150, 110);
+    QVERIFY(dropCurrentCell(w.canvas(), grid, where));
+    QApplication::processEvents();
+
+    QCOMPARE(w.undoStack()->stack()->undoText(), QStringLiteral("Insert Asset"));
+    const QStringList ids = w.canvas()->selection();
+    QVERIFY(!ids.isEmpty());
+    const QPointF centre = p->boundsOf(ids).center();
+    QVERIFY2(QLineF(centre, where).length() < 1.0,
+             qPrintable(QStringLiteral("centred at %1,%2, dropped at %3,%4")
+                            .arg(centre.x()).arg(centre.y()).arg(where.x()).arg(where.y())));
+}
 
 void GalleryRow::theGalleryInsertsALogoAsAGroup()
 {

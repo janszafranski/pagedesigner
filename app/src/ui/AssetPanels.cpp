@@ -11,6 +11,7 @@
 #include "PanelCensus.h"
 #include "TemplateList.h"
 #include "../app/DesktopTheme.h"
+#include "AssetDrag.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -26,6 +27,7 @@
 #include <QLineEdit>
 #include <QIcon>
 #include <QListWidget>
+#include <QMimeData>
 #include <QPixmap>
 #include <QResizeEvent>
 #include <QScreen>
@@ -54,6 +56,51 @@ QToolButton *wordButton(QWidget *parent, const QString &icon, const QString &lab
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     return b;
 }
+
+/** A grid whose dragged cell carries its key under @a mime (JAN-1159).
+ *
+ *  `QListWidget` on its own drags `application/x-qabstractitemmodeldatalist`,
+ *  which is the list's private business: the canvas could never tell a logo
+ *  from anything else, so a drag onto the page did nothing at all. It is a
+ *  copy, never a move — a cell dragged out must still be in the grid after.
+ *
+ *  Static movement is set here, before drag is switched on, and must not be
+ *  set again after: `QListView::setMovement(Static)` quietly calls
+ *  `setDragEnabled(false)`, which is how a drag onto the page did nothing on
+ *  the real desktop while every test that built its own drag data passed.
+ */
+class KeyGrid final : public QListWidget
+{
+public:
+    KeyGrid(const char *mime, QWidget *parent)
+        : QListWidget(parent), m_mime(QString::fromLatin1(mime))
+    {
+        setViewMode(QListView::IconMode);
+        setMovement(QListView::Static);
+        setDragEnabled(true);
+        setDragDropMode(QAbstractItemView::DragOnly);
+        setDefaultDropAction(Qt::CopyAction);
+    }
+
+protected:
+    QStringList mimeTypes() const override { return {m_mime}; }
+    QMimeData *mimeData(const QList<QListWidgetItem *> &items) const override
+    {
+        if (items.isEmpty())
+            return nullptr;
+        auto *data = new QMimeData;
+        data->setData(m_mime, items.first()->data(Qt::UserRole).toString().toUtf8());
+        return data;
+    }
+    Qt::DropActions supportedDropActions() const override { return Qt::CopyAction; }
+
+private:
+    QString m_mime;
+};
+
+/** What an Insert with nothing to insert into says (JAN-1159). */
+const QString kNoDocument =
+    QStringLiteral("Open or start a publication first, then insert it.");
 
 const QLatin1String kAssets("assets");
 const QLatin1String kGallery("gallery");
@@ -177,15 +224,12 @@ AssetsPanel::AssetsPanel(QWidget *parent)
     filters->addWidget(browseButton);
     layout->addLayout(filters);
 
-    m_grid = new QListWidget(this);
-    m_grid->setViewMode(QListView::IconMode);
+    // Dragging onto the page is what parity K asks for; the canvas reads the
+    // key off the MIME data the grid provides (JAN-1159).
+    m_grid = new KeyGrid(AssetDrag::kAssetMime, this);   // icon mode, static
     m_grid->setResizeMode(QListView::Adjust);
-    m_grid->setMovement(QListView::Static);
     m_grid->setUniformItemSizes(true);
     m_grid->setSelectionMode(QAbstractItemView::SingleSelection);
-    // Dragging onto the page is what parity K asks for; the canvas reads the
-    // key off the MIME data the list provides.
-    m_grid->setDragEnabled(true);
     // Cells draw as they come into view, so the two things that change what is
     // in view say so. `rangeChanged` is the one that covers the grid being
     // given its width — a dock's panel is laid out after it is built.
@@ -430,18 +474,37 @@ QStringList AssetsPanel::insertCurrent()
 {
     if (m_online)
         return insertOnline();
-    const Asset::Item item = currentItem();
-    if (item.isNull() || !m_publication || !m_undo)
+    const QListWidgetItem *cell = m_grid->currentItem();
+    if (!cell)
         return {};
-    if (item.category == Asset::Category::Styles && m_selection.isEmpty())
+    if (!m_publication || !m_undo) {
+        Q_EMIT hint(kNoDocument);
         return {};
-
-    // The middle of the margins, because a browser cannot know where the
+    }
+    // The middle of the margins, because a button cannot know where the
     // pointer was and the middle of the page is where a dropped thing goes
     // when nobody said otherwise.
-    const QRectF margins = m_publication->setup().marginRect();
+    return insertAt(cell->data(Qt::UserRole).toString(),
+                    m_publication->setup().marginRect().center());
+}
+
+QStringList AssetsPanel::insertAt(const QString &key, const QPointF &centre)
+{
+    if (!m_publication || !m_undo) {
+        Q_EMIT hint(kNoDocument);
+        return {};
+    }
+    const Asset::Item item = itemFor(key);
+    if (item.isNull())
+        return {};
+    if (item.category == Asset::Category::Styles && m_selection.isEmpty()) {
+        Q_EMIT hint(QStringLiteral("Select an object first, then apply %1 to it.")
+                        .arg(item.name));
+        return {};
+    }
+
     const Asset::Design design = Asset::design(item, m_publication);
-    const QPointF at = margins.center() - QPointF(design.box.width(), design.box.height()) / 2.0;
+    const QPointF at = centre - QPointF(design.box.width(), design.box.height()) / 2.0;
 
     m_undo->begin();
     const QStringList ids = Asset::insert(m_publication, item, at, m_selection);
@@ -876,14 +939,12 @@ GalleryPanel::GalleryPanel(QWidget *parent)
     }
     layout->addWidget(m_tree);
 
-    m_grid = new QListWidget(this);
-    m_grid->setViewMode(QListView::IconMode);
+    // Double-click, Insert, or drag a cell onto the page (JAN-1159).
+    m_grid = new KeyGrid(AssetDrag::kGalleryMime, this);   // icon mode, static
     m_grid->setResizeMode(QListView::Adjust);
-    m_grid->setMovement(QListView::Static);
     m_grid->setUniformItemSizes(true);
     m_grid->setIconSize(QSize(kMediumCell, kMediumCell));
     m_grid->setGridSize(QSize(kMediumCell + 28, kMediumCell + 30));
-    m_grid->setDragEnabled(true);
     layout->addWidget(m_grid, 1);
 
     m_insert = wordButton(this, QStringLiteral("act-insert"), QStringLiteral("Insert"));
@@ -973,17 +1034,38 @@ Asset::GalleryItem GalleryPanel::currentItem() const
 
 QStringList GalleryPanel::insertCurrent()
 {
-    const Asset::GalleryItem item = currentItem();
-    if (item.isNull() || !m_publication || !m_undo)
+    const QListWidgetItem *cell = m_grid->currentItem();
+    if (!cell)
+        return {};
+    // JAN-1159: this used to return here without a word whenever the tab had
+    // been opened by clicking it, because only Insert ▸ Gallery Item handed
+    // the panel the publication. The window now does on every document
+    // change; this is for a window with no document at all.
+    if (!m_publication || !m_undo) {
+        Q_EMIT hint(kNoDocument);
+        return {};
+    }
+    return insertAt(cell->data(Qt::UserRole).toString(),
+                    m_publication->setup().marginRect().center());
+}
+
+QStringList GalleryPanel::insertAt(const QString &key, const QPointF &centre)
+{
+    if (!m_publication || !m_undo) {
+        Q_EMIT hint(kNoDocument);
+        return {};
+    }
+    const Asset::GalleryItem item = Asset::galleryItem(key);
+    if (item.isNull())
         return {};
     const Asset::Design design = Asset::galleryDesign(item);
-    const QRectF margins = m_publication->setup().marginRect();
-    const QPointF at = margins.center() - QPointF(design.box.width(), design.box.height()) / 2.0;
+    const QPointF at = centre - QPointF(design.box.width(), design.box.height()) / 2.0;
 
     m_undo->begin();
     const QStringList ids = Asset::insertGalleryItem(m_publication, item, at);
     if (ids.isEmpty()) {
         m_undo->abandon();
+        Q_EMIT hint(QStringLiteral("%1 could not be placed.").arg(item.name));
         return {};
     }
     m_undo->commit(QStringLiteral("Insert Gallery Item"));

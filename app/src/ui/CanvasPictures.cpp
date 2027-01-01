@@ -1,4 +1,5 @@
 #include "CanvasView.h"
+#include "AssetDrag.h"
 
 #include "../Tokens.h"
 #include "Render.h"
@@ -895,28 +896,58 @@ QStringList picturesIn(const QMimeData *data)
     return paths;
 }
 
+/** The Assets or Gallery MIME type @a data carries, or empty (JAN-1159). */
+QString assetDragIn(const QMimeData *data)
+{
+    if (!data)
+        return {};
+    for (const char *mime : {AssetDrag::kGalleryMime, AssetDrag::kAssetMime}) {
+        if (data->hasFormat(QLatin1String(mime)))
+            return QString::fromLatin1(mime);
+    }
+    return {};
+}
+
 } // namespace
 
 void CanvasView::dragEnterEvent(QDragEnterEvent *event)
 {
-    if (m_publication && m_undo && !picturesIn(event->mimeData()).isEmpty())
-        event->acceptProposedAction();
-    else
-        event->ignore();
+    dragMoveEvent(event);
 }
 
 void CanvasView::dragMoveEvent(QDragMoveEvent *event)
 {
-    if (m_publication && m_undo && !picturesIn(event->mimeData()).isEmpty())
-        event->acceptProposedAction();
-    else
+    if (!m_publication || !m_undo) {
         event->ignore();
+    } else if (!assetDragIn(event->mimeData()).isEmpty()) {
+        // A copy: the grid keeps its cell.
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+    } else if (!picturesIn(event->mimeData()).isEmpty()) {
+        event->acceptProposedAction();
+    } else {
+        event->ignore();
+    }
 }
 
 void CanvasView::dropEvent(QDropEvent *event)
 {
+    if (!m_publication || !m_undo) {
+        event->ignore();
+        return;
+    }
+    const QString mime = assetDragIn(event->mimeData());
+    if (!mime.isEmpty()) {
+        event->setDropAction(Qt::CopyAction);
+        event->accept();
+        // The panel the cell came from knows what its key means; the canvas
+        // only knows where it landed.
+        Q_EMIT assetDropped(mime, QString::fromUtf8(event->mimeData()->data(mime)),
+                            toPage(event->position()));
+        return;
+    }
     const QStringList paths = picturesIn(event->mimeData());
-    if (paths.isEmpty() || !m_publication || !m_undo) {
+    if (paths.isEmpty()) {
         event->ignore();
         return;
     }

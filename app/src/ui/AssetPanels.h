@@ -61,6 +61,9 @@ public:
      *  it styled. Public because Insert ▸ Asset is the same operation from a
      *  menu. */
     QStringList insertCurrent();
+    /** Put the asset @a key on the page centred on @a centre, in page
+     *  points — what a cell dragged onto the canvas does (JAN-1159). */
+    QStringList insertAt(const QString &key, const QPointF &centre);
     /** Browse: choose Serif packs on disk and offer them in the browser from
      *  now on (`Asset::Packs::add()`). Shows the first new asset's category
      *  and pack, and returns the keys of the assets that arrived. */
@@ -102,6 +105,8 @@ Q_SIGNALS:
      *  and the publication and so are the window's to perform. */
     void addToMyDesignsRequested();
     void addToPublicationRequested();
+    /** Why an Insert did nothing, for the hint bar — never silent (JAN-1159). */
+    void hint(const QString &text);
     /** AI Image — the Python app's second way into the picture generator
      *  (docs/CARRY-OVER.md §1), and the window's to perform for the same
      *  reason: it puts a picture in the publication. */
@@ -170,12 +175,17 @@ public:
     int shownCount() const;
     Asset::GalleryItem currentItem() const;
     QStringList insertCurrent();
+    /** Put the gallery item @a key on the page centred on @a centre, in page
+     *  points — what a cell dragged onto the canvas does (JAN-1159). */
+    QStringList insertAt(const QString &key, const QPointF &centre);
 
 public Q_SLOTS:
     void refresh();
 
 Q_SIGNALS:
     void inserted(const QStringList &objectIds);
+    /** Why an Insert did nothing, for the hint bar — never silent (JAN-1159). */
+    void hint(const QString &text);
     /** Add Your Own, which takes the selection and so is the window's. */
     void addYourOwnRequested();
 
