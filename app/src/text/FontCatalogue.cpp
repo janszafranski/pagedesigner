@@ -140,34 +140,44 @@ void FontCatalogue::noteUsed(const QString &family)
     save();
 }
 
+QStringList FontCatalogue::favourites()
+{
+    return QSettings().value(QStringLiteral("fonts/favourites")).toStringList();
+}
+
+bool FontCatalogue::isFavourite(const QString &family)
+{
+    return !family.isEmpty() && favourites().contains(family);
+}
+
 void FontCatalogue::setFavourite(const QString &family, bool favourite)
 {
-    if (family.isEmpty())
+    if (family.isEmpty() || isFavourite(family) == favourite)
         return;
-    m_favourites.removeAll(family);
+    QStringList list = favourites();
+    list.removeAll(family);
     if (favourite) {
-        m_favourites.append(family);
-        m_favourites.sort(Qt::CaseInsensitive);
+        list.append(family);
+        list.sort(Qt::CaseInsensitive);
     }
-    save();
+    QSettings().setValue(QStringLiteral("fonts/favourites"), list);
+    Q_EMIT FontFavourites::instance().changed();
 }
 
 void FontCatalogue::load()
 {
-    QSettings settings;
-    settings.beginGroup(QStringLiteral("fonts"));
-    m_recent = settings.value(QStringLiteral("recent")).toStringList();
-    m_favourites = settings.value(QStringLiteral("favourites")).toStringList();
-    settings.endGroup();
+    m_recent = QSettings().value(QStringLiteral("fonts/recent")).toStringList();
 }
 
 void FontCatalogue::save() const
 {
-    QSettings settings;
-    settings.beginGroup(QStringLiteral("fonts"));
-    settings.setValue(QStringLiteral("recent"), m_recent);
-    settings.setValue(QStringLiteral("favourites"), m_favourites);
-    settings.endGroup();
+    QSettings().setValue(QStringLiteral("fonts/recent"), m_recent);
+}
+
+FontFavourites &FontFavourites::instance()
+{
+    static FontFavourites one;
+    return one;
 }
 
 } // namespace Text

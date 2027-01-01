@@ -17,7 +17,7 @@ struct Colour;
 }
 
 /** The small bar that floats just above highlighted text while it is being
- *  edited (JAN-1143): block type, Bold, Italic, Underline, Strikethrough,
+ *  edited (JAN-1143): block type, font (JAN-1155), Bold, Italic, Underline, Strikethrough,
  *  colour, alignment and a More menu, each a pulldown or a toggle over the
  *  commands the menus and the context toolbar already have.
  *
@@ -52,7 +52,8 @@ public:
     void refresh();
 
     QToolButton *button(const QString &key) const { return m_buttons.value(key); }
-    /** The pulldown behind @a key — "style", "colour", "align" or "more". */
+    /** The pulldown behind @a key — "style", "font", "colour", "align" or
+     *  "more". */
     QMenu *menu(const QString &key) const { return m_menus.value(key); }
 
     /** The block types the first pulldown offers, by PAGE paragraph style
@@ -83,6 +84,9 @@ private:
     QToolButton *addButton(const QString &key, const QString &label, const QString &icon);
     QMenu *addMenu(const QString &key, QToolButton *button);
     void buildStyleMenu();
+    /** A filter and the font list — favourites first, as in the Fonts panel,
+     *  and the same favourites (JAN-1155). */
+    void buildFontMenu();
     void buildColourMenu();
     void buildAlignMenu();
     void buildMoreMenu();

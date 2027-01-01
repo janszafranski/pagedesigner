@@ -328,6 +328,8 @@ set(APP_SOURCES
     src/ui/TextDialogs.h
     src/ui/TranslateDialog.cpp
     src/ui/TranslateDialog.h
+    src/ui/FontRows.cpp
+    src/ui/FontRows.h
     src/ui/TextPanels.cpp
     src/ui/TextPanels.h
     src/ui/TextFloatBar.cpp

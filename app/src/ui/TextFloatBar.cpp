@@ -5,7 +5,9 @@
 #include "../Tokens.h"
 #include "../colour/Pipeline.h"
 #include "../doc/UndoStack.h"
+#include "../text/FontCatalogue.h"
 #include "CanvasView.h"
+#include "FontRows.h"
 #include "TextEditor.h"
 
 #include <QActionGroup>
@@ -15,10 +17,13 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScreen>
+#include <QScrollBar>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWidgetAction>
@@ -223,6 +228,12 @@ TextFloatBar::TextFloatBar(CanvasView *canvas)
     // Labels are the window's own control names, so the hints are the ones
     // the context toolbar's controls of the same name carry.
     addMenu(QStringLiteral("style"), addButton(QStringLiteral("style"), QStringLiteral("Style"), {}));
+    // The face the highlighted text is in, by name, because a font is read
+    // by its name and there is no picture of one (JAN-1155).
+    QToolButton *font = addButton(QStringLiteral("font"), QStringLiteral("Font"), {});
+    font->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    font->setMaximumWidth(Tokens::px(QStringLiteral("space-4"), 8) * 16);
+    addMenu(QStringLiteral("font"), font);
     auto *rule = new QFrame(this);
     rule->setObjectName(QStringLiteral("textBarRule"));
     rule->setFrameShape(QFrame::VLine);
@@ -260,11 +271,22 @@ TextFloatBar::TextFloatBar(CanvasView *canvas)
     m_hoverClose.setSingleShot(true);
     m_hoverClose.setInterval(kHoverCloseMs);
     connect(&m_hoverClose, &QTimer::timeout, this, [this] {
-        if (m_openMenu)
-            m_openMenu->close();
+        if (!m_openMenu)
+            return;
+        // Not from under a right-click menu of its own, which takes the
+        // pointer off the pulldown to open, nor while somebody is typing into
+        // the Font pulldown's filter with the pointer parked elsewhere.
+        const QWidget *popup = QApplication::activePopupWidget();
+        if (popup && popup != m_openMenu)
+            return;
+        const auto *filter = m_openMenu->findChild<QLineEdit *>(QStringLiteral("textBar:fontFilter"));
+        if (filter && filter->hasFocus() && !filter->text().isEmpty())
+            return;
+        m_openMenu->close();
     });
 
     buildStyleMenu();
+    buildFontMenu();
     buildColourMenu();
     buildAlignMenu();
     buildMoreMenu();
@@ -351,6 +373,104 @@ void TextFloatBar::buildStyleMenu()
         for (QAction *a : menu->actions())
             if (a->isCheckable())
                 a->setChecked(a->text() == now);
+    });
+}
+
+void TextFloatBar::buildFontMenu()
+{
+    QMenu *menu = m_menus.value(QStringLiteral("font"));
+    auto *panel = new QWidget(menu);
+    panel->setObjectName(QStringLiteral("textBar:fontPanel"));
+    auto *column = new QVBoxLayout(panel);
+    const int pad = Tokens::px(QStringLiteral("space-2"), 4);
+    column->setContentsMargins(pad, pad, pad, pad);
+    column->setSpacing(pad);
+
+    auto *filter = new QLineEdit(panel);
+    filter->setObjectName(QStringLiteral("textBar:fontFilter"));
+    filter->setPlaceholderText(QStringLiteral("Search fonts\u2026"));
+    filter->setClearButtonEnabled(true);
+    filter->setToolTip(Hints::forMenuItem(QLatin1String(kOwner), QStringLiteral("Search Fonts")));
+    column->addWidget(filter);
+
+    auto *list = new QListWidget(panel);
+    list->setObjectName(QStringLiteral("textBar:fontList"));
+    list->setFocusPolicy(Qt::NoFocus);
+    const int unit = Tokens::px(QStringLiteral("space-4"), 8);
+    list->setFixedSize(unit * 32, unit * 40);
+    FontRows::offerFavouriteMenu(list);
+    column->addWidget(list);
+
+    auto *action = new QWidgetAction(menu);
+    action->setObjectName(QStringLiteral("textBar:fontPanelAction"));
+    action->setText(QStringLiteral("Fonts"));
+    action->setToolTip(Hints::forMenuItem(QLatin1String(kOwner), QStringLiteral("Fonts")));
+    action->setDefaultWidget(panel);
+    menu->addAction(action);
+
+    const auto fill = [list, filter] {
+        FontRows::fill(list, Text::FontCatalogue::installed(), filter->text().trimmed());
+    };
+    const auto apply = [this, menu](const QString &family) {
+        TextEditor *t = m_canvas->textEditor();
+        if (family.isEmpty() || !t || !t->isActive())
+            return;
+        menu->close();
+        Text::CharFormat format;
+        format.family = family;
+        t->applyCharFormat(format, QStringLiteral("Font"));
+    };
+    connect(filter, &QLineEdit::textChanged, list, fill);
+    // Return takes the first font the filter left, so "gar", Return sets it.
+    connect(filter, &QLineEdit::returnPressed, this, [list, apply] {
+        for (int i = 0; i < list->count(); ++i) {
+            const QListWidgetItem *item = list->item(i);
+            if ((item->flags() & Qt::ItemIsSelectable) && !FontRows::familyOf(item).isEmpty()) {
+                apply(FontRows::familyOf(item));
+                return;
+            }
+        }
+    });
+    connect(list, &QListWidget::itemClicked, this, [fill, apply](QListWidgetItem *item) {
+        if (FontRows::toggleHeading(item))
+            fill();
+        else if (item->flags() & Qt::ItemIsSelectable)
+            apply(FontRows::familyOf(item));
+    });
+    connect(&Text::FontFavourites::instance(), &Text::FontFavourites::changed, list,
+            [list, fill] {
+                if (!list->isVisible())
+                    return;
+                const int scrolled = list->verticalScrollBar()->value();
+                fill();
+                list->verticalScrollBar()->setValue(scrolled);
+            });
+    connect(menu, &QMenu::aboutToShow, this, [this, list, filter, fill] {
+        // Filled when it opens and not before: a list of every installed face
+        // is not worth building for a bar that may never have its font changed.
+        {
+            const QSignalBlocker quiet(filter);
+            filter->clear();
+        }
+        fill();
+        TextEditor *t = m_canvas->textEditor();
+        const QString now = t && t->isActive() ? t->resolvedCharFormat().family : QString();
+        // With favourites it opens on them, at the top, because that is what
+        // they are for; the current face is marked when it is one of them and
+        // is on the button either way. Without, it opens where the text is.
+        const bool favourites =
+                list->count() > 0
+                && FontRows::headingOf(list->item(0)) == QLatin1String("favourites");
+        for (int i = 0; i < list->count(); ++i) {
+            if (favourites && FontRows::headingOf(list->item(i)) == QLatin1String("all"))
+                break;
+            if (FontRows::familyOf(list->item(i)) == now) {
+                list->setCurrentRow(i);
+                list->scrollToItem(list->item(i), QAbstractItemView::PositionAtCenter);
+                break;
+            }
+        }
+        QTimer::singleShot(0, filter, [filter] { filter->setFocus(Qt::PopupFocusReason); });
     });
 }
 
@@ -854,6 +974,9 @@ void TextFloatBar::refresh()
     m_buttons.value(QStringLiteral("italic"))->setChecked(shown.italic);
     m_buttons.value(QStringLiteral("underline"))->setChecked(shown.underline);
     m_buttons.value(QStringLiteral("strikethrough"))->setChecked(shown.strikethrough);
+    QToolButton *font = m_buttons.value(QStringLiteral("font"));
+    font->setText(font->fontMetrics().elidedText(shown.family, Qt::ElideRight,
+                                                 font->maximumWidth() - 12));
     const Text::Align align = t->resolvedParaFormat().align;
     m_buttons.value(QStringLiteral("align"))
             ->setIcon(Icons::icon(align == Text::Align::Centre  ? QStringLiteral("text-centre")
