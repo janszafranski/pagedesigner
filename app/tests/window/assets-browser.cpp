@@ -3,6 +3,7 @@
 // One of `tst_window`'s files of row groups, a class per row: see
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
+#include "../TestEnvironment.h"
 
 #include "app/DesktopTheme.h"
 #include "asset/BrandKit.h"
@@ -428,7 +429,7 @@ void BrandKitRow::aKitSetUpOnceIsUsedInTwoPublications()
         else
             qputenv("XDG_DATA_HOME", dataHome);
     });
-    QVERIFY(Asset::brandKitsPath().startsWith(m_dir.path()));
+    QVERIFY(TestEnvironment::dataInScratch(Asset::brandKitsPath(), m_dir.path()));
     QVERIFY(Asset::saveBrandKits({}));
 
     // A face this machine certainly has, other than the default the new text

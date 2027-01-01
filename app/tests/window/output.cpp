@@ -129,6 +129,10 @@ void PublishMenuRow::publishIsTheFileItemAfterSendByEmailAndBothItemsAreLive()
 
 void PublishMenuRow::withNoAccountsEveryNetworkIsStillOnShow()
 {
+#ifdef Q_OS_WIN
+    QSKIP("the stand-in socialscheduler is a #!/bin/sh script, which Windows cannot run "
+          "(JAN-1145)");
+#endif
     // JAN-1003 a, Jan: "I don't see the Publish options I asked for". With no
     // account connected the dialog listed nothing under Post to and previewed
     // two networks of the eight. Every network is listed now, greyed, and
@@ -176,6 +180,10 @@ void PublishMenuRow::withNoAccountsEveryNetworkIsStillOnShow()
 
 void PublishMenuRow::publishToSocialMediaRendersThePagesAndHandsTheJobOver()
 {
+#ifdef Q_OS_WIN
+    QSKIP("the stand-in socialscheduler is a #!/bin/sh script, which Windows cannot run "
+          "(JAN-1145)");
+#endif
     // A stand-in `socialscheduler`: it lists two accounts and, on --submit,
     // keeps the job and answers the way the real one does. Never the real
     // one — that would post from whatever accounts this machine has.

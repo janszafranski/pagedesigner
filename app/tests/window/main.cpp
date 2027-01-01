@@ -12,6 +12,7 @@
 #include "WindowSuite.h"
 
 #include <QApplication>
+#include <QStandardPaths>
 #include <QTest>
 
 int main(int argc, char *argv[])
@@ -20,6 +21,12 @@ int main(int argc, char *argv[])
     // constructor and a run with no display aborts there with nothing printed
     // (JAN-544). This is the position QTEST_MAIN gives initMain().
     TestEnvironment::adopt();
+#ifdef Q_OS_WIN
+    // The data directory follows no XDG_DATA_HOME here, so the window's
+    // templates, kits and versions go to QStandardPaths' own test tree and
+    // not the person's (TestEnvironment::dataInScratch, JAN-1145).
+    QStandardPaths::setTestModeEnabled(true);
+#endif
 
     QApplication app(argc, argv);
     app.setAttribute(Qt::AA_Use96Dpi, true);

@@ -3,6 +3,7 @@
 // One of `tst_window`'s files of row groups, a class per row: see
 // app/tests/window/WindowSuite.h for why the cases are not all in one list.
 #include "WindowTest.h"
+#include "../TestEnvironment.h"
 #include "ui/GuideWindow.h"
 #include "ui/OutputDialogs.h"
 #include "app/Versions.h"
@@ -258,6 +259,10 @@ void HelpMenuRow::theHelpMenuIsItemForItemTheOneCarriedOver()
 // own now, with Close, Print…, Full Screen and a zoom, and a key for each.
 void HelpMenuRow::theGuidesOpenInAWindowThatPrintsZoomsAndFillsTheScreen()
 {
+#ifdef Q_OS_WIN
+    QSKIP("on Windows QPrintDialog is the system's own print dialog, not a widget this "
+          "can find and close (JAN-1145)");
+#endif
     using App::Collection::Guide;
     MainWindow w;
     QStringList asked;
@@ -946,7 +951,7 @@ void VersionHistoryRow::everySaveIsKeptAndRestoresAsACopyAfterARename()
         else
             qputenv("XDG_DATA_HOME", dataHome);
     });
-    QVERIFY(App::Versions::directory().startsWith(m_dir.path()));
+    QVERIFY(TestEnvironment::dataInScratch(App::Versions::directory(), m_dir.path()));
     QVERIFY(App::preferences().keepVersions);
 
     MainWindow w;
