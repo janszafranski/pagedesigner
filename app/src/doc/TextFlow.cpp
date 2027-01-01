@@ -1139,7 +1139,10 @@ bool Publication::hugArtisticText(const QString &storyId)
     const Text::FrameResult *laid = natural.frame(object->id);
     if (!laid || laid->lines.isEmpty())
         return false;
-    double left = room, right = -room;
+    // Not `room`: the wide box still starts where the text box does, so
+    // right-aligned text sits past `room` and a `room` start never moved —
+    // "£285,000" came out 406pt wide where it was 117 (JAN-1146).
+    double left = qInf(), right = -qInf();
     for (const Text::Line &line : laid->lines)
         for (const Text::Item &item : line.items) {
             left = qMin(left, item.x);
