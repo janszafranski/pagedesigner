@@ -17,15 +17,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: release
-            flags: "/O2 /Ob2 /DNDEBUG /Zi"
-            tests: "tst_window"
+          - name: vs2022-main-meshwarp
+            image: windows-2022
+          - name: latest-main-meshwarp
+            image: windows-latest
     name: diag-${{ matrix.name }}
-    runs-on: windows-latest
+    runs-on: ${{ matrix.image }}
     timeout-minutes: 150
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: main's MeshWarp.cpp, before the JAN-1145 change
+        run: git checkout origin/main -- app/src/doc/MeshWarp.cpp
       - uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
@@ -55,24 +60,15 @@ jobs:
             -DBUILD_TESTING=ON "-DZLIB_ROOT=$env:ZLIB_ROOT"
       - name: Build tst_objects
         run: cmake --build build --target tst_objects
-      - name: Where it faults, under cdb
+      - name: Which compiler
         shell: pwsh
-        continue-on-error: true
+        run: cl 2>&1 | Select-Object -First 1
+      - name: tst_objects
+        shell: pwsh
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          $cdb = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue
-          "cdb: $cdb"
-          & $cdb.FullName -g -G -lines -c ".sympath+ build\app; .reload; r; ub @rip L30; u @rip L12; kn 10; dv /t /v; q" `
-            build\app\tst_objects.exe anUnwarpedMeshIsTheIdentity
-      - name: The listing of alongRow and gridPoint
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          $cmd = (ninja -C build -t commands tst_objects | Select-String 'MeshWarp\.cpp' | Select-Object -First 1).Line
-          $cmd = $cmd -replace ' -c ', ' /FAs /FaMeshWarp.asm -c '
-          "command: $cmd"
-          Push-Location build; cmd /c $cmd; Pop-Location
-          $lines = Get-Content build\MeshWarp.asm
-          $start = ($lines | Select-String -Pattern 'alongRow.*PROC' | Select-Object -First 1).LineNumber
-          if ($start) { $lines[($start-1)..($start+200)] } else { $lines | Select-String 'PROC' }
+          $p = Start-Process build\app\tst_objects.exe -ArgumentList 'anUnwarpedMeshIsTheIdentity','-o','out.txt,txt' -NoNewWindow -Wait -PassThru
+          Get-Content out.txt
+          "exit code: 0x{0:X8}" -f $p.ExitCode
+          exit $p.ExitCode

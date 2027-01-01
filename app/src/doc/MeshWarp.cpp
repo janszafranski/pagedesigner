@@ -27,20 +27,6 @@ QPointF catmullRom(const QPointF &p0, const QPointF &p1, const QPointF &p2, cons
                    catmullRom(p0.y(), p1.y(), p2.y(), p3.y(), t));
 }
 
-/** Control point (@a r, @a col), with a column outside the grid extrapolated.
- *
- *  A function and not a lambda inside gridPoint(): MSVC 14.52 at /O2 built
- *  that lambda into an access violation on every smooth mesh, in the test and
- *  in a Windows user's mesh-warp drag alike, and /O1 did not (JAN-1145). */
-QPointF alongRow(const Mesh &m, int r, int col)
-{
-    if (col < 0)
-        return 2.0 * m.point(r, 0) - m.point(r, qMin(1, m.columns));
-    if (col > m.columns)
-        return 2.0 * m.point(r, m.columns) - m.point(r, qMax(0, m.columns - 1));
-    return m.point(r, col);
-}
-
 /** A control point, with indices outside the grid **extrapolated** rather
  *  than clamped.
  *
@@ -52,11 +38,18 @@ QPointF alongRow(const Mesh &m, int r, int col)
  *  every cell there is. */
 QPointF gridPoint(const Mesh &m, int row, int col)
 {
+    const auto alongRow = [&m, col](int r) -> QPointF {
+        if (col < 0)
+            return 2.0 * m.point(r, 0) - m.point(r, qMin(1, m.columns));
+        if (col > m.columns)
+            return 2.0 * m.point(r, m.columns) - m.point(r, qMax(0, m.columns - 1));
+        return m.point(r, col);
+    };
     if (row < 0)
-        return 2.0 * alongRow(m, 0, col) - alongRow(m, qMin(1, m.rows), col);
+        return 2.0 * alongRow(0) - alongRow(qMin(1, m.rows));
     if (row > m.rows)
-        return 2.0 * alongRow(m, m.rows, col) - alongRow(m, qMax(0, m.rows - 1), col);
-    return alongRow(m, row, col);
+        return 2.0 * alongRow(m.rows) - alongRow(qMax(0, m.rows - 1));
+    return alongRow(row);
 }
 
 } // namespace
@@ -70,8 +63,13 @@ QPointF Mesh::point(int row, int column) const
 {
     if (!isSet())
         return QPointF();
-    const int r = qBound(0, row, rows);
-    const int c = qBound(0, column, columns);
+    // Clamped by value and not with qBound(), which returns a reference: MSVC
+    // 14.52 at /O2 picked between qBound's two references with a cmov from a
+    // stack slot it never wrote, and read the index through whatever was left
+    // there -- an access violation on every smooth mesh, in a Windows user's
+    // mesh-warp drag as in the test (JAN-1145).
+    const int r = row < 0 ? 0 : (row > rows ? rows : row);
+    const int c = column < 0 ? 0 : (column > columns ? columns : column);
     return points.at(r * (columns + 1) + c);
 }
 
