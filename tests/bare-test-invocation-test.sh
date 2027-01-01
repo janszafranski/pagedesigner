@@ -35,6 +35,11 @@
 # Run as:  bash tests/bare-test-invocation-test.sh <binary dir>
 set -euo pipefail
 
+# Under ctest on Windows, Git Bash inherits a PATH with C:\Windows\System32
+# ahead of its own /usr/bin, so `find` and `timeout` are Windows' programs of
+# the same name and not the ones this is written for (JAN-1145).
+if [ -d /usr/bin ] && command -v cygpath >/dev/null 2>&1; then PATH="/usr/bin:$PATH"; fi
+
 BUILD="${1:?usage: bare-test-invocation-test.sh <binary dir>}"
 
 fail() { printf 'bare-test-invocation-test: %s\n' "$*" >&2; exit 1; }

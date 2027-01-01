@@ -273,6 +273,25 @@ jobs:
           PAGEDESIGNER_GLASS: '1'
         run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_OUT }})$"
 
+      # A QTest binary's report does not survive a pipe here: ctest shows a
+      # failed Qt test with no output at all, and so did a pwsh redirect
+      # (JAN-1145). Into a file it arrives, so a red run says which case.
+      - name: What each failed Qt test said
+        if: failure()
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          foreach ($line in Get-Content build\Testing\Temporary\LastTestsFailed*.log -ErrorAction SilentlyContinue) {
+            $name = ($line -split ':', 2)[1]
+            if (-not (Test-Path "build\app\$name.exe")) { continue }
+            $env:JUSTA_THEME_FILE = "$env:RUNNER_TEMP\$name-theme.json"
+            Start-Process "build\app\$name.exe" -ArgumentList '-o', "$name.txt,txt" -NoNewWindow -Wait
+            "::group::$name"
+            Get-Content "$name.txt" | Select-String -NotMatch '^PASS   :'
+            "::endgroup::"
+          }
+
       # What the runner's own Windows desktop answers when a see-through window
       # asks for Mica: the build, Transparency effects, and the two HRESULTs
       # (JAN-1136). Not a gate: a hosted runner is a service session that

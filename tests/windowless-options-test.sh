@@ -23,6 +23,11 @@
 # Run as:  bash tests/windowless-options-test.sh <binary dir>
 set -euo pipefail
 
+# Under ctest on Windows, Git Bash inherits a PATH with C:\Windows\System32
+# ahead of its own /usr/bin, so `find` and `timeout` are Windows' programs of
+# the same name and not the ones this is written for (JAN-1145).
+if [ -d /usr/bin ] && command -v cygpath >/dev/null 2>&1; then PATH="/usr/bin:$PATH"; fi
+
 BUILD="${1:?usage: windowless-options-test.sh <binary dir>}"
 EXE="$BUILD/app/pagedesigner"
 
@@ -130,7 +135,8 @@ settings_seed() {
 # The settings as name=value lines, whichever of the two they are kept in.
 settings_text() {
     if [ -n "$REGKEY" ]; then
-        MSYS_NO_PATHCONV=1 reg query "$REGKEY" | tr -d '\r' | awk '$2 ~ /^REG_/ { print $1 "=" $3 }'
+        MSYS_NO_PATHCONV=1 reg query "$REGKEY" | tr -d '\r' | awk '$2 == "REG_DWORD" { print $1 "=" strtonum($3); next }
+                                  $2 ~ /^REG_/ { print $1 "=" $3 }'
     else
         cat "$SETTINGS"
     fi

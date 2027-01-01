@@ -49,26 +49,30 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force asm | Out-Null
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
-            "-DCMAKE_CXX_FLAGS_RELEASE=${{ matrix.flags }}" `
+            "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi /FAs /Fa$PWD\asm\\" `
             "-DCMAKE_EXE_LINKER_FLAGS=/DEBUG /OPT:REF /OPT:ICF" `
             -DBUILD_TESTING=ON "-DZLIB_ROOT=$env:ZLIB_ROOT"
-      - name: Build
-        run: cmake --build build -- -k 0
-      - name: Run each test on its own
+      - name: Build tst_objects
+        run: cmake --build build --target tst_objects
+      - name: Where it faults, under cdb
         shell: pwsh
         continue-on-error: true
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          foreach ($t in -split '${{ matrix.tests }}') {
-            "::group::$t"
-            $env:JUSTA_THEME_FILE = "$env:RUNNER_TEMP\$t-theme.json"
-            $p = Start-Process "build\app\$t.exe" -ArgumentList '-o','-,txt','-maxwarnings','0' `
-                   -RedirectStandardError "$t-err.txt" -RedirectStandardOutput "$t-out.txt" -NoNewWindow -Wait -PassThru
-            "exit code: $($p.ExitCode) (0x{0:X8})" -f $p.ExitCode
-            foreach ($f in "$t.txt","$t-out.txt","$t-err.txt") {
-              if (Test-Path $f) { "--- $f"; Get-Content $f | Select-String -NotMatch '^PASS   :' }
-            }
-            "::endgroup::"
-          }
+          $cdb = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe" -ErrorAction SilentlyContinue
+          "cdb: $cdb"
+          & $cdb.FullName -g -G -lines -c ".sympath+ build\app; .reload; r; ub @rip L30; u @rip L12; kn 10; dv /t /v; q" `
+            build\app\tst_objects.exe anUnwarpedMeshIsTheIdentity
+      - name: The listing of alongRow and gridPoint
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Get-ChildItem asm | Select-Object -First 5 | Format-Table Name
+          $f = Get-ChildItem asm -Filter 'MeshWarp*' | Select-Object -First 1
+          "listing: $f"
+          $lines = Get-Content $f.FullName
+          $start = ($lines | Select-String -Pattern 'alongRow.*PROC' | Select-Object -First 1).LineNumber
+          if ($start) { $lines[($start-1)..($start+160)] }
