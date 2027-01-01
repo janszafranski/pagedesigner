@@ -4456,7 +4456,12 @@ void JanTextSelectionRow::aDragIsHighlightedAsItGoesEvenOnAFilledBox()
         // Close enough that a line is tens of pixels tall, so one pixel of
         // the box's outline or a font a pixel off cannot tip the measure.
         // After End, whose reveal of the caret would scroll the start away.
-        s.canvas()->zoomToRect(s.pub()->object(id)->bounds().adjusted(-30, -30, 30, 30));
+        {
+            const Text::Result &laid = s.pub()->layoutFor(storyId);
+            const QRectF line = Text::caretRect(laid, Text::Caret{0, 0})
+                                    .united(Text::caretRect(laid, Text::Caret{0, 11}));
+            s.canvas()->zoomToRect(line.adjusted(-20, -20, 20, 20));
+        }
         s.settle();
         TextFloatBar *bar = s.canvas()->textBar();
 
