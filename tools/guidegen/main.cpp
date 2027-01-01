@@ -1070,8 +1070,8 @@ void filesAndPreferences(Guide &g)
         "in every just a… window. Beside it is <b>Glass</b>, a switch of its own. With "
         "it on, the window is see-through and the desktop frosts what is behind it, in "
         "light or dark, whichever is in force. The page stays solid paper, and so do "
-        "menus and dialogs. The glass is made as solid as the wallpaper needs for the "
-        "text on it to stay readable."));
+        "dialogs. The glass is made as solid as the wallpaper needs for the text on it "
+        "to stay readable."));
     g.list({QStringLiteral("Glass is <b>off</b> until you switch it on, and the choice is "
                            "remembered."),
             QStringLiteral("Switching it off takes effect at once. Switching it on in a "
@@ -1081,6 +1081,14 @@ void filesAndPreferences(Guide &g)
                            "on for PAGEdesigner's windows. Anywhere else the switch is "
                            "greyed out with a line saying why, and the window keeps its "
                            "solid look."),
+            QStringLiteral("The menus, right-click menus, icon-bar and text-bar pulldowns, "
+                           "drop-down lists and tooltips are glass too when the desktop "
+                           "frosts pop-up menus (on Hyprland, "
+                           "<code>decoration:blur:popups</code>). Where it does not, and "
+                           "on Windows, they keep the solid look. Flyouts, dialogs and "
+                           "the Startup Assistant are always solid."),
+            QStringLiteral("The window opens already glass: PAGEdesigner remembers what the "
+                           "desktop said last time, and still asks it every time it opens."),
             QStringLiteral("From a terminal, <code>pagedesigner --glass on</code> stores the "
                            "same setting without opening a window, for switching glass on "
                            "once when PAGEdesigner is installed; "
