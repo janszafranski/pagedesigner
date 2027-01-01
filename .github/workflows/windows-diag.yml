@@ -17,9 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: vs2022-main-meshwarp
-            image: windows-2022
-          - name: latest-main-meshwarp
+          - name: latest-toolset-14.44-main-meshwarp
             image: windows-latest
     name: diag-${{ matrix.name }}
     runs-on: ${{ matrix.image }}
@@ -48,9 +46,15 @@ jobs:
       - name: Fonts
         shell: pwsh
         run: ./packaging/windows/test-fonts.ps1 -Dir "$env:RUNNER_TEMP\fonts"
+      - name: Which MSVC toolsets this image has
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Get-ChildItem "$vs\VC\Tools\MSVC" | Format-Table Name
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+          toolset: '14.44'
       - name: Configure
         shell: pwsh
         run: |
