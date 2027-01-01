@@ -1960,6 +1960,10 @@ void WindowMenuHintRow::everyMenuOffTheMenuBarSaysWhatItDoesAndQtWillShowIt()
         QStringLiteral("textBar:colourMenu"),
         QStringLiteral("textBar:alignMenu"),
         QStringLiteral("textBar:moreMenu"),
+        // JAN-1155 — the bar's Font pulldown, and the right-click on a font
+        // row in it or in the Fonts panel that adds a favourite.
+        QStringLiteral("textBar:fontMenu"),
+        QStringLiteral("fonts:favouriteMenu"),
         // The rail's flyouts are not here since JAN-996: they are rows
         // of icon buttons with hint tips now, not menus, and
         // WindowToolsRailRow::aFlyoutOpensOnHoverAsARowOfIconsWithTips holds
