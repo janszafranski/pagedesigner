@@ -1388,16 +1388,21 @@ void StudioGroupRow::theTabsStandDownTheOuterEdgeOfEachGroup()
 
 void StudioGroupRow::aGroupTooShortForItsTabsIsGivenRoomByItsNeighbour()
 {
-#ifdef Q_OS_WIN
-    QSKIP("fails on the Windows runner for a reason not yet known, offscreen layout or a "
-          "real Windows fault: JAN-1147");
-#endif
     // JAN-1010: a saved layout brings back heights chosen for the old
     // horizontal strip, and the column is first split before the window has
     // its size — either can leave a six-tab group shorter than its tabs while
     // the group above it has room to spare. `fitColumns()` moves that room.
+    //
+    // 1600 tall, not 1400, is JAN-1147: the column has to hold all three
+    // groups' tabs at once, or there is not enough room to move. At 1400 the
+    // squeeze below never took effect in any face, and the case passed in
+    // Noto Sans only because the default split left Format and Appearance 26px
+    // short against Document's 82 spare. DejaVu Sans, whose tabs run about 7%
+    // longer (Format's six: 456px against 490), left them 92 short against 69,
+    // and that is the face Windows' offscreen font database picks. So the case
+    // failed there, and here too under a DejaVu-only fontconfig.
     MainWindow w;
-    w.resize(1440, 1400);
+    w.resize(1440, 1600);
     w.show();
     QVERIFY(QTest::qWaitForWindowExposed(&w));
     StudioDock *document = w.studioDock(QStringLiteral("Group 1"));
