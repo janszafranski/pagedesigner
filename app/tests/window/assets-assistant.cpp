@@ -874,10 +874,6 @@ void MyTemplatesRow::myTemplatesSaysSomethingUsefulInAllFourStates()
 
 void MyTemplatesRow::hisOwnFoldersShowAsFoldersAndNotAsOneFlatHeading()
 {
-#ifdef Q_OS_WIN
-    QSKIP("fails on the Windows runner for a reason not yet known, offscreen layout or a "
-          "real Windows fault: JAN-1147");
-#endif
     // The shape of a real library, which is the shape of Jan's: his 713 sit in
     // 98 folders across four depths, three of them called `0-10`, `18-21` and
     // `30-80`. A route that headed those groups by the last folder alone would

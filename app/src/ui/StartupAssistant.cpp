@@ -873,9 +873,15 @@ QWidget *StartupAssistant::buildMyTemplates()
     layout->setContentsMargins(0, 0, 0, 0);
 
     auto *header = new QHBoxLayout;
-    auto *blurb = new QLabel(
-        QStringLiteral("Templates of your own, from a folder you choose."), page);
+    // `WrappedCaption` with `Minimum`, as the caption below and for the same
+    // reason (JAN-1147): at a large font, or in a wider face such as DejaVu
+    // Sans, this sentence wraps to two lines beside the two buttons, and a
+    // plain label's floor is one line. The page's minimum then counted the
+    // button row alone and the second line came out of the caption's height.
+    auto *blurb = new WrappedCaption(page);
+    blurb->setText(QStringLiteral("Templates of your own, from a folder you choose."));
     blurb->setWordWrap(true);
+    blurb->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     header->addWidget(blurb, 1);
     auto *choose = new QPushButton(Icons::icon(QStringLiteral("act-browse")),
                                    QStringLiteral("Choose folder…"), page);
@@ -890,9 +896,12 @@ QWidget *StartupAssistant::buildMyTemplates()
     header->addWidget(m_myRefresh);
     layout->addLayout(header);
 
-    m_myFolderPath = new QLabel(page);
+    // The same again for the path, which is the long line here and wraps
+    // whenever the folder is deep.
+    m_myFolderPath = new WrappedCaption(page);
     m_myFolderPath->setObjectName(QStringLiteral("startupMyFolderPath"));
     m_myFolderPath->setWordWrap(true);
+    m_myFolderPath->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
     m_myFolderPath->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(m_myFolderPath);
 
