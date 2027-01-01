@@ -823,6 +823,9 @@ Q_SIGNALS:
     /** A tool finished its one action and the rail should go back to Pointer,
      *  which is what every creation tool in PagePlus does. */
     void toolFinished();
+    /** The canvas wants @a tool in hand — the Pointer clicked text, and the
+     *  Text tool takes over (JAN-1150). The window sets it on the rail. */
+    void toolRequested(const QString &tool);
     /** A mouse button that went down on the canvas has come up again: the
      *  gesture is over, and anything that was held back so as not to move the
      *  page under the pointer can happen now (JAN-1055). */
@@ -1025,6 +1028,15 @@ private:
     /** Escape or a click away finishing the text being typed: the edit ends
      *  and a text tool goes back to the Pointer (JAN-1142). */
     void finishTextToolEdit();
+    /** A text tool is in hand and the box round one text object is on show —
+     *  the box whose handles, knob and edge that tool answers to (JAN-1150). */
+    bool textToolBoxShown() const;
+    /** Is @a vp on the edge of the text box a text tool is showing — where a
+     *  drag moves the box rather than selecting letters (JAN-1150)? */
+    bool onTextBoxEdge(const QPoint &vp) const;
+    /** A Pointer click on @a id's text that did not drag: choose the Text tool
+     *  and put the caret where @a event was (JAN-1150). */
+    void handPointerClickToText(const QString &id, QMouseEvent *event);
     /** A press on @a handle of the selection: the resize starts. */
     void beginResize(Handle handle);
 
@@ -1172,6 +1184,9 @@ private:
     /** A press landed inside the text selection: the release either drops the
      *  text somewhere else or puts the caret where it was pressed. */
     bool m_textDragPending = false;
+    /** The text object a Pointer press landed on, plainly — handed to the
+     *  Text tool if the release comes without a drag (JAN-1150). */
+    QString m_pointerTextClick;
 
     // --- `P4`: drawing and editing geometry -------------------------------
     // The implementation of this section is in CanvasTools.cpp rather than in
@@ -1235,8 +1250,10 @@ private:
     /** Is @a vp on the knob at @a knob (viewport pixels)? */
     bool onTurnKnob(const QPoint &vp, const QPointF &knob) const;
     /** Draw the centre marker at @a centre (page) and the stalk from it to
-     *  @a knob (viewport). */
-    void paintTurnMarks(QPainter &p, const QPointF &centre, const QPointF &knob) const;
+     *  @a knob (viewport) — or, without @a marker, only the stalk's length
+     *  outside the box, for a text tool's box (JAN-1150). */
+    void paintTurnMarks(QPainter &p, const QPointF &centre, const QPointF &knob,
+                        bool marker = true) const;
 
     QString m_shapeId = QStringLiteral("rectangle");
     QString m_penSegment = QStringLiteral("bezier");

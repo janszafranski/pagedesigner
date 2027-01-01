@@ -201,11 +201,11 @@ void TextFrameRow::theCaretWalksFromOneFrameToTheNext()
     QCOMPARE(editor->caret(), w.publication()->story(storyId)->end());
 }
 
-// JAN-931: single = caret, double = word, triple = paragraph, quadruple = the
-// whole story. Serif teaches the fourth step by name in two of its own
-// tutorials ("quadruple click to select all of the existing text"), and the
-// story is the chain, so the fourth click has to reach the text in a linked
-// frame the pointer is nowhere near.
+// JAN-931: single = caret, double = word, and then the whole story — at the
+// third click since JAN-1150 (Jan: "double click a word, then the whole text
+// is selected"), where JAN-931 had the paragraph first and the story at the
+// fourth. The story is the chain, so that click has to reach the text in a
+// linked frame the pointer is nowhere near.
 //
 // All four steps are asserted in one case because the ladder is one gesture
 // and the interesting part of it is the climb: Qt hands a widget the second
@@ -300,11 +300,7 @@ void TextFrameRow::theClickLadderEndsAtTheWholeStory()
     click();
     QCOMPARE(selected(), QStringLiteral("beta"));
 
-    // Three, the paragraph.
-    click();
-    QCOMPARE(selected(), w.publication()->story(storyId)->paragraphs.at(0).text);
-
-    // Four, the whole story — every paragraph, and so every frame.
+    // Three, the whole story — every paragraph, and so every frame.
     click();
     const Text::Story *story = w.publication()->story(storyId);
     QCOMPARE(selected(), story->plainText());
@@ -316,7 +312,9 @@ void TextFrameRow::theClickLadderEndsAtTheWholeStory()
     Text::caretRect(w.publication()->layoutFor(storyId), editor->selection().to, &endFrame);
     QCOMPARE(endFrame, second);
 
-    // A fifth click does not wind the ladder back to the word.
+    // A fourth and a fifth click do not wind the ladder back to the word.
+    click();
+    QCOMPARE(selected(), story->plainText());
     click();
     QCOMPARE(selected(), story->plainText());
 
@@ -3219,8 +3217,10 @@ void ArtisticTextRow::jansCoverReopensAsSeparatelySelectableObjects()
         {QPointF(300, 590), second, "the second picture"},
         {QPointF(900, 600), rectangle, "the rectangle"},
     };
-    w.setTool(QStringLiteral("pointer"));
     for (const auto &c : clicks) {
+        // A Pointer click on text hands over to the Text tool (JAN-1150), so
+        // the Pointer is picked again for each one.
+        w.setTool(QStringLiteral("pointer"));
         w.canvas()->setSelection({});
         const QPoint at = w.canvas()->toViewport(c.at).toPoint();
         QVERIFY2(w.canvas()->viewport()->rect().contains(at), c.what);

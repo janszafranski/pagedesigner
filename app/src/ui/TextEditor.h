@@ -203,9 +203,8 @@ public:
     /** The caret's rectangle in page coordinates, for scrolling it into view. */
     QRectF caretRect() const;
 
-    /** Draw the selection under the text and the caret over it. The canvas
+    /** Draw the selection's wash and the caret over the text. The canvas
      *  calls this once per placement with that placement's options. */
-    void paintBehind(QPainter &p, const Render::Options &options, int pageIndex) const;
     void paintOver(QPainter &p, const Render::Options &options, int pageIndex) const;
 
     /** The flow the caret is walking — the host's, so the Story Editor's
@@ -234,6 +233,10 @@ private:
     /** Everything that has to happen after a story changes: autofit,
      *  auto-flowing frames, anchored objects. */
     void afterChange();
+    /** @a frameId's turn, shear and flips in page coordinates, so what is drawn
+     *  over its letters lands on them; identity for a frame that is not on a
+     *  page (the Story Editor's column). */
+    QTransform frameTransform(const QString &frameId) const;
 
     TextEditorHost *m_host = nullptr;
     QString m_frameId;

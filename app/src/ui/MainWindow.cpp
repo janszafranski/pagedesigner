@@ -3671,6 +3671,7 @@ void MainWindow::buildCanvasArea()
             });
     connect(m_canvas, &CanvasView::toolFinished, this,
             [this] { setTool(QStringLiteral("pointer")); });
+    connect(m_canvas, &CanvasView::toolRequested, this, &MainWindow::setTool);
     connect(m_canvas, &CanvasView::pointerReleased, this, [this] {
         if (std::exchange(m_contextBarDeferred, false))
             refreshContextToolbar();

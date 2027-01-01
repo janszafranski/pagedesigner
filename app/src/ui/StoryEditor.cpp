@@ -254,12 +254,6 @@ void StoryGalley::paintEvent(QPaintEvent *)
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
 
-    // The selection goes under the text and the caret over it, through the
-    // same two calls the canvas makes. They filter by page against
-    // `frameSite()`, which does not find the synthetic column and so lets it
-    // through — the galley is page 0 and has only ever one frame.
-    m_text->paintBehind(p, options, 0);
-
     const double top = verticalScrollBar()->value() / m_zoom;
     const double bottom = top + viewport()->height() / m_zoom;
     for (const Text::Line &line : column->lines) {
@@ -275,6 +269,10 @@ void StoryGalley::paintEvent(QPaintEvent *)
         Render::paintLine(p, line, options);
     }
 
+    // The selection's wash and the caret, through the same call the canvas
+    // makes. It filters by page against `frameSite()`, which does not find
+    // the synthetic column and so lets it through — the galley is page 0 and
+    // has only ever one frame.
     m_text->paintOver(p, options, 0);
 }
 

@@ -2,6 +2,7 @@
 
 #include "../Tokens.h"
 #include "../doc/UndoStack.h"
+#include "ToolCursors.h"
 
 #include <QCursor>
 #include <QKeyEvent>
@@ -1003,8 +1004,13 @@ bool CanvasView::beginTurn(Drag kind, const QPointF &page)
 
 bool CanvasView::showsTurnHandle() const
 {
-    if (m_tool != QLatin1String("pointer") || m_selection.isEmpty() || !m_publication
-        || (m_text && m_text->isActive()) || !m_wrapOutlineId.isEmpty())
+    // JAN-1150: and with a text tool, on the box round its text — while the
+    // text is typed and after a click away from it, for as long as the tool
+    // is in hand — so the text can be turned without going to the Pointer.
+    const bool pointer = m_tool == QLatin1String("pointer");
+    const bool textBox = textToolBoxShown();
+    if ((!pointer && !textBox) || m_selection.isEmpty() || !m_publication
+        || (pointer && m_text && m_text->isActive()) || !m_wrapOutlineId.isEmpty())
         return false;
     for (const QString &id : m_selection) {
         const PageObject *o = m_publication->object(id);
@@ -1085,31 +1091,59 @@ QPointF CanvasView::turnKnob() const
     return {};
 }
 
+/** The knob's radius on screen: room for the Rotate tool's arch inside it
+ *  (JAN-1150). */
+static double knobRadius()
+{
+    return qMax(7.0, Tokens::px(QStringLiteral("handle"), 7) + 1.0);
+}
+
 bool CanvasView::onTurnKnob(const QPoint &vp, const QPointF &knob) const
 {
-    const double reach = Tokens::px(QStringLiteral("handle-hit"), 11) / 2.0 + 2.0;
+    const double reach =
+        qMax(Tokens::px(QStringLiteral("handle-hit"), 11) / 2.0, knobRadius()) + 2.0;
     return QLineF(knob, QPointF(vp)).length() <= reach;
 }
 
-void CanvasView::paintTurnMarks(QPainter &p, const QPointF &centre, const QPointF &knob) const
+void CanvasView::paintTurnMarks(QPainter &p, const QPointF &centre, const QPointF &knob,
+                                bool marker) const
 {
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     const QColor ink = token("handle-stroke", QColor("#2f6fd0"));
     const QPointF v = toViewport(centre);
     const double side = Tokens::px(QStringLiteral("handle"), 7);
+    // Without the centre marker (a text tool's box, JAN-1150) the stalk stops
+    // at the box's edge rather than crossing the letters to the middle.
+    QPointF from = v;
+    if (!marker) {
+        const QLineF reach(knob, v);
+        if (reach.length() > kStalkReach)
+            from = reach.pointAt(kStalkReach / reach.length());
+    }
     // The stalk, white under blue so it reads on any colour, and the round
     // knob on its end, so it is not mistaken for a square resize handle.
     p.setBrush(Qt::NoBrush);
     p.setPen(QPen(Qt::white, 3.0, Qt::SolidLine, Qt::RoundCap));
-    p.drawLine(v, knob);
+    p.drawLine(from, knob);
     p.setPen(QPen(ink, 1.0, Qt::SolidLine, Qt::RoundCap));
-    p.drawLine(v, knob);
+    p.drawLine(from, knob);
+    const double radius = knobRadius();
     p.setBrush(Qt::white);
     p.setPen(QPen(ink, 1.5));
-    p.drawEllipse(knob, side / 2.0 + 1.0, side / 2.0 + 1.0);
+    p.drawEllipse(knob, radius, radius);
+    // JAN-1150: the Rotate tool's arch in the knob, so the thing that turns
+    // the selection is the same picture as the tool that turns it.
+    QPainterPath arc, heads;
+    ToolCursors::turnArch(knob + QPointF(0, radius * 0.2), radius * 0.55, &arc, &heads);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(ink, 1.2, Qt::SolidLine, Qt::RoundCap));
+    p.drawPath(arc);
+    p.setPen(Qt::NoPen);
+    p.setBrush(ink);
+    p.drawPath(heads);
     // The centre marker: a small solid block with a ring.
-    if (pivotMarkerFits()) {
+    if (marker && pivotMarkerFits()) {
         p.setPen(QPen(ink, 1));
         p.setBrush(Qt::NoBrush);
         p.drawEllipse(v, side, side);
@@ -1122,9 +1156,14 @@ void CanvasView::paintTurnMarks(QPainter &p, const QPointF &centre, const QPoint
 
 bool CanvasView::turnPress(QMouseEvent *event, const QPointF &page)
 {
-    if (m_tool != QLatin1String("pointer") || m_selection.isEmpty() || !m_publication)
+    if (m_selection.isEmpty() || !m_publication)
         return false;
     const QPoint vp = event->position().toPoint();
+    // A text tool's knob (JAN-1150). Only the knob: the middle of its box is
+    // letters, and Ctrl there is the text's, not the centre marker's.
+    if (m_tool != QLatin1String("pointer"))
+        return showsTurnHandle() && onTurnKnob(vp, selectionKnob())
+            && beginTurn(Drag::Rotate, page);
     // Ctrl on the centre marker moves the marker. A plain drag from the
     // middle still moves the object, which is where people take hold of one.
     const bool ctrl = event->modifiers() & Qt::ControlModifier;

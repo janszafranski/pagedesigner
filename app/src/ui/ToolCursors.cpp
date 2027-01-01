@@ -79,24 +79,32 @@ qreal cursorRatio()
 
 namespace ToolCursors {
 
-QPainterPath turnArrows(const QPointF &corner, qreal radius)
+void turnArch(const QPointF &centre, qreal radius, QPainterPath *arc, QPainterPath *heads)
 {
-    const QPointF top(corner.x() + radius, corner.y());
-    const QPointF left(corner.x(), corner.y() + radius);
-    const qreal head = qMax<qreal>(2.5, radius * 0.4);
-    QPainterPath path;
-    path.moveTo(top);
-    // y is down, so a positive sweep from 0° would go up: -90° goes round
-    // the bottom-right quarter, from the right-hand end to the bottom one.
-    path.arcTo(QRectF(corner.x() - radius, corner.y() - radius, 2 * radius, 2 * radius), 0,
-               -90);
-    path.moveTo(top + QPointF(-head, head * 0.2));
-    path.lineTo(top + QPointF(0, -head * 0.9));
-    path.lineTo(top + QPointF(head, head * 0.2));
-    path.moveTo(left + QPointF(head * 0.2, -head));
-    path.lineTo(left + QPointF(-head * 0.9, 0));
-    path.lineTo(left + QPointF(head * 0.2, head));
-    return path;
+    // tool-rotate.svg: "M3.2 9.5A4.8 4.8 0 0 1 12.8 9.5", round (8, 9.5).
+    const qreal k = radius / 4.8;
+    const auto at = [&](qreal x, qreal y) {
+        return centre + QPointF((x - 8.0) * k, (y - 9.5) * k);
+    };
+    if (arc) {
+        *arc = QPainterPath();
+        arc->moveTo(at(3.2, 9.5));
+        // Qt's angles run anticlockwise from 3 o'clock, so 180° to 0° through
+        // 90° is over the top.
+        arc->arcTo(QRectF(centre.x() - radius, centre.y() - radius, 2 * radius, 2 * radius),
+                   180, -180);
+    }
+    if (heads) {
+        *heads = QPainterPath();
+        heads->moveTo(at(2.3, 11.06));
+        heads->lineTo(at(2.07, 8.85));
+        heads->lineTo(at(4.33, 10.15));
+        heads->closeSubpath();
+        heads->moveTo(at(14.36, 10.4));
+        heads->lineTo(at(12.15, 10.63));
+        heads->lineTo(at(13.45, 8.37));
+        heads->closeSubpath();
+    }
 }
 
 QPoint hotSpot(const QString &name)
@@ -141,9 +149,20 @@ QCursor cursor(const QString &name)
         mark.moveTo(10.5, 8.5); mark.lineTo(15.5, 8.5);
         outlined(p, mark);
         break;
-    case Mark::Turn:
-        outlined(p, turnArrows(QPointF(7.5, 7.5), 13.0), 1.5);
+    case Mark::Turn: {
+        // JAN-1150: the Rotate tool's arch, round the hot spot. It was a
+        // quarter circle with two arrows, the picture JAN-1035 replaced on
+        // the rail and Jan still met every time he reached for the knob.
+        QPainterPath arc, heads;
+        turnArch(QPointF(13.0, 14.0), 9.0, &arc, &heads);
+        outlined(p, arc, 1.8);
+        p.setPen(QPen(Qt::white, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::black);
+        p.drawPath(heads);
+        p.setPen(Qt::NoPen);
+        p.drawPath(heads);
         break;
+    }
     case Mark::IBeam:
         mark.moveTo(4.5, 2.5);  mark.lineTo(10.5, 2.5);
         mark.moveTo(7.5, 2.5);  mark.lineTo(7.5, 18.5);

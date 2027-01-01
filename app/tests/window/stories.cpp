@@ -4,6 +4,7 @@
 #include "colour/Pipeline.h"
 #include "ui/ColourPanels.h"
 #include "ui/TextFloatBar.h"
+#include "ui/ToolCursors.h"
 
 #include <QClipboard>
 #include <QCheckBox>
@@ -1588,10 +1589,15 @@ void JanTextBoxRow::shiftArrowsSelectTheLettersBeforeTheCaret()
     s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Home));
     QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("Hello world"));
 
-    // Shift+Backspace is what Jan pressed: it deletes, as Backspace does,
-    // in every text box on his desktop -- PhotoCraft's and DesignCraft's too.
+    // Shift+Backspace selects all the text and deletes nothing: Jan asked for
+    // it as his way to select while typing (JAN-1150).
     s.keys(QKeySequence(Qt::Key_End));
     s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Backspace));
+    QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello world"));
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("Hello world"));
+    // Backspace on its own still deletes, one undo.
+    s.keys(QKeySequence(Qt::Key_End));
+    s.keys(QKeySequence(Qt::Key_Backspace));
     QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello worl"));
     s.undo();
     QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello world"));
@@ -1829,11 +1835,14 @@ void JanTextBoxRow::aPressInALettersHoleTakesTheText()
     s.click(hole);
     s.shot(QStringLiteral("pointer-in-the-o"));
     QCOMPARE(s.canvas()->selection(), QStringList{id});
+    // That click handed over to the Text tool (JAN-1150): the Pointer again.
+    s.w.setTool(QStringLiteral("pointer"));
     s.canvas()->setSelection({});
     s.click(gap);
     QCOMPARE(s.canvas()->selection(), QStringList{id});
 
     // Dragged from the hole, it moves.
+    s.w.setTool(QStringLiteral("pointer"));
     s.canvas()->setSelection({});
     const QRectF start = s.pub()->object(id)->box;
     s.drag(hole, hole + QPointF(60, 40));
@@ -3508,9 +3517,9 @@ void JanTextToolRow::aClickTypesAtABlinkingCaretAndTheBoxComesAfter()
              qPrintable(QStringLiteral("%1 pixels of box edge once finished, box %2 wide")
                             .arg(finished.first).arg(finished.second)));
 
-    // Finishing hands back to the Pointer (JAN-1142), so the tool is chosen
-    // again for the next one. Empty: nothing is left.
-    QCOMPARE(s.w.activeTool(), QStringLiteral("pointer"));
+    // Finishing keeps the Text tool in hand, box and knob on show (JAN-1150;
+    // JAN-1142 went back to the Pointer here). Empty: nothing is left.
+    QCOMPARE(s.w.activeTool(), QStringLiteral("artistic-text"));
     chooseTool(&s.w, QStringLiteral("artistic-text"));
     s.click(QPointF(120, 500));
     QVERIFY(s.canvas()->isEditingText());
@@ -3759,8 +3768,10 @@ void JanTextToolBugsRow::theFirstBoxDrawnFillsWithLettersAndStays()
 
 void JanTextToolBugsRow::finishedTextIsReselectedByAClick()
 {
-    // Story: "I type a headline and click away. I click on it again and it is
-    // selected, with its handles, ready to move."
+    // Story: "I type a headline and click away. Its outline and turn knob stay
+    // while the Text tool is in hand. I pick another tool and the box goes;
+    // I click on the text and it comes back, and the tool is Text again."
+    // (JAN-1142, as JAN-1150 changed it.)
     StoryWindow s(QStringLiteral("jan1142-reselect"));
     handPicksTool(s, QStringLiteral("artistic-text"));
     s.drag(QPointF(100, 200), QPointF(400, 260));
@@ -3769,7 +3780,14 @@ void JanTextToolBugsRow::finishedTextIsReselectedByAClick()
     s.click(QPointF(500, 700));
     QVERIFY(!s.canvas()->isEditingText());
     QCOMPARE(s.pub()->objects().size(), 1);
-    // Clicking away again lets it go.
+    QCOMPARE(s.w.activeTool(), QStringLiteral("artistic-text"));
+    QCOMPARE(s.canvas()->selection(), QStringList{id});
+    QVERIFY(s.canvas()->selectionBoxShown());
+    QVERIFY(s.canvas()->showsTurnHandle());
+    s.shot(QStringLiteral("kept"));
+
+    // Another tool, and a click away, lets it go.
+    s.w.setTool(QStringLiteral("pointer"));
     s.click(QPointF(500, 700));
     QVERIFY(s.canvas()->selection().isEmpty());
     QCOMPARE(s.pub()->objects().size(), 1);
@@ -3778,7 +3796,8 @@ void JanTextToolBugsRow::finishedTextIsReselectedByAClick()
     QVERIFY(!letter.isNull());
     s.click(letter);
     QCOMPARE(s.canvas()->selection(), QStringList{id});
-    QVERIFY(!s.canvas()->isEditingText());
+    QCOMPARE(s.w.activeTool(), QStringLiteral("artistic-text"));
+    QVERIFY(s.canvas()->isEditingText());
     QVERIFY(s.canvas()->selectionBoxShown());
     QCOMPARE(s.pub()->objects().size(), 1);
     s.shot(QStringLiteral("reselected"));
@@ -3786,8 +3805,9 @@ void JanTextToolBugsRow::finishedTextIsReselectedByAClick()
 
 void JanTextToolBugsRow::finishedTextMovesResizesAndTurns()
 {
-    // Story: "I type a headline and click away. I drag it somewhere else, drag
-    // its corner to make it bigger, and turn it by its knob."
+    // Story: "I type a headline and click away. I drag it somewhere else by
+    // its outline, drag its corner to make it bigger, and turn it by its knob
+    // -- all with the Text tool still in hand." (JAN-1150)
     StoryWindow s(QStringLiteral("jan1142-transform"));
     s.canvas()->setViewOption(QStringLiteral("snapping"), false);
     handPicksTool(s, QStringLiteral("artistic-text"));
@@ -3797,11 +3817,11 @@ void JanTextToolBugsRow::finishedTextMovesResizesAndTurns()
     s.click(QPointF(500, 700));
     QVERIFY(!s.canvas()->isEditingText());
 
-    // Moved by its letters.
+    // Moved by its outline: just above the top edge, a quarter of the way
+    // along, clear of the handles and the knob.
     const QRectF before = s.pub()->object(id)->box;
-    const QPointF letter = onLetters(s.pub(), id);
-    QVERIFY(!letter.isNull());
-    s.drag(letter, letter + QPointF(60, 120));
+    const QPointF edge(before.left() + before.width() / 4.0, before.top() - 1.0);
+    s.drag(edge, edge + QPointF(60, 120));
     const QRectF moved = s.pub()->object(id)->box;
     QVERIFY2(QLineF(moved.topLeft(), before.topLeft() + QPointF(60, 120)).length() < 2.0,
              qPrintable(QStringLiteral("dragged by (60,120), the box went from (%1,%2) to (%3,%4)")
@@ -3809,6 +3829,7 @@ void JanTextToolBugsRow::finishedTextMovesResizesAndTurns()
                             .arg(moved.left()).arg(moved.top())));
     QCOMPARE(moved.size(), before.size());
     QCOMPARE(s.canvas()->selection(), QStringList{id});
+    QCOMPARE(s.w.activeTool(), QStringLiteral("artistic-text"));
 
     // Resized from its bottom handle: the letters grow with it.
     const double size = firstChar(s.pub(), id).size;
@@ -4351,6 +4372,331 @@ void JanTextBarRow::theRightClickMenuOnHighlightedText()
         s.undo();
         QCOMPARE(onlyStory(s.pub())->plainText(), QStringLiteral("Hello world"));
     }
+}
+
+// ---------------------------------------------------------------------------
+// JAN-1150: Jan, 1 January 2027, after JAN-1142 and JAN-1143 — "I still cannot
+// cleanly select text": a drag showed no highlight, a double-click did not
+// take the text, the floating bar waited for the button to come up and its
+// pulldowns wanted a click; the box and its turn knob went away at a click
+// beside the text, the Pointer could not hand back to the Text tool, and the
+// knob and its cursor were still the old turn picture.
+
+class JanTextSelectionRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void aDragIsHighlightedAsItGoesEvenOnAFilledBox();
+    void doubleClickTheWordTripleClickAndShiftBackspaceTheWholeText();
+    void theBarsPulldownsOpenOnHoverAndCloseWhenThePointerLeaves();
+    void theBoxAndItsKnobStayWhileTheTextToolIsInHand();
+    void theKnobAndItsCursorAreTheRotateToolsArch();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanTextSelectionRow, "stories/JanTextSelectionRow", 2550, 5);
+
+namespace {
+
+/** The share of @a rect's pixels in @a image that are bluer than they are
+ *  red — the selection's wash over a yellow box and black letters. The wash
+ *  over the yellow comes out at about (182, 198, 196), so the margin is small
+ *  on purpose; unwashed yellow is 65 the other way. */
+double washedShare(const QImage &image, const QRectF &rect)
+{
+    const QRect box = rect.toAlignedRect().adjusted(1, 1, -1, -1) & image.rect();
+    int washed = 0, all = 0;
+    for (int y = box.top(); y <= box.bottom(); ++y)
+        for (int x = box.left(); x <= box.right(); ++x) {
+            const QColor c = image.pixelColor(x, y);
+            ++all;
+            if (c.blue() > c.red() + 5)
+                ++washed;
+        }
+    return all ? double(washed) / all : 0.0;
+}
+
+/** The cursor the canvas wears with the pointer at @a page. */
+QString hoverAt(CanvasView *canvas, const QPointF &page)
+{
+    const QPoint at = canvas->toViewport(page).toPoint();
+    QMouseEvent move(QEvent::MouseMove, QPointF(at), canvas->viewport()->mapToGlobal(QPointF(at)),
+                     Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+    QApplication::sendEvent(canvas->viewport(), &move);
+    return canvas->cursorName();
+}
+
+/** The viewport as it is drawn, at one image pixel to one viewport pixel. */
+QImage viewportImage(StoryWindow &s)
+{
+    s.settle();
+    QImage image = s.canvas()->viewport()->grab().toImage();
+    return image.scaled(s.canvas()->viewport()->size());
+}
+
+} // namespace
+
+void JanTextSelectionRow::aDragIsHighlightedAsItGoesEvenOnAFilledBox()
+{
+    // Story: "My text box has a pale yellow background. I drag across Hello
+    // and it goes blue under my pointer while I am still dragging, and the
+    // little bar is already there above it. I let go and it stays."
+    for (const bool frame : {false, true}) {
+        StoryWindow s(frame ? QStringLiteral("jan1150-drag-frame")
+                            : QStringLiteral("jan1150-drag-artistic"));
+        const QString id = typeKind(s, this, frame, QStringLiteral("Hello world"));
+        QVERIFY(!id.isEmpty());
+        {
+            PageObject o = *s.pub()->object(id);
+            o.fill = Ink::Fill::solid(Ink::Colour::rgb8(255, 246, 190));
+            s.pub()->updateObject(o);
+        }
+        const QString storyId = s.pub()->object(id)->storyId;
+        s.keys(QKeySequence(Qt::Key_End));
+        // Close enough that a line is tens of pixels tall, so one pixel of
+        // the box's outline or a font a pixel off cannot tip the measure.
+        // After End, whose reveal of the caret would scroll the start away.
+        {
+            const Text::Result &laid = s.pub()->layoutFor(storyId);
+            const QRectF line = Text::caretRect(laid, Text::Caret{0, 0})
+                                    .united(Text::caretRect(laid, Text::Caret{0, 11}));
+            s.canvas()->zoomToRect(line.adjusted(-20, -20, 20, 20));
+        }
+        s.settle();
+        TextFloatBar *bar = s.canvas()->textBar();
+
+        QWidget *vp = s.canvas()->viewport();
+        const Text::Result &laid = s.pub()->layoutFor(storyId);
+        // A third of the way into the H: still before its middle, and clear
+        // of the box's side handle, which sits on a one-line box's first
+        // letter.
+        const QPointF h0 = Text::caretRect(laid, Text::Caret{0, 0}).center();
+        const QPointF h1 = Text::caretRect(laid, Text::Caret{0, 1}).center();
+        const QPoint from = s.at(h0 + (h1 - h0) / 3.0);
+        const QPoint to = s.at(Text::caretRect(laid, Text::Caret{0, 4}).center());
+        QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, from);
+        for (int step = 1; step <= 6; ++step)
+            QTest::mouseMove(vp, from + (to - from) * step / 6);
+        s.settle();
+        // Still dragging.
+        QVERIFY(s.canvas()->isPointerDown());
+        QVERIFY2(selectedText(s.canvas(), s.pub()) == QLatin1String("Hell"),
+                 qPrintable(QStringLiteral("%1: dragged over \"%2\"")
+                                    .arg(frame ? "frame" : "artistic",
+                                         selectedText(s.canvas(), s.pub()))));
+        QVERIFY2(bar->isVisible(), "the bar waited for the button to come up");
+        const QVector<QRectF> lit = s.canvas()->textSelectionOnScreen();
+        QCOMPARE(lit.size(), 1);
+        const QImage during = viewportImage(s);
+        s.shot(QStringLiteral("dragging"));
+        QVERIFY2(washedShare(during, lit.first()) > 0.6,
+                 qPrintable(QStringLiteral("%1 of the dragged-over letters are blue")
+                                    .arg(washedShare(during, lit.first()))));
+        QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier, to);
+        s.settle();
+
+        // The rest of the line is not.
+        const QPointF restFrom = s.canvas()->toViewport(letterAt(s.pub(), storyId, 0, 6));
+        const QPointF restTo = s.canvas()->toViewport(letterAt(s.pub(), storyId, 0, 10));
+        // The middle half of the line: clear of the box's outline above and
+        // below the letters.
+        const QRectF line = lit.first();
+        const QRectF rest(QPointF(restFrom.x(), line.top() + line.height() / 4),
+                          QPointF(restTo.x(), line.bottom() - line.height() / 4));
+        const double restShare = washedShare(viewportImage(s), rest);
+        QVERIFY2(restShare < 0.1,
+                 qPrintable(QStringLiteral("%1: %2 of the rest of the line is blue")
+                                    .arg(frame ? "frame" : "artistic").arg(restShare)));
+        QVERIFY(bar->isVisible());
+        QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("Hell"));
+    }
+}
+
+void JanTextSelectionRow::doubleClickTheWordTripleClickAndShiftBackspaceTheWholeText()
+{
+    // Story: "I double-click world and it is selected; three clicks and it is
+    // the whole text. Typing, I press Shift+Backspace and everything in the
+    // box is selected, and nothing is deleted. Ctrl+A still does it too."
+    for (const bool frame : {false, true}) {
+        StoryWindow s(frame ? QStringLiteral("jan1150-clicks-frame")
+                            : QStringLiteral("jan1150-clicks-artistic"));
+        const QString id = typeKind(s, this, frame, QStringLiteral("Hello world"));
+        QVERIFY(!id.isEmpty());
+        s.keys(QKeySequence(Qt::Key_Return));
+        s.type(QStringLiteral("Second line"));
+        const QString storyId = s.pub()->object(id)->storyId;
+        const QString all = s.pub()->story(storyId)->plainText();
+        TextFloatBar *bar = s.canvas()->textBar();
+
+        clickBurst(s, letterAt(s.pub(), storyId, 0, 8), 2);
+        QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
+        QVERIFY(bar->isVisible());
+        clickBurst(s, letterAt(s.pub(), storyId, 0, 8), 3);
+        QCOMPARE(selectedText(s.canvas(), s.pub()), all);
+        QVERIFY(bar->isVisible());
+
+        s.keys(QKeySequence(Qt::Key_End));
+        QVERIFY(!s.canvas()->textEditor()->hasSelection());
+        const int was = s.w.undoStack()->stack()->index();
+        s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Backspace));
+        QCOMPARE(selectedText(s.canvas(), s.pub()), all);
+        QCOMPARE(s.pub()->story(storyId)->plainText(), all);
+        QCOMPARE(s.w.undoStack()->stack()->index(), was);
+        QVERIFY2(bar->isVisible(), "Shift+Backspace selected the text and brought no bar");
+        s.shot(QStringLiteral("shift-backspace"));
+
+        s.keys(QKeySequence(Qt::Key_End));
+        s.keys(QKeySequence(Qt::CTRL | Qt::Key_A));
+        QCOMPARE(selectedText(s.canvas(), s.pub()), all);
+    }
+}
+
+void JanTextSelectionRow::theBarsPulldownsOpenOnHoverAndCloseWhenThePointerLeaves()
+{
+    // Story: "I rest the pointer on the Style button and its menu opens; I
+    // slide along to Align and that one opens instead; I move away from the
+    // bar and, a moment later, it closes. Clicking the button still works."
+    StoryWindow s(QStringLiteral("jan1150-hover"));
+    QVERIFY(!typeFrameText(s, QStringLiteral("Hello world")).isEmpty());
+    highlightLastWord(s);
+    TextFloatBar *bar = s.canvas()->textBar();
+    QVERIFY(bar->isVisible());
+    QToolButton *style = bar->button(QStringLiteral("style"));
+    QToolButton *align = bar->button(QStringLiteral("align"));
+    QMenu *styleMenu = bar->menu(QStringLiteral("style"));
+    QMenu *alignMenu = bar->menu(QStringLiteral("align"));
+
+    const QPointF inStyle(style->width() / 2.0, style->height() / 2.0);
+    QEnterEvent enter(inStyle, style->mapTo(style->window(), inStyle),
+                      style->mapToGlobal(inStyle));
+    QApplication::sendEvent(style, &enter);
+    QTRY_VERIFY_WITH_TIMEOUT(styleMenu->isVisible(), TextFloatBar::kHoverOpenMs + 500);
+    s.shot(QStringLiteral("style-open"));
+
+    const auto moveTo = [&](QMenu *menu, const QPoint &global) {
+        QMouseEvent move(QEvent::MouseMove, QPointF(menu->mapFromGlobal(global)),
+                         QPointF(global), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(menu, &move);
+        s.settle();
+    };
+    // Along the bar to Align.
+    moveTo(styleMenu, align->mapToGlobal(align->rect().center()));
+    QTRY_VERIFY_WITH_TIMEOUT(alignMenu->isVisible(), 500);
+    QVERIFY(!styleMenu->isVisible());
+
+    // Into the open menu and back: it stays.
+    moveTo(alignMenu, alignMenu->geometry().center());
+    QTest::qWait(TextFloatBar::kHoverCloseMs + 150);
+    QVERIFY(alignMenu->isVisible());
+
+    // Away from the bar and the menu: it goes, after the grace.
+    const QPoint away = bar->mapToGlobal(QPoint(bar->width() / 2, bar->height() + 300));
+    moveTo(alignMenu, away);
+    QVERIFY2(alignMenu->isVisible(), "it closed with no grace at all");
+    QTRY_VERIFY_WITH_TIMEOUT(!alignMenu->isVisible(), TextFloatBar::kHoverCloseMs + 500);
+    // The highlight is still there, and so is the bar.
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
+    QVERIFY(bar->isVisible());
+}
+
+void JanTextSelectionRow::theBoxAndItsKnobStayWhileTheTextToolIsInHand()
+{
+    // Story: "I type into a text frame and click beside it. The outline and
+    // the turn knob stay, and the Text tool is still in my hand. I drag the
+    // outline and the box moves — no Move tool needed. I turn it by its knob,
+    // and one Ctrl+Z puts it straight again. I pick the Pointer and click the
+    // text: the Text tool comes back and the caret is where I clicked."
+    StoryWindow s(QStringLiteral("jan1150-box"));
+    const QString id = typeFrameText(s, QStringLiteral("Hello world"));
+    QVERIFY(!id.isEmpty());
+    CanvasView *canvas = s.canvas();
+
+    s.click(QPointF(500, 650));
+    QVERIFY(!canvas->isEditingText());
+    QCOMPARE(s.w.activeTool(), QStringLiteral("frame-text"));
+    QCOMPARE(canvas->selection(), QStringList{id});
+    QVERIFY(canvas->selectionBoxShown());
+    QVERIFY2(canvas->showsTurnHandle(), "the turn knob went with the caret");
+    QCOMPARE(s.pub()->objects().size(), 1);
+    s.shot(QStringLiteral("kept"));
+
+    // The left edge, a quarter of the way down — clear of the handle in the
+    // middle of it: a move, not a caret.
+    const QRectF before = s.pub()->object(id)->box.normalized();
+    const QPointF edge(before.left() - 1.0, before.top() + before.height() / 4);
+    QCOMPARE(hoverAt(canvas, edge), QStringLiteral("move"));
+    s.drag(edge, edge + QPointF(40, 30));
+    const QRectF moved = s.pub()->object(id)->box.normalized();
+    QVERIFY2(qAbs(moved.left() - before.left() - 40) < 3 && qAbs(moved.top() - before.top() - 30) < 3,
+             qPrintable(QStringLiteral("the box went from %1,%2 to %3,%4")
+                                .arg(before.left()).arg(before.top())
+                                .arg(moved.left()).arg(moved.top())));
+    QCOMPARE(moved.size(), before.size());
+    QCOMPARE(s.w.activeTool(), QStringLiteral("frame-text"));
+
+    // The knob turns it.
+    const QPointF knob = canvas->turnKnob();
+    QVERIFY(!knob.isNull());
+    QCOMPARE(hoverAt(canvas, knob), QStringLiteral("rotate-handle"));
+    const int beforeTurn = s.w.undoStack()->stack()->index();
+    const QPointF centre = moved.center();
+    s.drag(knob, centre + QPointF(moved.height(), -moved.height()) * 2);
+    QVERIFY2(!qFuzzyIsNull(s.pub()->object(id)->rotation), "the knob did not turn the text");
+    QCOMPARE(s.w.activeTool(), QStringLiteral("frame-text"));
+    s.shot(QStringLiteral("turned"));
+    s.undo();
+    QVERIFY(qFuzzyIsNull(s.pub()->object(id)->rotation));
+    QCOMPARE(s.w.undoStack()->stack()->index(), beforeTurn);
+
+    // The Pointer's click on the text hands back to the Text tool.
+    s.w.setTool(QStringLiteral("pointer"));
+    QCOMPARE(s.w.activeTool(), QStringLiteral("pointer"));
+    const QString storyId = s.pub()->object(id)->storyId;
+    s.click(Text::caretRect(s.pub()->layoutFor(storyId), Text::Caret{0, 7}).center());
+    QCOMPARE(s.w.activeTool(), QStringLiteral("frame-text"));
+    QVERIFY(canvas->isEditingText());
+    QCOMPARE(canvas->textEditor()->caret(), (Text::Caret{0, 7}));
+    QVERIFY(canvas->selectionBoxShown());
+    // And a Pointer drag on text still moves it, tool and all.
+    s.w.setTool(QStringLiteral("pointer"));
+    const QRectF atRest = s.pub()->object(id)->box.normalized();
+    s.drag(letterAt(s.pub(), storyId, 0, 7), letterAt(s.pub(), storyId, 0, 7) + QPointF(0, 50));
+    QVERIFY(qAbs(s.pub()->object(id)->box.normalized().top() - atRest.top() - 50) < 3);
+    QCOMPARE(s.w.activeTool(), QStringLiteral("pointer"));
+}
+
+void JanTextSelectionRow::theKnobAndItsCursorAreTheRotateToolsArch()
+{
+    // Story: "The turn knob over my text and the cursor I get on it are the
+    // half-circle arch the Rotate tool wears, not the old arrows."
+    //
+    // The arch's crown is straight above its middle; the old picture, a
+    // quarter circle round the top-left, had nothing there.
+    const QCursor cursor = ToolCursors::cursor(QStringLiteral("rotate-handle"));
+    const QImage image = cursor.pixmap().toImage();
+    const qreal dpr = cursor.pixmap().devicePixelRatio();
+    const QColor crown = image.pixelColor(QPointF(13.0 * dpr, 5.0 * dpr).toPoint());
+    QVERIFY2(crown.alpha() > 128 && crown.lightness() < 100,
+             qPrintable(QStringLiteral("the cursor's crown is %1").arg(crown.name(QColor::HexArgb))));
+    // Both ends, level with each other, either side of the hot spot.
+    const QPoint spot = ToolCursors::hotSpot(QStringLiteral("rotate-handle"));
+    QCOMPARE(spot, QPoint(13, 13));
+
+    StoryWindow s(QStringLiteral("jan1150-knob"));
+    const QString id = typeFrameText(s, QStringLiteral("Hello world"));
+    QVERIFY(!id.isEmpty());
+    QVERIFY(s.canvas()->showsTurnHandle());
+    const QPoint knob = s.canvas()->toViewport(s.canvas()->turnKnob()).toPoint();
+    const QImage shot = viewportImage(s);
+    int ink = 0;
+    for (int dy = -3; dy <= 1; ++dy)
+        for (int dx = -4; dx <= 4; ++dx) {
+            const QColor c = shot.pixelColor(knob + QPoint(dx, dy));
+            if (c.blue() > c.red() + 40)
+                ++ink;
+        }
+    QVERIFY2(ink >= 4, qPrintable(QStringLiteral("%1 arch pixels in the knob").arg(ink)));
+    s.shot(QStringLiteral("knob"));
 }
 
 #include "stories.moc"

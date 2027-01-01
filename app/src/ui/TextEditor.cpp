@@ -1040,6 +1040,12 @@ bool TextEditor::keyPress(QKeyEvent *event)
     }
 
     case Qt::Key_Backspace: {
+        // JAN-1150: Shift+Backspace selects all the text, and deletes nothing —
+        // Jan's own shortcut, asked for alongside Ctrl+A.
+        if (shift && !control && !alt) {
+            selectAll();
+            return true;
+        }
         if (hasSelection()) {
             deleteSelection();
             return true;
@@ -1250,24 +1256,11 @@ void TextEditor::revealCaret()
     m_host->revealStoryCaret(m_storyId, m_caret);
 }
 
-void TextEditor::paintBehind(QPainter &p, const Render::Options &options, int pageIndex) const
+QTransform TextEditor::frameTransform(const QString &frameId) const
 {
-    Doc::Publication *doc = publication();
-    const Text::Result *laid = result();
-    if (!doc || !laid || !hasSelection())
-        return;
-
-    p.setPen(Qt::NoPen);
-    p.setBrush(token("selection", QColor(47, 111, 208, 64)));
-    for (const Text::FrameResult &frame : laid->frames) {
-        if (frame.lines.isEmpty())
-            continue;
-        const Doc::Publication::FrameSite site = doc->frameSite(frame.frameId);
-        if (site.found && site.page >= 0 && site.page != pageIndex)
-            continue;
-        for (const QRectF &rect : Text::selectionRects(*laid, selection(), frame.frameId))
-            p.drawRect(options.map(rect));
-    }
+    const Doc::Publication *doc = publication();
+    const Doc::PageObject *o = doc ? doc->object(frameId) : nullptr;
+    return o ? o->transform() : QTransform();
 }
 
 void TextEditor::paintOver(QPainter &p, const Render::Options &options, int pageIndex) const
@@ -1276,6 +1269,35 @@ void TextEditor::paintOver(QPainter &p, const Render::Options &options, int page
     const Text::Result *laid = result();
     if (!doc || !laid)
         return;
+
+    // The highlight is a translucent wash laid *over* the letters (JAN-1150).
+    // It used to go under the page's objects, so any frame with a fill of its
+    // own painted straight over it and a drag across the text showed nothing
+    // at all. It is drawn in the frame's own turn, so it sits on rotated text
+    // where the letters are rather than where they would be unturned.
+    if (hasSelection()) {
+        QColor wash = token("selection", QColor(47, 111, 208));
+        wash.setAlpha(90);
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(wash);
+        for (const Text::FrameResult &frame : laid->frames) {
+            if (frame.lines.isEmpty())
+                continue;
+            const Doc::Publication::FrameSite site = doc->frameSite(frame.frameId);
+            if (site.found && site.page >= 0 && site.page != pageIndex)
+                continue;
+            const QTransform turn = frameTransform(frame.frameId);
+            for (const QRectF &rect : Text::selectionRects(*laid, selection(), frame.frameId)) {
+                QPolygonF shape = turn.map(QPolygonF(rect));
+                for (QPointF &corner : shape)
+                    corner = options.map(corner);
+                p.drawPolygon(shape);
+            }
+        }
+        p.restore();
+    }
 
     QString frameId;
     const QRectF rect = Text::caretRect(*laid, m_caret, &frameId);
@@ -1287,9 +1309,9 @@ void TextEditor::paintOver(QPainter &p, const Render::Options &options, int page
 
     if (!m_blinkOn && !hasSelection())
         return;
-    const QRectF mapped = options.map(rect);
+    const QTransform turn = frameTransform(frameId);
     QPen pen(token("text", QColor("#1b2026")));
     pen.setWidth(1);
     p.setPen(pen);
-    p.drawLine(mapped.topLeft(), mapped.bottomLeft());
+    p.drawLine(options.map(turn.map(rect.topLeft())), options.map(turn.map(rect.bottomLeft())));
 }

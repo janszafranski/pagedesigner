@@ -2,6 +2,8 @@
 
 #include <QFrame>
 #include <QHash>
+#include <QPointer>
+#include <QTimer>
 
 class CanvasView;
 class QMenu;
@@ -24,9 +26,16 @@ struct Colour;
  *  A child of the canvas's viewport rather than a window of its own, for the
  *  reason `ToolFlyout` gives: it takes no keyboard focus, so typing carries on
  *  into the story while it is up, and on Wayland it needs no positioning from
- *  the compositor. It shows when the editor has a selection and the pointer is
- *  not still dragging one out, sits above the selection — below it when there
- *  is no room above — and hides when the selection collapses or editing ends.
+ *  the compositor. It shows the moment the editor has a selection — while a
+ *  drag is still drawing it out, too (JAN-1150) — sits above the selection,
+ *  below it when there is no room above, and hides when the selection
+ *  collapses or editing ends.
+ *
+ *  Its pulldowns open on hover (JAN-1150): resting the pointer on Style,
+ *  Colour, Align or More opens that one, moving along the bar swaps it for
+ *  the next, and leaving both the bar and the open pulldown closes it after a
+ *  short grace, so a diagonal move into the menu does not lose it. A click
+ *  still opens and closes them as it always did.
  */
 class TextFloatBar : public QFrame
 {
@@ -46,8 +55,15 @@ public:
      *  name, in the reference's order. */
     static QStringList blockStyles();
 
+    /** How long the pointer rests on a pulldown's button before it opens,
+     *  and how long it may be away from the bar and the pulldown before that
+     *  closes — both in milliseconds, for the tests. */
+    static constexpr int kHoverOpenMs = 60;
+    static constexpr int kHoverCloseMs = 350;
+
 protected:
     bool event(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     QToolButton *addButton(const QString &key, const QString &label, const QString &icon);
@@ -58,6 +74,10 @@ private:
     void buildMoreMenu();
     void paintIcons();
     void place();
+    /** Open @a key's pulldown under its button, closing any other. */
+    void openHover(const QString &key);
+    /** The pulldown key whose button is under @a global, or empty. */
+    QString menuKeyAt(const QPoint &global) const;
 
     void toggleChar(const QString &key);
     void applyStyle(const QString &style);
@@ -67,4 +87,8 @@ private:
     CanvasView *m_canvas;
     QHash<QString, QToolButton *> m_buttons;
     QHash<QString, QMenu *> m_menus;
+    QTimer m_hoverOpen;
+    QTimer m_hoverClose;
+    QString m_hoverKey;
+    QPointer<QMenu> m_openMenu;
 };

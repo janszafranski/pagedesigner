@@ -873,13 +873,15 @@ application (x5. 169, x9. 48).
 `Icons: text`. Shown whenever there is an insertion point, in frame text,
 artistic text, table text, index text or TOC text (x9. 61).
 
-Clicking in text climbs a four-step ladder, all four steps of which Serif
-teaches by name: **single** places the caret, **double** selects the word,
-**triple** the paragraph, and **quadruple** the whole story — "I'll click once
-to select the text frame and then quadruple click to select all of the existing
-text" (JAN-931). The fourth step is the *story* and not the frame under the
-pointer, so it takes in every linked frame of the chain, the same text `Ctrl+A`
-takes while the caret is in it. `CanvasView` counts the clicks of the burst
+Clicking in text climbs a three-step ladder: **single** places the caret,
+**double** selects the word, and **triple** the whole story — Jan's "double
+click a word, then the whole text is selected" (JAN-1150). JAN-931 had Serif's
+four steps, the paragraph at the third click and the story at the fourth ("I'll
+click once to select the text frame and then quadruple click to select all of
+the existing text"); a fourth click still selects the story. That step is the
+*story* and not the frame under the pointer, so it takes in every linked frame
+of the chain, the same text `Ctrl+A` and `Shift+Backspace` take while the caret
+is in it (JAN-1150: Shift+Backspace selects and deletes nothing). `CanvasView` counts the clicks of the burst
 itself, in both `mousePressEvent()` and `mouseDoubleClickEvent()`, because Qt
 hands a widget the second and fourth clicks of a burst as double-clicks and the
 third and fifth as ordinary presses; the count resets once two clicks are
