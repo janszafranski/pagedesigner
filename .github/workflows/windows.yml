@@ -283,21 +283,33 @@ jobs:
           PAGEDESIGNER_GLASS: '1'
         run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_OUT }})$"
 
-      # A QTest binary's report does not reach ctest's output here: a failed Qt
-      # test shows no lines at all, and neither did a pwsh redirect or `-o`
-      # to a file, which tst_window's row groups each overwrite (JAN-1145).
-      # Through Git Bash it arrives, so a red run says which case.
+      # A QTest binary's report does not reach a pipe here -- ctest shows a
+      # failed Qt test with no lines at all, and so did pwsh and Git Bash --
+      # but `-o <file>` arrives (JAN-1145). tst_window's row groups each
+      # overwrite that file, so every case is run on its own and only the
+      # ones that fail are printed: a red run says which case, and why.
       - name: What each failed Qt test said
         if: failure()
         shell: bash
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
+          out="$RUNNER_TEMP/case.txt"
           for name in $(cut -d: -f2 build/Testing/Temporary/LastTestsFailed*.log 2>/dev/null | tr -d '\r'); do
-            [ -f "build/app/$name.exe" ] || continue
+            exe="build/app/$name.exe"
+            [ -f "$exe" ] || continue
             echo "::group::$name"
-            JUSTA_THEME_FILE="$RUNNER_TEMP/$name-theme.json" "build/app/$name.exe" -maxwarnings 0 2>&1 \
-              | grep -v '^PASS   :' || true
+            for fn in $("$exe" -functions | tr -d '\r' | sed -n 's/()$//p'); do
+              rm -f "$out"
+              status=0
+              JUSTA_THEME_FILE="$RUNNER_TEMP/$name-theme.json" "$exe" "$fn" -maxwarnings 0 \
+                -o "$out,txt" >/dev/null 2>"$RUNNER_TEMP/case.err" || status=$?
+              if [ "$status" != 0 ]; then
+                echo "--- $fn exited $status"
+                grep -v '^PASS   :' "$out" 2>/dev/null || true
+                tail -n 20 "$RUNNER_TEMP/case.err"
+              fi
+            done
             echo "::endgroup::"
           done
 
