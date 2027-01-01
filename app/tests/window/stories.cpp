@@ -4416,6 +4416,18 @@ double washedShare(const QImage &image, const QRectF &rect)
     return all ? double(washed) / all : 0.0;
 }
 
+/** The pointer moving onto @a button with no mouse button held — what opens
+ *  a pulldown since JAN-1151, where an Enter alone no longer does. */
+void hoverOnto(QToolButton *button)
+{
+    // From somewhere else: a pulldown opens once per arrival on its button.
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(button, &leave);
+    const QPointF at(button->width() / 2.0, button->height() / 2.0);
+    QHoverEvent move(QEvent::HoverMove, at, button->mapToGlobal(at), at - QPointF(3, 0));
+    QApplication::sendEvent(button, &move);
+}
+
 /** The cursor the canvas wears with the pointer at @a page. */
 QString hoverAt(CanvasView *canvas, const QPointF &page)
 {
@@ -4566,10 +4578,7 @@ void JanTextSelectionRow::theBarsPulldownsOpenOnHoverAndCloseWhenThePointerLeave
     QMenu *styleMenu = bar->menu(QStringLiteral("style"));
     QMenu *alignMenu = bar->menu(QStringLiteral("align"));
 
-    const QPointF inStyle(style->width() / 2.0, style->height() / 2.0);
-    QEnterEvent enter(inStyle, style->mapTo(style->window(), inStyle),
-                      style->mapToGlobal(inStyle));
-    QApplication::sendEvent(style, &enter);
+    hoverOnto(style);
     QTRY_VERIFY_WITH_TIMEOUT(styleMenu->isVisible(), TextFloatBar::kHoverOpenMs + 500);
     s.shot(QStringLiteral("style-open"));
 
@@ -4697,6 +4706,424 @@ void JanTextSelectionRow::theKnobAndItsCursorAreTheRotateToolsArch()
         }
     QVERIFY2(ink >= 4, qPrintable(QStringLiteral("%1 arch pixels in the knob").arg(ink)));
     s.shot(QStringLiteral("knob"));
+}
+
+// --------------------------------------------------------------------------
+// JAN-1151: Jan on the JAN-1150 build. The bar's colour pulldown read as two
+// rows that both coloured the background, a Ctrl+Z of the colour left the
+// text unselectable, and the bar had to be got out of the way of the text.
+
+class JanFloatBarRow : public WindowTest
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void theColourPulldownSaysWhichRowColoursWhat();
+    void afterCtrlZOfEachBarActionTheTextStillSelects();
+    void theBarAndItsPulldownsNeverCoverTheHighlight();
+    void aPulldownOpensForAMovingPointerNotAStillOne();
+};
+
+PAGEDESIGNER_WINDOW_ROW_GROUP(JanFloatBarRow, "stories/JanFloatBarRow", 2560, 4);
+
+namespace {
+
+/** Drag with the mouse from letter @a from to letter @a to of the first
+ *  paragraph, the way Jan selects, and return what is selected. */
+QString dragSelect(StoryWindow &s, const QString &storyId, int from, int to)
+{
+    QWidget *vp = s.canvas()->viewport();
+    const Text::Result &laid = s.pub()->layoutFor(storyId);
+    const QPointF c0 = Text::caretRect(laid, Text::Caret{0, from}).center();
+    const QPointF c1 = Text::caretRect(laid, Text::Caret{0, from + 1}).center();
+    // A third of the way into the first letter, and to the caret before the
+    // last: both clear of the middle of a letter, where a pixel tips it.
+    const QPoint a = s.at(c0 + (c1 - c0) / 3.0);
+    const QPoint b = s.at(Text::caretRect(laid, Text::Caret{0, to}).center());
+    QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, a);
+    for (int step = 1; step <= 3; ++step)
+        QTest::mouseMove(vp, a + (b - a) * step / 3);
+    QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier, b);
+    s.settle();
+    return selectedText(s.canvas(), s.pub());
+}
+
+} // namespace
+
+void JanFloatBarRow::afterCtrlZOfEachBarActionTheTextStillSelects()
+{
+    // Story: "I drag over world, pick a colour from the bar, press Ctrl+Z —
+    // and I can still drag, double-click, triple-click and Shift+Backspace
+    // the text. The same after undoing anything else the bar does."
+    for (const bool frame : {false, true}) {
+        StoryWindow s(frame ? QStringLiteral("jan1151-undo-frame")
+                            : QStringLiteral("jan1151-undo-artistic"));
+        const QString id = typeKind(s, this, frame, QStringLiteral("Hello world"));
+        QVERIFY(!id.isEmpty());
+        s.keys(QKeySequence(Qt::Key_Return));
+        s.type(QStringLiteral("Second line"));
+        const QString storyId = s.pub()->object(id)->storyId;
+        const QString all = s.pub()->story(storyId)->plainText();
+        TextFloatBar *bar = s.canvas()->textBar();
+        // Close enough that a letter is tens of pixels wide, as in
+        // aDragIsHighlightedAsItGoesEvenOnAFilledBox.
+        {
+            const Text::Result &laid = s.pub()->layoutFor(storyId);
+            const QRectF lines = Text::caretRect(laid, Text::Caret{0, 0})
+                                     .united(Text::caretRect(laid, Text::Caret{1, 11}));
+            s.canvas()->zoomToRect(lines.adjusted(-40, -40, 40, 40));
+            s.settle();
+        }
+
+        const auto clickIn = [&](QMenu *menu, const QString &name) {
+            auto *b = menu->findChild<QToolButton *>(name);
+            QVERIFY2(b && b->isVisible(), qPrintable(name));
+            QTest::mouseClick(b, Qt::LeftButton);
+        };
+        const auto trigger = [&](const QString &key, const QString &name) {
+            QMenu *menu = openPulldown(s, bar, key);
+            QVERIFY(menu);
+            QAction *a = barAction(bar, name);
+            QVERIFY2(a, qPrintable(name));
+            a->trigger();
+            menu->close();
+        };
+        const QList<QPair<QString, std::function<void()>>> actions = {
+            {QStringLiteral("text colour"),
+             [&] { clickIn(openPulldown(s, bar, QStringLiteral("colour")),
+                           QStringLiteral("textBar:colour:text:3")); }},
+            {QStringLiteral("highlight"),
+             [&] { clickIn(openPulldown(s, bar, QStringLiteral("colour")),
+                           QStringLiteral("textBar:colour:highlight:0:4")); }},
+            {QStringLiteral("bold"),
+             [&] { QTest::mouseClick(bar->button(QStringLiteral("bold")), Qt::LeftButton); }},
+            {QStringLiteral("italic"),
+             [&] { QTest::mouseClick(bar->button(QStringLiteral("italic")), Qt::LeftButton); }},
+            {QStringLiteral("underline"),
+             [&] { QTest::mouseClick(bar->button(QStringLiteral("underline")), Qt::LeftButton); }},
+            {QStringLiteral("strikethrough"),
+             [&] { QTest::mouseClick(bar->button(QStringLiteral("strikethrough")),
+                                     Qt::LeftButton); }},
+            {QStringLiteral("type"),
+             [&] { trigger(QStringLiteral("style"), QStringLiteral("textBar:style:Heading 2")); }},
+            {QStringLiteral("align"),
+             [&] { trigger(QStringLiteral("align"), QStringLiteral("textBar:align:Centre")); }},
+            {QStringLiteral("list"),
+             [&] { barAction(bar, QStringLiteral("textBar:more:bullets"))->trigger(); }},
+            {QStringLiteral("clear formatting"),
+             [&] { trigger(QStringLiteral("more"), QStringLiteral("textBar:more:clear")); }},
+        };
+        for (const auto &[what, run] : actions) {
+            const QString where = QStringLiteral("%1, %2").arg(frame ? "frame" : "artistic", what);
+            // From a caret: a drag that starts inside a highlight moves it.
+            s.keys(QKeySequence(Qt::Key_End));
+            const QString first = dragSelect(s, storyId, 6, 10);
+            QVERIFY2(first == QLatin1String("worl"),
+                     qPrintable(QStringLiteral("%1: the first drag selected \"%2\"")
+                                        .arg(where, first)));
+            QVERIFY2(bar->isVisible(), qPrintable(where));
+            const int before = s.w.undoStack()->stack()->index();
+            run();
+            s.settle();
+            if (what != QLatin1String("clear formatting"))
+                QVERIFY2(s.w.undoStack()->stack()->index() == before + 1,
+                         qPrintable(where + QStringLiteral(": nothing to undo")));
+            if (s.w.undoStack()->stack()->index() > before)
+                s.undo();
+            s.settle();
+            // The same letters are still highlighted, ready for the next try.
+            if (what != QLatin1String("clear formatting"))
+                QVERIFY2(selectedText(s.canvas(), s.pub()) == QLatin1String("worl"),
+                         qPrintable(QStringLiteral("%1: after Ctrl+Z \"%2\" was highlighted")
+                                            .arg(where, selectedText(s.canvas(), s.pub()))));
+
+            const QString dragged = dragSelect(s, storyId, 0, 4);
+            QVERIFY2(dragged == QLatin1String("Hell"),
+                     qPrintable(QStringLiteral("%1: after Ctrl+Z a drag selected \"%2\"")
+                                        .arg(where, dragged)));
+            clickBurst(s, letterAt(s.pub(), storyId, 0, 8), 2);
+            QVERIFY2(selectedText(s.canvas(), s.pub()) == QLatin1String("world"),
+                     qPrintable(QStringLiteral("%1: after Ctrl+Z a double-click selected \"%2\"")
+                                        .arg(where, selectedText(s.canvas(), s.pub()))));
+            // The rest of the ways in after the one Jan tried — the ladder
+            // and the keys are one code path whatever was undone.
+            if (what != QLatin1String("text colour"))
+                continue;
+            clickBurst(s, letterAt(s.pub(), storyId, 0, 8), 3);
+            QVERIFY2(selectedText(s.canvas(), s.pub()) == all,
+                     qPrintable(where + QStringLiteral(": triple-click")));
+            s.keys(QKeySequence(Qt::Key_End));
+            s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Backspace));
+            QVERIFY2(selectedText(s.canvas(), s.pub()) == all,
+                     qPrintable(where + QStringLiteral(": Shift+Backspace")));
+        }
+    }
+}
+
+namespace {
+
+/** The bar's pulldown swatch called @a name, in the open colour pulldown. */
+QToolButton *colourSwatch(QMenu *menu, const QString &name)
+{
+    auto *b = menu->findChild<QToolButton *>(QStringLiteral("textBar:colour:") + name);
+    return b && b->isVisible() ? b : nullptr;
+}
+
+/** How many of @a icon's pixels are near @a colour. */
+int pixelsNear(const QIcon &icon, const QColor &colour)
+{
+    const QImage image = icon.pixmap(QSize(24, 24), 2.0).toImage();
+    int n = 0;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor c = image.pixelColor(x, y);
+            if (c.alpha() > 200 && qAbs(c.red() - colour.red()) < 24
+                && qAbs(c.green() - colour.green()) < 24 && qAbs(c.blue() - colour.blue()) < 24)
+                ++n;
+        }
+    return n;
+}
+
+} // namespace
+
+void JanFloatBarRow::theColourPulldownSaysWhichRowColoursWhat()
+{
+    // Story: "I open the A pulldown. The first row says Text colour and its
+    // swatches are coloured A's: orange makes the letters orange and leaves
+    // what is behind them alone. The next says Highlight and its swatches
+    // are boxes: yellow goes behind the letters and the letters keep their
+    // colour. The pairs say they do both. The A button shows both too."
+    for (const bool frame : {false, true}) {
+        StoryWindow s(frame ? QStringLiteral("jan1151-colour-frame")
+                            : QStringLiteral("jan1151-colour-artistic"));
+        QVERIFY(!typeKind(s, this, frame, QStringLiteral("Hello world")).isEmpty());
+        TextFloatBar *bar = s.canvas()->textBar();
+        highlightLastWord(s);
+        QVERIFY(bar->isVisible());
+
+        QMenu *menu = openPulldown(s, bar, QStringLiteral("colour"));
+        QVERIFY(menu && menu->isVisible());
+        QStringList headings;
+        for (QLabel *l : menu->findChildren<QLabel *>(QStringLiteral("textBarColourHeading")))
+            if (l->isVisible())
+                headings << l->text();
+        QCOMPARE(headings, (QStringList{QStringLiteral("Text colour \u2014 the letters"),
+                                        QStringLiteral("Highlight \u2014 behind the letters"),
+                                        QStringLiteral("Both \u2014 letters and highlight together")}));
+        const QString shots = qEnvironmentVariable("PAGEDESIGNER_STORY_SHOTS");
+        if (!shots.isEmpty())
+            menu->grab().save(QDir(shots).filePath(
+                    QStringLiteral("jan1151-colour-%1-pulldown.png")
+                            .arg(frame ? QStringLiteral("frame") : QStringLiteral("artistic"))));
+        s.shot(QStringLiteral("menu-open"));
+
+        // The text row draws its colour as letters on nothing, the highlight
+        // row as a fill: orange is a handful of pixels of the A and its bar,
+        // the yellow box is mostly yellow.
+        const QColor orange(0xd9, 0x73, 0x0d);
+        const QColor yellow(0xfb, 0xf3, 0xcf);
+        QToolButton *orangeLetters = colourSwatch(menu, QStringLiteral("text:3"));
+        QToolButton *yellowBehind = colourSwatch(menu, QStringLiteral("highlight:0:4"));
+        QVERIFY(orangeLetters && yellowBehind);
+        const int area = 48 * 48;
+        QVERIFY2(pixelsNear(orangeLetters->icon(), orange) > 20
+                     && pixelsNear(orangeLetters->icon(), orange) < area / 2,
+                 qPrintable(QStringLiteral("%1 orange pixels in the orange A")
+                                    .arg(pixelsNear(orangeLetters->icon(), orange))));
+        QVERIFY2(pixelsNear(yellowBehind->icon(), yellow) > area / 2,
+                 qPrintable(QStringLiteral("%1 yellow pixels in the yellow box")
+                                    .arg(pixelsNear(yellowBehind->icon(), yellow))));
+
+        // Text colour: the letters, and only the letters.
+        QTest::mouseClick(orangeLetters, Qt::LeftButton);
+        s.settle();
+        QVERIFY(sameColour(charAt(s.pub(), 8).colour.rgbApproximation(), orange));
+        QVERIFY2(!charAt(s.pub(), 8).highlight.isSet(), "the text colour row set a highlight");
+        QCOMPARE(charAt(s.pub(), 0).colour, Ink::Colour::defaultInk());
+        // The A button wears it: orange in its bar.
+        QVERIFY2(pixelsNear(bar->button(QStringLiteral("colour"))->icon(), orange) > 10,
+                 "the A button does not show the letters' orange");
+
+        // Highlight: behind the letters, and they stay orange.
+        menu = openPulldown(s, bar, QStringLiteral("colour"));
+        QTest::mouseClick(colourSwatch(menu, QStringLiteral("highlight:0:4")), Qt::LeftButton);
+        s.settle();
+        QVERIFY(charAt(s.pub(), 8).highlight.isSet());
+        QVERIFY(sameColour(charAt(s.pub(), 8).highlight.rgbApproximation(), yellow));
+        QVERIFY2(sameColour(charAt(s.pub(), 8).colour.rgbApproximation(), orange),
+                 "the highlight row changed the letters' colour");
+        QVERIFY(!charAt(s.pub(), 0).highlight.isSet());
+        QVERIFY2(pixelsNear(bar->button(QStringLiteral("colour"))->icon(), yellow) > 10,
+                 "the A button does not show the highlight");
+
+        // No highlight takes it away and leaves the letters.
+        menu = openPulldown(s, bar, QStringLiteral("colour"));
+        QCOMPARE(colourSwatch(menu, QStringLiteral("highlight:0:0"))->toolTip(),
+                 QStringLiteral("No highlight"));
+        QTest::mouseClick(colourSwatch(menu, QStringLiteral("highlight:0:0")), Qt::LeftButton);
+        s.settle();
+        QVERIFY(!charAt(s.pub(), 8).highlight.isSet());
+        QVERIFY(sameColour(charAt(s.pub(), 8).colour.rgbApproximation(), orange));
+
+        // A pair says it does both, and does.
+        menu = openPulldown(s, bar, QStringLiteral("colour"));
+        QToolButton *pair = colourSwatch(menu, QStringLiteral("pair:0:7"));
+        QCOMPARE(pair->toolTip(), QStringLiteral("Blue letters on Blue highlight"));
+        QTest::mouseClick(pair, Qt::LeftButton);
+        s.settle();
+        QVERIFY(sameColour(charAt(s.pub(), 8).colour.rgbApproximation(), QColor(0x2f, 0x6f, 0xd0)));
+        QVERIFY(sameColour(charAt(s.pub(), 8).highlight.rgbApproximation(), QColor(0xdd, 0xe9, 0xfb)));
+        s.shot(QStringLiteral("applied"));
+    }
+}
+
+void JanFloatBarRow::theBarAndItsPulldownsNeverCoverTheHighlight()
+{
+    // Story: "I highlight two lines, then the whole of a box that fills the
+    // view from the top, then the text of a turned box. Each time the bar is
+    // beside the highlight — above it, below it or to one side — and never on
+    // it, and the pulldowns open away from it."
+    StoryWindow s(QStringLiteral("jan1151-clear"));
+    const QString id = typeFrameText(s, QStringLiteral("Hello world"));
+    QVERIFY(!id.isEmpty());
+    s.keys(QKeySequence(Qt::Key_Return));
+    s.type(QStringLiteral("Second line of it"));
+    s.keys(QKeySequence(Qt::Key_Return));
+    s.type(QStringLiteral("Third"));
+    const QString storyId = s.pub()->object(id)->storyId;
+    CanvasView *canvas = s.canvas();
+    TextFloatBar *bar = canvas->textBar();
+    QWidget *vp = canvas->viewport();
+
+    const auto check = [&](const QString &what) {
+        s.settle();
+        const QVector<QRectF> lit = canvas->textSelectionOnScreen();
+        QVERIFY2(!lit.isEmpty(), qPrintable(what));
+        QVERIFY2(bar->isVisible(), qPrintable(what + QStringLiteral(": no bar")));
+        const QRect box = bar->geometry();
+        QVERIFY2(vp->rect().contains(box),
+                 qPrintable(QStringLiteral("%1: the bar at %2,%3 %4x%5 is off the view")
+                                    .arg(what).arg(box.x()).arg(box.y())
+                                    .arg(box.width()).arg(box.height())));
+        for (const QRectF &r : lit)
+            QVERIFY2(!r.intersects(QRectF(box)),
+                     qPrintable(QStringLiteral("%1: the bar %2,%3 %4x%5 covers the line at "
+                                               "%6,%7 %8x%9")
+                                        .arg(what).arg(box.x()).arg(box.y()).arg(box.width())
+                                        .arg(box.height()).arg(r.x()).arg(r.y())
+                                        .arg(r.width()).arg(r.height())));
+        // And a pulldown, open, is off the highlight too.
+        QMenu *menu = bar->menu(QStringLiteral("colour"));
+        hoverOnto(bar->button(QStringLiteral("colour")));
+        QTRY_VERIFY_WITH_TIMEOUT(menu->isVisible(), TextFloatBar::kHoverOpenMs + 500);
+        for (const QRectF &r : lit) {
+            const QRect onScreen(vp->mapToGlobal(r.topLeft().toPoint()), r.size().toSize());
+            QVERIFY2(!menu->geometry().intersects(onScreen),
+                     qPrintable(what + QStringLiteral(": the open pulldown covers the highlight")));
+        }
+        s.shot(what);
+        menu->close();
+        s.settle();
+    };
+
+    // Two lines, at a size where the bar is smaller than the text.
+    {
+        const Text::Result &laid = s.pub()->layoutFor(storyId);
+        const QRectF lines = Text::caretRect(laid, Text::Caret{0, 0})
+                                 .united(Text::caretRect(laid, Text::Caret{2, 5}));
+        canvas->zoomToRect(lines.adjusted(-60, -200, 60, 200));
+    }
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_Home));
+    s.keys(QKeySequence(Qt::SHIFT | Qt::Key_Down));
+    s.keys(QKeySequence(Qt::SHIFT | Qt::Key_End));
+    QVERIFY2(selectedText(canvas, s.pub()).contains(QLatin1String("Second line")),
+             qPrintable(selectedText(canvas, s.pub())));
+    check(QStringLiteral("two-lines"));
+
+    // A column of short lines filling the view from its top edge nearly to
+    // its bottom: no room above or below, so beside it. Before JAN-1151 the
+    // bar went to the top of the view here, over the first lines.
+    {
+        s.keys(QKeySequence(Qt::CTRL | Qt::Key_A));
+        s.type(QStringLiteral("A"));
+        for (const char *line : {"B", "C", "D", "E"}) {
+            s.keys(QKeySequence(Qt::Key_Return));
+            s.type(QString::fromLatin1(line));
+        }
+        const Text::Result &laid = s.pub()->layoutFor(storyId);
+        const QRectF lines = Text::caretRect(laid, Text::Caret{0, 0})
+                                 .united(Text::caretRect(laid, Text::Caret{4, 1}));
+        canvas->setZoom(canvas->zoom() * (vp->height() - 12)
+                        / (canvas->toViewport(lines).height()));
+        s.settle();
+        const QRectF shown = canvas->toViewport(lines);
+        canvas->verticalScrollBar()->setValue(canvas->verticalScrollBar()->value()
+                                              + qRound(shown.top()) - 4);
+        // Against the right of the view, so the bar goes to its left — the
+        // test screen is 800 pixels wide, and a pulldown that runs off its
+        // right edge is pushed back by Qt whatever the bar asks for.
+        canvas->horizontalScrollBar()->setValue(canvas->horizontalScrollBar()->value()
+                                                + qRound(shown.right()) - vp->width() + 20);
+        s.settle();
+        s.keys(QKeySequence(Qt::CTRL | Qt::Key_A));
+        const QRectF lit = canvas->toViewport(lines);
+        // Too little room for the bar above it, or below it.
+        const int room = bar->sizeHint().height() + 8;
+        QVERIFY2(lit.top() < room && lit.bottom() > vp->height() - room,
+                 qPrintable(QStringLiteral("the column is %1 to %2 of %3")
+                                    .arg(lit.top()).arg(lit.bottom()).arg(vp->height())));
+    }
+    check(QStringLiteral("no-room-above-or-below"));
+
+    // The box turned a third of the way round, and all of it highlighted.
+    {
+        PageObject o = *s.pub()->object(id);
+        o.rotation = 30.0;
+        s.pub()->updateObject(o);
+    }
+    {
+        const QRectF box = s.pub()->object(id)->transform().mapRect(
+                s.pub()->object(id)->box.normalized());
+        canvas->zoomToRect(box.adjusted(-80, -80, 80, 80));
+    }
+    s.keys(QKeySequence(Qt::Key_End));
+    s.keys(QKeySequence(Qt::CTRL | Qt::Key_A));
+    check(QStringLiteral("turned"));
+}
+
+void JanFloatBarRow::aPulldownOpensForAMovingPointerNotAStillOne()
+{
+    // Story: "I finish a drag with the pointer where the bar then appears.
+    // Nothing drops down over my text; the next press on the text selects.
+    // When I move onto the A it opens, and a click on it opens it too."
+    StoryWindow s(QStringLiteral("jan1151-still"));
+    QVERIFY(!typeFrameText(s, QStringLiteral("Hello world")).isEmpty());
+    highlightLastWord(s);
+    TextFloatBar *bar = s.canvas()->textBar();
+    QVERIFY(bar->isVisible());
+    QToolButton *colour = bar->button(QStringLiteral("colour"));
+    QMenu *menu = bar->menu(QStringLiteral("colour"));
+
+    // What Qt sends when the bar appears under a pointer standing still.
+    const QPointF in(colour->width() / 2.0, colour->height() / 2.0);
+    QEnterEvent enter(in, colour->mapTo(colour->window(), in), colour->mapToGlobal(in));
+    QApplication::sendEvent(colour, &enter);
+    QHoverEvent arrive(QEvent::HoverEnter, in, colour->mapToGlobal(in), QPointF(-1, -1));
+    QApplication::sendEvent(colour, &arrive);
+    QTest::qWait(TextFloatBar::kHoverOpenMs + 200);
+    QVERIFY2(!menu->isVisible(), "the pulldown opened under a pointer that had not moved");
+
+    hoverOnto(colour);
+    QTRY_VERIFY_WITH_TIMEOUT(menu->isVisible(), TextFloatBar::kHoverOpenMs + 500);
+    menu->close();
+    s.settle();
+    QTest::qWait(400); // past the clock that stops the closing click reopening it
+    QTest::mouseClick(colour, Qt::LeftButton);
+    s.settle();
+    QVERIFY2(menu->isVisible(), "a click on the A did not open it");
+    menu->close();
+    s.settle();
+    QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("world"));
 }
 
 #include "stories.moc"

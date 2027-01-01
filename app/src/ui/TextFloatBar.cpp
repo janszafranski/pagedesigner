@@ -9,6 +9,8 @@
 #include "TextEditor.h"
 
 #include <QActionGroup>
+#include <QApplication>
+#include <QCursor>
 #include <QEvent>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -16,6 +18,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QScreen>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWidgetAction>
@@ -55,9 +58,9 @@ const QVector<Hue> &hues()
     return list;
 }
 
-/** A swatch: @a background behind an "A" in @a letter, or a ring when there is
- *  no background, so the text row reads as letters and the highlight rows as
- *  fills. */
+/** A pair swatch: an "A" in @a letter on a box filled with @a background —
+ *  the one picture in the pulldown that shows both halves, because it sets
+ *  both. */
 QIcon swatchIcon(const QColor &letter, const QColor &background, const QColor &ring, int side)
 {
     const qreal dpr = 2.0;
@@ -73,13 +76,68 @@ QIcon swatchIcon(const QColor &letter, const QColor &background, const QColor &r
     if (letter.isValid()) {
         QFont font;
         font.setPixelSize(qRound(side * 0.6));
-        font.setBold(false);
         p.setFont(font);
         p.setPen(letter);
         p.drawText(box, Qt::AlignCenter, QStringLiteral("A"));
     }
     return QIcon(pixmap);
 }
+
+} // namespace
+
+QIcon TextFloatBar::textColourIcon(const QColor &letters, const QColor &behind,
+                                   const QColor &ring, int side)
+{
+    const qreal dpr = 2.0;
+    QPixmap pixmap(QSize(side, side) * dpr);
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setRenderHint(QPainter::Antialiasing);
+    // The A over its bar, the way every word processor draws "text colour".
+    const qreal barHeight = qMax(2.0, side * 0.18);
+    const QRectF letterBox(0, 0, side, side - barHeight - 1.0);
+    if (behind.isValid()) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(behind);
+        p.drawRoundedRect(letterBox.adjusted(1, 0.5, -1, 0), 2, 2);
+    }
+    QFont font;
+    font.setPixelSize(qRound(letterBox.height() * 0.95));
+    font.setBold(true);
+    p.setFont(font);
+    p.setPen(letters);
+    p.drawText(letterBox, Qt::AlignHCenter | Qt::AlignBottom, QStringLiteral("A"));
+    const QRectF bar(side * 0.12, side - barHeight - 0.5, side * 0.76, barHeight);
+    // A ring round the bar so that white, or the theme's own ink on its own
+    // background, is still a bar that can be seen.
+    p.setPen(QPen(ring, 0.75));
+    p.setBrush(letters);
+    p.drawRect(bar);
+    return QIcon(pixmap);
+}
+
+QIcon TextFloatBar::highlightIcon(const QColor &fill, const QColor &ring, int side)
+{
+    const qreal dpr = 2.0;
+    QPixmap pixmap(QSize(side, side) * dpr);
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+    QPainter p(&pixmap);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QRectF box(0.5, 0.5, side - 1.0, side - 1.0);
+    p.setPen(QPen(ring, 1.0));
+    p.setBrush(fill.isValid() ? QBrush(fill) : QBrush(Qt::NoBrush));
+    p.drawRoundedRect(box, 4, 4);
+    if (!fill.isValid()) {
+        // No highlight: the red stroke the Character panel's empty swatch has.
+        p.setPen(QPen(QColor(0xd0, 0x30, 0x30), 1.5));
+        p.drawLine(box.bottomLeft() + QPointF(3, -3), box.topRight() + QPointF(-3, 3));
+    }
+    return QIcon(pixmap);
+}
+
+namespace {
 
 /** An icon that is a short piece of text — "H1", "T", "…" — in @a colour. */
 QIcon glyphIcon(const QString &glyph, const QColor &colour, int side, bool bold = true)
@@ -257,9 +315,15 @@ QMenu *TextFloatBar::addMenu(const QString &key, QToolButton *button)
         m_openMenu = menu;
         m_hoverClose.stop();
     });
-    connect(menu, &QMenu::aboutToHide, this, [this, menu, button] {
+    connect(menu, &QMenu::aboutToHide, this, [this, menu, button, key] {
         if (m_openMenu == menu)
             m_openMenu = nullptr;
+        m_lastClosed = key;
+        m_closedClock.start();
+        // Arriving on the button again opens it again — unless the pointer
+        // is still on it, where a wiggle would reopen what was just closed.
+        if (m_hoverKey == key && !button->rect().contains(button->mapFromGlobal(QCursor::pos())))
+            m_hoverKey.clear();
         button->setDown(false);
         m_hoverClose.stop();
     });
@@ -333,10 +397,14 @@ void TextFloatBar::buildColourMenu()
         return b;
     };
 
-    // PAGE calls the background behind letters their highlight, so the
-    // second heading is the Character panel's word rather than the
-    // reference's.
-    heading(QStringLiteral("Text Colour"));
+    // JAN-1151: each section says what it changes, and draws it — an A over
+    // a coloured bar for the letters, a filled box for what is behind them,
+    // an A on a box only for the pairs that set both. Before, the text row
+    // was a ring round a coloured A and the pairs were the same A on a fill,
+    // so Jan read the pairs as the text colours, and they also coloured the
+    // background. PAGE calls the background behind letters their highlight,
+    // as the Character panel does.
+    heading(QStringLiteral("Text colour \u2014 the letters"));
     newGrid();
     for (int i = 0; i < hues().size(); ++i) {
         const Hue &hue = hues().at(i);
@@ -348,7 +416,7 @@ void TextFloatBar::buildColourMenu()
                    applyColours(&colour, nullptr, QStringLiteral("Text Colour"));
                });
     }
-    heading(QStringLiteral("Highlight"));
+    heading(QStringLiteral("Highlight \u2014 behind the letters"));
     newGrid();
     for (int row = 0; row < 2; ++row) {
         for (int i = 0; i < hues().size(); ++i) {
@@ -368,7 +436,7 @@ void TextFloatBar::buildColourMenu()
                    });
         }
     }
-    heading(QStringLiteral("Recommended"));
+    heading(QStringLiteral("Both \u2014 letters and highlight together"));
     newGrid();
     for (int row = 0; row < 2; ++row) {
         for (int i = 0; i < hues().size(); ++i) {
@@ -393,7 +461,7 @@ void TextFloatBar::buildColourMenu()
     }
     // The publication's own swatches, when it has any: a colour somebody has
     // already chosen for this job is likelier to be wanted than any of ours.
-    QLabel *ownHeading = heading(QStringLiteral("Publication Swatches"));
+    QLabel *ownHeading = heading(QStringLiteral("Publication swatches \u2014 the letters"));
     newGrid();
     QGridLayout *own = grid;
     column->addStretch();
@@ -428,9 +496,9 @@ void TextFloatBar::buildColourMenu()
                                             applyColours(&colour, nullptr,
                                                          QStringLiteral("Text Colour"));
                                         });
-                b->setIcon(swatchIcon(shown, QColor(),
-                                      themed("border-hard", palette().color(QPalette::Mid)),
-                                      side));
+                b->setIcon(textColourIcon(
+                        shown, QColor(), themed("border-hard", palette().color(QPalette::Mid)),
+                        side));
             }
         }
         ownHeading->setVisible(n > 0);
@@ -612,7 +680,9 @@ void TextFloatBar::paintIcons()
             if (shown.highlight.isSet())
                 behind = Ink::display(shown.highlight, context);
         }
-        b->setIcon(swatchIcon(letters, behind, ring, side));
+        // What the pulldown will change, as it stands now: the letters'
+        // colour in the bar under the A, the highlight behind it.
+        b->setIcon(textColourIcon(letters, behind, ring, side));
     }
 
     if (QMenu *menu = m_menus.value(QStringLiteral("style"))) {
@@ -632,12 +702,13 @@ void TextFloatBar::paintIcons()
         const Hue &hue = hues().at(i);
         const QColor letters = hue.text.isValid() ? hue.text : menuInk;
         if (auto *b = colour->findChild<QToolButton *>(QStringLiteral("textBar:colour:text:%1").arg(i)))
-            b->setIcon(swatchIcon(letters, QColor(), menuRing, swatchSide));
+            b->setIcon(textColourIcon(letters, QColor(), menuRing, swatchSide));
         for (int row = 0; row < 2; ++row) {
             if (auto *b = colour->findChild<QToolButton *>(
                         QStringLiteral("textBar:colour:highlight:%1:%2").arg(row).arg(i))) {
                 const QColor fill = row == 0 ? hue.pale : hue.strong;
-                b->setIcon(swatchIcon(QColor(), fill, menuRing, swatchSide));
+                // Default's pale is no colour at all: the "no highlight" box.
+                b->setIcon(highlightIcon(fill, menuRing, swatchSide));
             }
             if (auto *b = colour->findChild<QToolButton *>(
                         QStringLiteral("textBar:colour:pair:%1:%2").arg(row).arg(i))) {
@@ -659,7 +730,23 @@ void TextFloatBar::openHover(const QString &key)
     if (m_openMenu)
         m_openMenu->close();
     button->setDown(true);
-    menu->popup(button->mapToGlobal(QPoint(0, button->height())));
+    // Away from the highlighted letters, so the pulldown does not cover the
+    // text it is about to change (JAN-1151): up from a bar that is above them,
+    // down from one below or beside them.
+    // Polished first: the colour panel's size is not known until it is, and
+    // a pulldown sent up by too short a height lands on the text.
+    menu->ensurePolished();
+    const QSize menuSize = menu->sizeHint();
+    // From a bar to the left of the text, leftwards, so it ends at the
+    // button rather than running on over the letters.
+    const int x = m_side == Side::Left ? button->width() - menuSize.width() : 0;
+    const QPoint up = button->mapToGlobal(QPoint(x, -menuSize.height()));
+    const QPoint down = button->mapToGlobal(QPoint(x, button->height()));
+    const QRect screen = button->screen() ? button->screen()->availableGeometry() : QRect();
+    const bool roomUp = screen.isNull() || up.y() >= screen.top();
+    const bool roomDown = screen.isNull() || down.y() + menuSize.height() <= screen.bottom() + 1;
+    const bool goUp = m_side == Side::Above ? roomUp : m_side != Side::Below && !roomDown;
+    menu->popup(goUp ? up : down);
 }
 
 QString TextFloatBar::menuKeyAt(const QPoint &global) const
@@ -676,10 +763,33 @@ bool TextFloatBar::eventFilter(QObject *watched, QEvent *event)
 {
     if (auto *button = qobject_cast<QToolButton *>(watched)) {
         const QString key = button->property("textBarMenu").toString();
-        if (event->type() == QEvent::Enter && !key.isEmpty()) {
-            m_hoverKey = key;
-            m_hoverClose.stop();
-            m_hoverOpen.start();
+        // JAN-1151: a pointer that moves onto the button, with no button
+        // held. Not Enter: Qt sends that, too, when the bar appears under a
+        // pointer that is standing still — at the end of the drag that
+        // highlighted the text, say — and a pulldown nobody asked for then
+        // dropped over the letters and took the next press.
+        if (event->type() == QEvent::HoverMove && !key.isEmpty()
+            && QApplication::mouseButtons() == Qt::NoButton) {
+            const auto *hover = static_cast<QHoverEvent *>(event);
+            if (hover->position() != hover->oldPosF() && m_hoverKey != key) {
+                m_hoverKey = key;
+                m_hoverClose.stop();
+                m_hoverOpen.start();
+            }
+        } else if (event->type() == QEvent::MouseButtonPress && !key.isEmpty()
+                   && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
+            // A click opens it too, the same way up as the hover does, and a
+            // second click on its button closes it.
+            // (That press closes an open pulldown before it arrives here —
+            // a popup takes the press outside it — hence the clock.)
+            m_hoverOpen.stop();
+            QMenu *menu = m_menus.value(key);
+            if (menu && menu->isVisible())
+                menu->close();
+            else if (!(m_lastClosed == key && m_closedClock.isValid()
+                       && m_closedClock.elapsed() < 300))
+                openHover(key);
+            return true;
         } else if (event->type() == QEvent::Leave && m_hoverKey == key) {
             m_hoverKey.clear();
             m_hoverOpen.stop();
@@ -765,30 +875,57 @@ void TextFloatBar::place()
     adjustSize();
     const QRect area = parentWidget()->rect();
     const int gap = Tokens::px(QStringLiteral("space-3"), 8);
-    // Above the selection, starting where it starts — the reference's place.
-    // Below it when the top of the view is in the way, so it never covers the
-    // letters it is about.
-    int y = qFloor(selection.top()) - height() - gap;
-    if (y < area.top())
-        y = qCeil(selection.bottom()) + gap;
-    if (y + height() > area.bottom())
-        y = qMax(area.top(), qFloor(selection.top()) - height() - gap);
-    int x = qFloor(selection.left());
-    x = qBound(area.left(), x, qMax(area.left(), area.right() - width()));
-    // JAN-1150: and clear of the turn knob, which a text tool now shows just
-    // above the box — over it when there is room, under the selection when
-    // there is not.
+    const QSize size = this->size();
+
+    // JAN-1151: the bar never covers the highlighted letters, nor the turn
+    // knob a text tool shows above the box (JAN-1150). Above the selection,
+    // starting where it starts, is the reference's place; then above the
+    // knob when the knob is in the way; then below; then beside it, right and
+    // left. The first of those that is wholly on screen and clear of both
+    // wins. On turned text the selection is the box round each turned line.
+    QVector<QRectF> keepClear{selection.adjusted(-gap / 2.0, -gap / 2.0, gap / 2.0, gap / 2.0)};
+    double knobTop = selection.top();
     if (m_canvas->showsTurnHandle()) {
         const QPointF knob = m_canvas->toViewport(m_canvas->turnKnob());
         // The knob's own radius and a couple of pixels (CanvasTools.cpp).
         const double reach = Tokens::px(QStringLiteral("handle"), 7) + 3.0;
-        const QRectF keepClear(knob - QPointF(reach, reach), knob + QPointF(reach, reach));
-        if (keepClear.intersects(QRectF(x, y, width(), height()))) {
-            const int above = qFloor(keepClear.top()) - height();
-            y = above >= area.top() ? above : qCeil(selection.bottom()) + gap;
+        keepClear.append(QRectF(knob - QPointF(reach, reach), knob + QPointF(reach, reach)));
+        knobTop = keepClear.last().top();
+    }
+    const auto clampX = [&](double x) {
+        return qBound(area.left(), qFloor(x), qMax(area.left(), area.right() + 1 - size.width()));
+    };
+    const auto clampY = [&](double y) {
+        return qBound(area.top(), qFloor(y), qMax(area.top(), area.bottom() + 1 - size.height()));
+    };
+    const QList<QPair<Side, QPoint>> candidates = {
+            {Side::Above, {clampX(selection.left()), qFloor(selection.top()) - size.height() - gap}},
+            {Side::Above, {clampX(selection.left()), qFloor(knobTop) - size.height()}},
+            {Side::Below, {clampX(selection.left()), qCeil(selection.bottom()) + gap}},
+            {Side::Right, {qCeil(selection.right()) + gap, clampY(selection.top())}},
+            {Side::Left, {qFloor(selection.left()) - size.width() - gap, clampY(selection.top())}},
+    };
+    const auto fits = [&](const QPoint &at) {
+        const QRect box(at, size);
+        if (!area.contains(box))
+            return false;
+        for (const QRectF &clear : keepClear)
+            if (clear.intersects(QRectF(box)))
+                return false;
+        return true;
+    };
+    // Nowhere clear — a selection bigger than the view: the top of the view,
+    // which is the least of the text to cover.
+    QPoint at(clampX(selection.left()), area.top());
+    m_side = Side::Above;
+    for (const auto &[side, candidate] : candidates) {
+        if (fits(candidate)) {
+            at = candidate;
+            m_side = side;
+            break;
         }
     }
-    move(x, y);
+    move(at);
 }
 
 void TextFloatBar::toggleChar(const QString &key)

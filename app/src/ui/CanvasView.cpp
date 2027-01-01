@@ -210,6 +210,9 @@ void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *u
             const bool editing = m_text && m_text->isActive();
             m_snapshotTextFrame = editing ? m_text->caretFrameId() : QString();
             m_snapshotCaret = editing ? m_text->caret() : Text::Caret();
+            // The end of the highlight that is not the caret.
+            const Text::Range lit = editing ? m_text->selection() : Text::Range();
+            m_snapshotAnchor = lit.from == m_snapshotCaret ? lit.to : lit.from;
         });
         connect(m_undo, &Doc::UndoStack::snapshotApplied, this, [this] {
             setSelection(m_snapshotSelection);
@@ -219,8 +222,15 @@ void CanvasView::setPublication(Doc::Publication *publication, Doc::UndoStack *u
             const QString frame = std::exchange(m_snapshotTextFrame, QString());
             if (!frame.isEmpty() && m_publication && m_publication->object(frame)) {
                 beginTextEdit(frame);
-                if (m_text && m_text->isActive())
-                    m_text->setCaret(m_snapshotCaret);
+                if (m_text && m_text->isActive()) {
+                    // The highlight as well as the caret: JAN-1151's Ctrl+Z of
+                    // a colour from the bar left only a caret, so the letters
+                    // had to be found and highlighted again. Its anchor first,
+                    // then the caret extends to it, so the caret's end is the
+                    // one that is revealed.
+                    m_text->setCaret(m_snapshotAnchor);
+                    m_text->setCaret(m_snapshotCaret, true);
+                }
             }
         });
     }

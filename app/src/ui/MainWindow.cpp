@@ -23,6 +23,7 @@
 #include "../text/FontCatalogue.h"
 #include "TextDialogs.h"
 #include "TextEditor.h"
+#include "TextFloatBar.h"
 #include "TextPanels.h"
 #include "../text/Placeholder.h"
 #include "../text/SpellChecker.h"
@@ -1573,6 +1574,20 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             QToolButton *b = asButton();
             if (!b || !formattable)
                 return false;
+            // The floating bar's picture for the same thing (JAN-1151): an A
+            // over a bar in the letters' colour, so the two say it alike.
+            if (label == QLatin1String("Text Colour")) {
+                const int side = Tokens::px(QStringLiteral("icon"), 16);
+                const QColor ink = Tokens::colour(QStringLiteral("text"));
+                const QColor letters = character.colour != Ink::Colour::defaultInk()
+                        ? Ink::display(character.colour, m_publication->inkContext())
+                        : (ink.isValid() ? ink : palette().color(QPalette::ButtonText));
+                const QColor ring = Tokens::colour(QStringLiteral("border-hard"));
+                b->setIcon(TextFloatBar::textColourIcon(
+                        letters, QColor(), ring.isValid() ? ring : palette().color(QPalette::Mid),
+                        side));
+                b->setIconSize(QSize(side, side));
+            }
             connect(b, &QToolButton::clicked, this, [this] {
                 const QColor chosen = QColorDialog::getColor(
                     Ink::display(shownTextChar().colour, m_publication->inkContext()),
@@ -1594,12 +1609,17 @@ bool MainWindow::wireContextControl(const QString &rowId, const QString &label,
             if (!b || !caret)
                 return false;
             // A swatch shows the colour it holds, so the button is painted
-            // with the highlight the caret is in rather than left blank.
-            if (character.highlight.isSet()) {
+            // with the highlight the caret is in rather than left blank — the
+            // floating bar's highlight box, struck through when there is none
+            // (JAN-1151).
+            {
                 const int side = Tokens::px(QStringLiteral("icon"), 16);
-                QPixmap sample(side, side);
-                sample.fill(Ink::display(character.highlight, m_publication->inkContext()));
-                b->setIcon(QIcon(sample));
+                const QColor ring = Tokens::colour(QStringLiteral("border-hard"));
+                b->setIcon(TextFloatBar::highlightIcon(
+                        character.highlight.isSet()
+                                ? Ink::display(character.highlight, m_publication->inkContext())
+                                : QColor(),
+                        ring.isValid() ? ring : palette().color(QPalette::Mid), side));
                 b->setIconSize(QSize(side, side));
             }
             connect(b, &QToolButton::clicked, this, [this] {

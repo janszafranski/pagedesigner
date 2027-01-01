@@ -141,7 +141,10 @@ target_compile_definitions(tst_pagc PRIVATE
 # which means the only thing it has to beat is "forever". 900s is a shade over
 # twice the slowest loaded measurement above and still a quarter of an hour, so
 # it is clear of a loaded machine without letting a wedged test sit all day.
-set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint TIMEOUT 900)
+# JAN-1151 measured it at 849s against that 900 with the machine at load 4-6
+# (677s at load 1.5 on JAN-1150), so by the same rule it is 1800 now: twice
+# the slowest loaded measurement, and still half an hour rather than all day.
+set_tests_properties(tst_window PROPERTIES DEPENDS spec-lint TIMEOUT 1800)
 
 # HelpMenuRow reads app/src for any QDesktopServices::openUrl left outside
 # App::Collection::openExternal (JAN-984).
