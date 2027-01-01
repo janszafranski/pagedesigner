@@ -92,6 +92,7 @@ private Q_SLOTS:
     // --- design templates ---
     void theEighteenTemplatesAreAllThere();
     void everyTemplateMakesAPublicationAtItsOwnSize();
+    void noTemplateHeadlineRunsIntoTheWordsBelowIt();
     void aTemplateCarriesItsOwnSchemeAndObjectsUseNumbers();
     void templateSearchReachesNamesKindsAndPageSizes();
     void aTemplateWithPicturesHasPlaceholdersToFill();
@@ -246,11 +247,62 @@ void TestAssets::placedWordsAreInTheirStoryAndLayOut()
         const Text::Story *story = p->story(o.storyId);
         if (story->paragraphCount() < 2)
             continue;
-        QCOMPARE(story->autofit, Text::Autofit::ShrinkOnOverflow);
         QVERIFY2(p->layoutFor(o.storyId).allLines().size() >= story->paragraphCount(),
                  qPrintable(story->plainText()));
         QVERIFY(!p->storyOverflows(o.storyId));
     }
+}
+
+void TestAssets::noTemplateHeadlineRunsIntoTheWordsBelowIt()
+{
+    // JAN-1146: the event poster's "Summer / Festival" is two lines of 69pt in
+    // a 135pt box. Artistic text's box hugs its text, so unless the type came
+    // down to fit the box first, the box grew to 208pt and "Festival" was
+    // drawn over "Live music, street food…" — on every desktop, not only
+    // Wayland. The designs keep their words apart, so a headline that ends
+    // up over another text object has grown out of the room it was given.
+    for (const Template &one : templates()) {
+        QScopedPointer<Doc::Publication> p(createFromTemplate(one.id));
+        QVERIFY2(!p.isNull(), qPrintable(one.id));
+        const QList<Doc::PageObject> &objects = p->currentPage().objects;
+        for (const Doc::PageObject &headline : objects) {
+            if (headline.type != Doc::ObjectType::ArtisticText)
+                continue;
+            QVERIFY2(!p->storyOverflows(headline.storyId), qPrintable(one.id));
+            for (const Doc::PageObject &other : objects) {
+                if (other.id == headline.id || !Doc::isTextual(other.type)
+                    || other.storyId.isEmpty())
+                    continue;
+                const QRectF both =
+                    headline.box.normalized().intersected(other.box.normalized());
+                if (!both.isEmpty()) {
+                    const auto where = [](const QRectF &r) {
+                        return QStringLiteral("[%1,%2 %3x%4]")
+                            .arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+                    };
+                    QFAIL(qPrintable(
+                        QStringLiteral("%1: \"%2\" %3 overlaps \"%4\" %5")
+                            .arg(one.id, p->story(headline.storyId)->plainText().simplified(),
+                                 where(headline.box),
+                                 p->story(other.storyId)->plainText().left(30),
+                                 where(other.box))));
+                }
+            }
+        }
+    }
+    // And the poster's own headline is still two lines, and big.
+    QScopedPointer<Doc::Publication> poster(createFromTemplate(QStringLiteral("poster-event")));
+    int headlines = 0;
+    for (const Doc::PageObject &o : poster->currentPage().objects) {
+        if (o.type != Doc::ObjectType::ArtisticText
+            || !poster->story(o.storyId)->plainText().startsWith(QLatin1String("Summer")))
+            continue;
+        QCOMPARE(poster->layoutFor(o.storyId).allLines().size(), 2);
+        QVERIFY2(o.box.height() <= 135.0 + 1.0, qPrintable(QString::number(o.box.height())));
+        QVERIFY2(o.box.height() > 100.0, qPrintable(QString::number(o.box.height())));
+        ++headlines;
+    }
+    QCOMPARE(headlines, 1);
 }
 
 void TestAssets::aDesignScalesWholeIntoABox()

@@ -129,13 +129,6 @@ QStringList place(Doc::Publication *publication, const Design &design, const QPo
                 // missing and its panels present.
                 if (!story.frames.contains(id))
                     story.addFrame(id);
-                // Artistic text shrinks rather than overflowing. It is the
-                // thing X9 says artistic text does — it "scales as artwork" —
-                // and in a design it is what keeps a two-line headline a
-                // two-line headline when the design is placed smaller than it
-                // was drawn, instead of clipping the second line.
-                if (o.type == Doc::ObjectType::ArtisticText)
-                    story.autofit = Text::Autofit::ShrinkOnOverflow;
                 story.paragraphs = paragraphsFor(*words);
                 // The scale went onto the character format, not onto the
                 // story's fit scale: a design placed at half size is set in
@@ -150,8 +143,19 @@ QStringList place(Doc::Publication *publication, const Design &design, const QPo
                     }
                 }
                 publication->setStory(story);
-                if (story.autofit != Text::Autofit::None)
+                if (o.type == Doc::ObjectType::ArtisticText) {
+                    // Artistic text "scales as artwork": its type comes down
+                    // until it fits the box the design drew, and only then
+                    // does the box hug the text. The other way round — an
+                    // autofit on the story — never shrinks anything, because
+                    // the hug grows the box first, and the poster's two-line
+                    // headline grew 73pt down over the line below it
+                    // (JAN-1146).
+                    publication->fitTextToFrames(story.id, false, true);
+                    publication->hugArtisticText(story.id);
+                } else if (story.autofit != Text::Autofit::None) {
                     publication->applyAutofit(story.id);
+                }
             }
         }
     }
