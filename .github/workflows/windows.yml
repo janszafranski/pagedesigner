@@ -72,10 +72,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "ZLIB_ROOT=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows" >> $env:GITHUB_ENV
 
+      # 14.44, the Visual Studio 2022 compiler Qt 6.9.3 is itself built with,
+      # and not the image's default 14.52: at /O2, 14.52 reads a reference out
+      # of a stack slot it never wrote. It crashed every smooth mesh warp in
+      # the shipped exe; 14.44 builds the same source correctly (JAN-1145).
       - name: MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+          toolset: '14.44'
 
       - name: Configure
         shell: pwsh
@@ -225,10 +230,15 @@ jobs:
         shell: pwsh
         run: ./packaging/windows/test-fonts.ps1 -Dir "$env:RUNNER_TEMP\fonts"
 
+      # 14.44, the Visual Studio 2022 compiler Qt 6.9.3 is itself built with,
+      # and not the image's default 14.52: at /O2, 14.52 reads a reference out
+      # of a stack slot it never wrote. It crashed every smooth mesh warp in
+      # the shipped exe; 14.44 builds the same source correctly (JAN-1145).
       - name: MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+          toolset: '14.44'
 
       - name: Configure
         shell: pwsh
