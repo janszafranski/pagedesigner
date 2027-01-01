@@ -1240,6 +1240,12 @@
         },
         {
           "kind": "item",
+          "label": "Banner…",
+          "id": "banner",
+          "shortcut": null
+        },
+        {
+          "kind": "item",
           "label": "Credits…",
           "id": "credits",
           "shortcut": null
@@ -13769,7 +13775,7 @@
             "label": "Category",
             "type": "tree",
             "count": 1,
-            "values": "Logos · Flashes · Picture Frames · My Designs",
+            "values": "Logos · Banners · Flashes · Picture Frames · My Designs",
             "icons": []
           },
           {
@@ -14506,10 +14512,17 @@
       "openedFrom": "Insert menu",
       "phase": "M",
       "shape": "where every photo and icon placed from Assets ▸ Online came from (JAN-1097): one line each — Openverse's own attribution line, or the icon, its set, its author and its licence for Iconify — under a \"Credits\" heading, one line per work however often it is placed, with Copy, which puts them on the clipboard, and Place as Text, which puts them in a text frame along the foot of the current page's margins. Each placed object keeps its source, the work's page, title, creator, licence and that line in the `.pagc` as `credit`, and Preflight's Missing Credit warns about a CC BY work whose line, or whose creator and licence, is in no text in the publication"
+    },
+    {
+      "section": "14.54",
+      "window": "Banner",
+      "openedFrom": "Insert menu, the Gallery's Banners",
+      "phase": "M",
+      "shape": "one of the suite's own \"just a…\" banners as an object on the page (JAN-1154): the banners down the list, CREATORsuite first, then PAGEdesigner, GRAPHICartist, PAINTcanvas, MOVIEeditor, WEBcreator, DIGITALartist and COLLECTIONofapps, each in its own colours; three boxes for its words — the small words above (\"just a…\"), the bold word and the light word — filled from the banner chosen and free to retype; a preview of the result; and **Insert**, which puts it across the top of the margins as one group of editable objects (a four-colour rectangle, the small words, and the name as one text whose two words are two runs), or **Insert as Picture**, one flat 1200 × 320 picture of the same. The group keeps its proportions when resized unless Shift is held, and its words and fill are edited as any text and fill are"
     }
   ],
   "counts": {
-    "menuItems": 330,
+    "menuItems": 331,
     "contextToolbars": 40,
     "contextControls": 479,
     "toolsRailSlots": 19,

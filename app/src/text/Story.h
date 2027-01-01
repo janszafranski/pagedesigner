@@ -196,7 +196,8 @@ public:
     Caret remove(const Range &range);
     /** The text of @a range, paragraph breaks and all. */
     QString textOf(const Range &range) const;
-    /** Replace @a range with @a text as one operation. */
+    /** Replace @a range with @a text as one operation, set like the range's
+     *  first character. */
     Caret replace(const Range &range, const QString &text);
 
     /** Set every field @a format sets on the characters in @a range, leaving

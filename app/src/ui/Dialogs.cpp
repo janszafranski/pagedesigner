@@ -678,9 +678,14 @@ QStringList banner(QWidget *parent, Doc::Publication *publication, Doc::UndoStac
     list->setMinimumSize(iconSize.width() + 190, 4 * (iconSize.height() + 8));
     const QVector<Asset::BannerPreset> &presets = Asset::bannerPresets();
     for (const Asset::BannerPreset &preset : presets) {
-        auto *item = new QListWidgetItem(
-            QIcon(QPixmap::fromImage(Asset::bannerImage(preset.banner, iconSize * 2))),
-            preset.banner.name(), list);
+        // The same picture for the selected row: left to itself the style
+        // tints a selected icon with the highlight, and a slate banner
+        // turned blue is not the banner that will be inserted.
+        const QPixmap picture =
+            QPixmap::fromImage(Asset::bannerImage(preset.banner, iconSize * 2));
+        QIcon icon(picture);
+        icon.addPixmap(picture, QIcon::Selected);
+        auto *item = new QListWidgetItem(icon, preset.banner.name(), list);
         item->setData(Qt::UserRole, preset.key);
     }
 

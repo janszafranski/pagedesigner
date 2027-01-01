@@ -2937,7 +2937,11 @@ void TestPublish::aBannerExportsAsVectorWordsOverItsGradient()
     QFile raw(pdf);
     QVERIFY(raw.open(QIODevice::ReadOnly));
     const QString bytes = QString::fromLatin1(raw.readAll());
-    QCOMPARE(bytes.count(QRegularExpression(QStringLiteral("/Subtype\\s*/Image"))), 1);
+    // One picture, counted without its soft mask: Qt writes a picture's alpha
+    // as a second, grey /Image the first one points at with /SMask.
+    QCOMPARE(bytes.count(QRegularExpression(QStringLiteral("/Subtype\\s*/Image")))
+                 - bytes.count(QRegularExpression(QStringLiteral("/SMask\\s+\\d+"))),
+             1);
 
     // Drawn, at four times a 72dpi page: the slate at the banner's corner and
     // white letters in the name.

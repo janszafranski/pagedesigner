@@ -1088,12 +1088,14 @@ void TestAssets::theSuitesBannersAreInTheGalleryAndInsertAsAPicture()
     QCOMPARE(p.groups().size(), 1);
     QCOMPARE(p.groups().first().name, QStringLiteral("Banner — CREATORsuite"));
     QVERIFY(p.groups().first().keepProportions);
-    // The name is set at make-banner.py's size — 149px of a 1200px banner —
+    // The name is set at make-banner.py's size — 145px of a 1200px banner,
+    // the largest at which CREATORsuite clears the right margin (149px, the
+    // most it will use, is 1008px wide in Noto Sans, past the 986 there is) —
     // and its box hugs it inside the banner.
     const Doc::PageObject *name = p.object(ids.at(2));
     const QRectF bannerBox = p.object(ids.at(0))->box;
     QVERIFY(bannerBox.contains(name->box));
-    QCOMPARE(p.storyCharFormat(name->storyId).size, 149 * 0.3);
+    QCOMPARE(p.storyCharFormat(name->storyId).size, 145 * 0.3);
 
     // A name too long for the banner is set smaller, as make-banner.py does.
     Asset::Banner longer = Asset::bannerPreset(QStringLiteral("creator-suite"));

@@ -165,7 +165,10 @@ Design bannerDesign(const Banner &banner)
 
     // The boxes are placed so the *ink* lands where make-banner.py puts it:
     // the text's line starts its ascent above the baseline, and a glyph's ink
-    // starts its left bearing in from the box's edge.
+    // starts its left bearing in from the box's edge. They are drawn roomy on
+    // purpose: placing artistic text shrinks its type until it fits the box
+    // and then hugs the box to the text, so a box cut to the font's own
+    // metrics came out a few percent small (43.5pt, not 44.7).
     {
         const QFont font = bannerFont(kTaglineSize, false, true);
         const QFontMetricsF m(font);
@@ -180,7 +183,7 @@ Design bannerDesign(const Banner &banner)
         words.character.bold = false;
         words.character.colour = colourOf(banner.taglineColour);
         words.paragraph.lineSpacing = 1.0;
-        design.add(bannerText(pts(left, top, kWidth - left, m.height() * 1.5),
+        design.add(bannerText(pts(left, top, 2 * kWidth, kHeight),
                               QStringLiteral("Banner tagline")),
                    words);
     }
@@ -205,7 +208,7 @@ Design bannerDesign(const Banner &banner)
         tailRun.format.bold = false;
         tailRun.format.colour = colourOf(banner.tailColour);
         words.runs = {headRun, tailRun};
-        design.add(bannerText(pts(left, top, kWidth - left, head.height() * 1.5),
+        design.add(bannerText(pts(left, top, 2 * kWidth, kHeight),
                               QStringLiteral("Banner name")),
                    words);
     }

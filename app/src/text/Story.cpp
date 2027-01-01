@@ -405,8 +405,16 @@ QString Story::textOf(const Range &range) const
 
 Caret Story::replace(const Range &range, const QString &text)
 {
+    // What replaces a selection is set like its first character, as in every
+    // word processor: select a bold word, type, and the new word is bold —
+    // not whatever follows it (JAN-1154, retyping a banner's head word).
+    if (range.isEmpty())
+        return insert(clamp(range.from), text);
+    ensureParagraph();
+    const Caret from = clamp(range.from);
+    const CharFormat first = paragraphs.at(from.paragraph).formatAt(from.offset);
     const Caret at = remove(range);
-    return insert(at, text);
+    return insert(at, text, &first);
 }
 
 QVector<int> Story::paragraphsIn(const Range &range) const
