@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QSettings>
 #include <QtEnvironmentVariables>
 
 // The environment `app/tests/CMakeLists.txt` hands every test in its `ENVIRONMENT`
@@ -80,6 +81,16 @@ inline void adopt()
     offerDefault("QT_LOGGING_RULES", "qt.qpa.*=false");
     offerDefault("JUSTA_THEME_FILE",
                  PAGEDESIGNER_BINARY_DIR "/suite-theme/" PAGEDESIGNER_TEST_NAME ".json");
+#ifdef Q_OS_WIN
+    // On Windows the preferences are in the registry, under the same key for
+    // a test as for the person running it, and the XDG variables the tests
+    // set do not move them: `TestApp::init()` clearing its settings would
+    // clear theirs. So the suite keeps them in a file of its own in the build
+    // tree, as it does on Linux (JAN-1145).
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral(PAGEDESIGNER_BINARY_DIR "/settings/" PAGEDESIGNER_TEST_NAME));
+#endif
 }
 
 } // namespace TestEnvironment

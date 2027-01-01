@@ -62,8 +62,10 @@ blind() {
 # in one directory on Windows so each finds the DLLs (JAN-1145).
 TESTS="$BUILD/app/tests"
 ls "$TESTS"/tst_* >/dev/null 2>&1 || TESTS="$BUILD/app"
-mapfile -t BINARIES < <(find "$TESTS" -maxdepth 1 -type f -perm -u+x \
-                             \( -name 'tst_*.exe' -o \( -name 'tst_*' ! -name '*.*' \) \) | sort)
+# By name on Windows: Git Bash's find does not see the execute bit on an .exe.
+mapfile -t BINARIES < <(find "$TESTS" -maxdepth 1 -type f \
+                             \( -name 'tst_*.exe' -o \( -name 'tst_*' ! -name '*.*' -perm -u+x \) \) \
+                             | sort)
 [ "${#BINARIES[@]}" -gt 0 ] \
     || fail "no tst_* binaries under $BUILD/app/tests or $BUILD/app — nothing was checked"
 

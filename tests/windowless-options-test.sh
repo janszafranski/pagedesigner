@@ -109,9 +109,39 @@ ok "--write-icon answers without a display"
 # rest of the file, opens no window, and says where it wrote.
 SETTINGS="$(printf '%s\n' "$PATHS_OUT" | sed -n 's/^settings\t//p')"
 [ -n "$SETTINGS" ] || fail "--paths gave no settings path to check --glass against"
-mkdir -p "$(dirname "$SETTINGS")"
-printf '[General]\nrecentCount=7\n' >"$SETTINGS"
-grep -q '^glass=' "$SETTINGS" && fail "the settings file has a glass line before --glass ran"
+
+# On Windows the settings are a registry key, `\HKEY_CURRENT_USER\Software\…`,
+# and XDG_CONFIG_HOME does not move them: this would write the key of whoever
+# runs it. So there it runs only on a CI runner, through reg.exe (JAN-1145).
+# MSYS_NO_PATHCONV, or Git Bash rewrites reg's `/v` and `/f` into paths.
+REGKEY=""
+case "$SETTINGS" in
+    '\HKEY_CURRENT_USER\'*) REGKEY="HKCU${SETTINGS#\\HKEY_CURRENT_USER}" ;;
+esac
+settings_seed() {
+    if [ -n "$REGKEY" ]; then
+        MSYS_NO_PATHCONV=1 reg delete "$REGKEY" /f >/dev/null 2>&1 || true
+        MSYS_NO_PATHCONV=1 reg add "$REGKEY" /v recentCount /t REG_SZ /d 7 /f >/dev/null
+    else
+        mkdir -p "$(dirname "$SETTINGS")"
+        printf '[General]\nrecentCount=7\n' >"$SETTINGS"
+    fi
+}
+# The settings as name=value lines, whichever of the two they are kept in.
+settings_text() {
+    if [ -n "$REGKEY" ]; then
+        MSYS_NO_PATHCONV=1 reg query "$REGKEY" | tr -d '\r' | awk '$2 ~ /^REG_/ { print $1 "=" $3 }'
+    else
+        cat "$SETTINGS"
+    fi
+}
+has() { grep -q "$1" <<<"$(settings_text)"; }
+
+if [ -n "$REGKEY" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then
+    ok "--glass not checked: it would write $SETTINGS, which is this account's own"
+else
+settings_seed
+has '^glass=' && fail "the settings file has a glass line before --glass ran"
 
 set +e
 GLASS_OUT="$(blind --glass on 2>"$WORK/glass.err")"
@@ -121,8 +151,8 @@ set -e
     || fail "--glass on exited $GLASS_STATUS with no display; stderr: $(cat "$WORK/glass.err")"
 [ "$GLASS_OUT" = "glass	on	$SETTINGS" ] \
     || fail "--glass on did not say what it stored and where: $GLASS_OUT"
-grep -q '^glass=true$' "$SETTINGS" || fail "--glass on did not store glass=true in $SETTINGS: $(cat "$SETTINGS")"
-grep -q '^recentCount=7$' "$SETTINGS" || fail "--glass on lost the rest of the settings: $(cat "$SETTINGS")"
+has '^glass=true$' || fail "--glass on did not store glass=true in $SETTINGS: $(settings_text)"
+has '^recentCount=7$' || fail "--glass on lost the rest of the settings: $(settings_text)"
 ok "--glass on stores the setting, keeps the rest, opens no window"
 
 set +e
@@ -131,8 +161,8 @@ GLASS_STATUS=$?
 set -e
 [ "$GLASS_STATUS" = 0 ] || fail "--glass off exited $GLASS_STATUS; stderr: $(cat "$WORK/glass.err")"
 # Off is the default, and a default is not written.
-grep -q '^glass=' "$SETTINGS" && fail "--glass off left a glass line: $(cat "$SETTINGS")"
-grep -q '^recentCount=7$' "$SETTINGS" || fail "--glass off lost the rest of the settings"
+has '^glass=' && fail "--glass off left a glass line: $(settings_text)"
+has '^recentCount=7$' || fail "--glass off lost the rest of the settings"
 ok "--glass off takes it out again"
 
 set +e
@@ -141,8 +171,10 @@ GLASS_STATUS=$?
 set -e
 [ "$GLASS_STATUS" = 2 ] || fail "--glass maybe exited $GLASS_STATUS, not 2"
 grep -q 'on or off' "$WORK/glass.err" || fail "--glass maybe did not say what it takes"
-grep -q '^glass=' "$SETTINGS" && fail "--glass maybe wrote a glass line"
+has '^glass=' && fail "--glass maybe wrote a glass line"
 ok "--glass refuses anything but on or off"
+[ -z "$REGKEY" ] || MSYS_NO_PATHCONV=1 reg delete "$REGKEY" /f >/dev/null 2>&1 || true
+fi
 
 # ------------------------------------------------------- --screenshot of a dud
 # A file the application cannot read, photographed with no display. The answer

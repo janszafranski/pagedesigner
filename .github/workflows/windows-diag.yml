@@ -17,12 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: release-symbols
+          - name: release
             flags: "/O2 /Ob2 /DNDEBUG /Zi"
-            tests: "tst_objects tst_text tst_window"
-          - name: asserts
-            flags: "/Zi /O1 /Ob0 /DNDEBUG /DQT_FORCE_ASSERTS"
-            tests: "tst_text tst_model tst_assets tst_pictures tst_publish tst_app tst_ai tst_window"
+            tests: "tst_window"
     name: diag-${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 150
@@ -67,7 +64,7 @@ jobs:
           foreach ($t in -split '${{ matrix.tests }}') {
             "::group::$t"
             $env:JUSTA_THEME_FILE = "$env:RUNNER_TEMP\$t-theme.json"
-            $p = Start-Process "build\app\$t.exe" -ArgumentList '-o',"$t.txt,txt",'-maxwarnings','0' `
+            $p = Start-Process "build\app\$t.exe" -ArgumentList '-o','-,txt','-maxwarnings','0' `
                    -RedirectStandardError "$t-err.txt" -RedirectStandardOutput "$t-out.txt" -NoNewWindow -Wait -PassThru
             "exit code: $($p.ExitCode) (0x{0:X8})" -f $p.ExitCode
             foreach ($f in "$t.txt","$t-out.txt","$t-err.txt") {
@@ -75,8 +72,3 @@ jobs:
             }
             "::endgroup::"
           }
-      - name: ctest for the script tests, verbose
-        if: matrix.name == 'asserts'
-        shell: pwsh
-        continue-on-error: true
-        run: ctest --test-dir build -V -R "^(windowless-options|bare-test-invocation)$"

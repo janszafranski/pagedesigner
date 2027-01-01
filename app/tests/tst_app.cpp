@@ -135,9 +135,16 @@ void TestApp::thePreferencesFileIsTheOneJanAlreadyHas()
     // the names docs/CARRY-OVER.md §4 says must not change, and the directory
     // XDG says to use rather than the one `$HOME/.config` would be.
     const QString path = preferencesPath();
+#ifdef Q_OS_WIN
+    // The application keeps them in the registry here; the suite keeps them in
+    // a file of its own (TestEnvironment.h). The names are what carry.
+    QVERIFY2(path.endsWith(QStringLiteral("/justapagecreator/PAGEdesigner.ini")),
+             qPrintable(path));
+#else
     QVERIFY2(path.endsWith(QStringLiteral("/justapagecreator/PAGEdesigner.conf")),
              qPrintable(path));
     QVERIFY2(path.startsWith(m_home + QStringLiteral("/cfg-ii")), qPrintable(path));
+#endif
 }
 
 void TestApp::everyPreferenceSurvivesASaveAndALoad()
@@ -453,6 +460,10 @@ void TestApp::jansOwnFileCarriesAcrossAndHisLeftoversGo()
 
 void TestApp::aBackupThatCannotBeMadeStopsEverythingAndSaysSo()
 {
+#ifdef Q_OS_WIN
+    QSKIP("a directory cannot be made read-only through its permission bits on Windows, "
+          "so the copy cannot be made to fail this way (JAN-1145)");
+#endif
     // The backup is not a nicety: the file holds a preference Jan set by hand
     // and there is no second copy of it. So a run that cannot take one must do
     // nothing at all — and must not write the marker, or the one chance would
@@ -571,6 +582,10 @@ void TestApp::theBundledTypefacesAreCompiledInAndRegister()
 
 void TestApp::theSessionFontDirectoryFollowsXdg()
 {
+#ifdef Q_OS_WIN
+    QSKIP("Windows has no XDG_DATA_HOME to follow; the directory is under %LOCALAPPDATA% "
+          "(JAN-1145)");
+#endif
     const QString directory = Fonts::sessionFontDirectory();
     QVERIFY2(directory.startsWith(m_home + QStringLiteral("/share-ii")),
              qPrintable(directory));

@@ -191,7 +191,6 @@ jobs:
     env:
       LINUX_GATE_OUT: tst_ppp|tst_ppack|tst_theme|install-destinations|resolver-not-forked|guides-lint|guides-portable|guides-populated
       WIN_OUT: install-scope|workspace-reap|guides-html
-      WIN_PENDING: tst_model|tst_objects|tst_pictures|tst_publish|tst_text|tst_assets|tst_app|tst_window|tst_ai
     timeout-minutes: 150
 
     steps:
@@ -220,6 +219,12 @@ jobs:
           # The test executables run from the build tree, so zlib's DLL has to be on PATH.
           "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin" >> $env:GITHUB_PATH
 
+      # The suite measures text, and offscreen Qt on Windows reads no system
+      # fonts: without these every layout case fails (JAN-1145).
+      - name: The fonts the suite measures with
+        shell: pwsh
+        run: ./packaging/windows/test-fonts.ps1 -Dir "$env:RUNNER_TEMP\fonts"
+
       - name: MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -237,7 +242,7 @@ jobs:
         # -k 0: every MSVC error in one run, not the first one.
         run: cmake --build build -- -k 0
 
-      # Three lists, all exclusions so a new test is gated without anyone
+      # Two lists, both exclusions so a new test is gated without anyone
       # remembering to add it.
       #
       # The first eight match the Linux gate (hints.yml, "Not covered"). They
@@ -260,13 +265,13 @@ jobs:
       #   not the guide. Linux runs it in hints.yml.
       - name: Tests, glass off
         shell: pwsh
-        run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_OUT }}|${{ env.WIN_PENDING }})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_OUT }})$"
 
       - name: Tests, glass on (PAGEDESIGNER_GLASS=1)
         shell: pwsh
         env:
           PAGEDESIGNER_GLASS: '1'
-        run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_OUT }}|${{ env.WIN_PENDING }})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error -E "^(${{ env.LINUX_GATE_OUT }}|${{ env.WIN_OUT }})$"
 
       # What the runner's own Windows desktop answers when a see-through window
       # asks for Mica: the build, Transparency effects, and the two HRESULTs

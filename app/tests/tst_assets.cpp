@@ -142,11 +142,21 @@ void TestAssets::initTestCase()
     // XDG_DATA_HOME on this platform and out of HOME where that is unset — and
     // Jan's own session sets XDG_CONFIG_HOME to something unusual, which is
     // exactly the mistake JAN-78 was about.
+#ifdef Q_OS_WIN
+    // Windows takes these from its known folders and not from XDG, and test
+    // mode is the one redirect it has: a `qttest` tree beside the person's own
+    // (JAN-1145). Emptied first, as m_home is.
+    QStandardPaths::setTestModeEnabled(true);
+    const QString data = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QVERIFY2(data.contains(QStringLiteral("/qttest/")), qPrintable(data));
+    QDir(data).removeRecursively();
+#else
     QStandardPaths::setTestModeEnabled(false);
     qputenv("XDG_DATA_HOME", (m_home + QStringLiteral("/share")).toUtf8());
     qputenv("XDG_CONFIG_HOME", (m_home + QStringLiteral("/config")).toUtf8());
     QVERIFY(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
                 .startsWith(m_home));
+#endif
 }
 
 // ------------------------------------------------------------------ design
@@ -736,7 +746,11 @@ void TestAssets::aBrandKitIsKeptOnDiskAndComesBack()
     QVERIFY(brandKits().isEmpty());
     // In the session's data directory, beside My Designs — and so, in this
     // test, inside the scratch home and nowhere near Jan's own.
+#ifdef Q_OS_WIN
+    QVERIFY2(brandKitsPath().contains(QStringLiteral("/qttest/")), qPrintable(brandKitsPath()));
+#else
     QVERIFY(brandKitsPath().startsWith(m_home));
+#endif
     QCOMPARE(QFileInfo(brandKitsPath()).absolutePath(), QFileInfo(myDesignsPath()).absolutePath());
 
     QTemporaryDir dir;

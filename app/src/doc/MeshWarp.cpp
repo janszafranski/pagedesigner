@@ -27,6 +27,20 @@ QPointF catmullRom(const QPointF &p0, const QPointF &p1, const QPointF &p2, cons
                    catmullRom(p0.y(), p1.y(), p2.y(), p3.y(), t));
 }
 
+/** Control point (@a r, @a col), with a column outside the grid extrapolated.
+ *
+ *  A function and not a lambda inside gridPoint(): MSVC 14.52 at /O2 built
+ *  that lambda into an access violation on every smooth mesh, in the test and
+ *  in a Windows user's mesh-warp drag alike, and /O1 did not (JAN-1145). */
+QPointF alongRow(const Mesh &m, int r, int col)
+{
+    if (col < 0)
+        return 2.0 * m.point(r, 0) - m.point(r, qMin(1, m.columns));
+    if (col > m.columns)
+        return 2.0 * m.point(r, m.columns) - m.point(r, qMax(0, m.columns - 1));
+    return m.point(r, col);
+}
+
 /** A control point, with indices outside the grid **extrapolated** rather
  *  than clamped.
  *
@@ -38,18 +52,11 @@ QPointF catmullRom(const QPointF &p0, const QPointF &p1, const QPointF &p2, cons
  *  every cell there is. */
 QPointF gridPoint(const Mesh &m, int row, int col)
 {
-    const auto alongRow = [&m, col](int r) -> QPointF {
-        if (col < 0)
-            return 2.0 * m.point(r, 0) - m.point(r, qMin(1, m.columns));
-        if (col > m.columns)
-            return 2.0 * m.point(r, m.columns) - m.point(r, qMax(0, m.columns - 1));
-        return m.point(r, col);
-    };
     if (row < 0)
-        return 2.0 * alongRow(0) - alongRow(qMin(1, m.rows));
+        return 2.0 * alongRow(m, 0, col) - alongRow(m, qMin(1, m.rows), col);
     if (row > m.rows)
-        return 2.0 * alongRow(m.rows) - alongRow(qMax(0, m.rows - 1));
-    return alongRow(row);
+        return 2.0 * alongRow(m, m.rows, col) - alongRow(m, qMax(0, m.rows - 1), col);
+    return alongRow(m, row, col);
 }
 
 } // namespace
