@@ -6738,6 +6738,10 @@ void MainWindow::adopt(Doc::Publication *publication)
     // Asset, and its Online row inserts from there (JAN-1097).
     if (m_assetsPanel)
         m_assetsPanel->setPublication(m_publication, m_undo);
+    // And so can the Gallery tab: opened that way it had no publication, so a
+    // double-click or Insert on a logo did nothing at all (JAN-1159).
+    if (m_galleryPanel)
+        m_galleryPanel->setPublication(m_publication, m_undo);
     if (m_publication) {
         connect(m_publication, &Doc::Publication::storiesChanged, this, [this] {
             refreshTextActions();

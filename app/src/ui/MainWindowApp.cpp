@@ -7,6 +7,7 @@
 // read a preference or a variable.
 #include "AppDialogs.h"
 #include "../Tokens.h"
+#include "AssetDrag.h"
 #include "AssetPanels.h"
 #include "CanvasView.h"
 #include "Dialogs.h"
@@ -487,6 +488,19 @@ void MainWindow::wireAssetPanels()
             m_canvas->setSelection(ids);
         showHint(QStringLiteral("Inserted as a group. Ungroup it to edit one part."));
     });
+    connect(m_assetsPanel, &AssetsPanel::hint, this, &MainWindow::showHint);
+    connect(m_galleryPanel, &GalleryPanel::hint, this, &MainWindow::showHint);
+    // A cell dragged out of either grid lands where it was let go (JAN-1159).
+    // The canvas says where and which grid; the panel knows what the key is.
+    connect(m_canvas, &CanvasView::assetDropped, this,
+            [this](const QString &mime, const QString &key, const QPointF &pagePoint) {
+                if (mime == QLatin1String(AssetDrag::kGalleryMime)) {
+                    m_galleryPanel->insertAt(key, pagePoint);
+                } else if (mime == QLatin1String(AssetDrag::kAssetMime)) {
+                    m_assetsPanel->setSelection(m_canvas->selection());
+                    m_assetsPanel->insertAt(key, pagePoint);
+                }
+            });
     connect(m_galleryPanel, &GalleryPanel::addYourOwnRequested, this, [this] {
         const QStringList ids = m_canvas ? m_canvas->selection() : QStringList();
         if (ids.isEmpty()) {

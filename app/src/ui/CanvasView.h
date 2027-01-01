@@ -775,6 +775,10 @@ public:
 
 Q_SIGNALS:
     void selectionChanged();
+    /** A cell from the Assets or Gallery grid was dropped at @a pagePoint
+     *  (JAN-1159). @a mime is `AssetDrag::kAssetMime` or `kGalleryMime` and
+     *  @a key the cell's key; the window hands both to the panel it came from. */
+    void assetDropped(const QString &mime, const QString &key, const QPointF &pagePoint);
     /** A text frame was entered or left: the window swaps the context
      *  toolbar to the Text bar (UI spec §9.12) on this. */
     void textEditingChanged();
