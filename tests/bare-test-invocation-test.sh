@@ -41,6 +41,7 @@ fail() { printf 'bare-test-invocation-test: %s\n' "$*" >&2; exit 1; }
 ok()   { printf '  ok  %s\n' "$*"; }
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pagedesigner-bare.XXXXXX")"
+if command -v cygpath >/dev/null 2>&1; then WORK="$(cygpath -m "$WORK")"; fi
 trap 'rm -rf "$WORK"' EXIT
 
 # A throwaway HOME and XDG tree as well as no display: the colour-scheme mode
@@ -56,10 +57,15 @@ blind() {
         "$@"
 }
 
-mapfile -t BINARIES < <(find "$BUILD/app/tests" -maxdepth 1 -type f -name 'tst_*' \
-                             -perm -u+x | sort)
+# Under GCC the binaries are in app/tests. Under MSVC they are in app, beside
+# the application, because qt_standard_project_setup() puts every executable
+# in one directory on Windows so each finds the DLLs (JAN-1145).
+TESTS="$BUILD/app/tests"
+ls "$TESTS"/tst_* >/dev/null 2>&1 || TESTS="$BUILD/app"
+mapfile -t BINARIES < <(find "$TESTS" -maxdepth 1 -type f -perm -u+x \
+                             \( -name 'tst_*.exe' -o \( -name 'tst_*' ! -name '*.*' \) \) | sort)
 [ "${#BINARIES[@]}" -gt 0 ] \
-    || fail "no tst_* binaries under $BUILD/app/tests — nothing was checked"
+    || fail "no tst_* binaries under $BUILD/app/tests or $BUILD/app — nothing was checked"
 
 for exe in "${BINARIES[@]}"; do
     name="$(basename "$exe")"

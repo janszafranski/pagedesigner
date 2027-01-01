@@ -32,6 +32,9 @@ ok()   { printf '  ok  %s\n' "$*"; }
 [ -x "$EXE" ] || fail "$EXE is not built"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pagedesigner-windowless.XXXXXX")"
+# On Windows, Git Bash's `/tmp/...` is a path only MSYS programs can read; the
+# application is a native program and gets `C:/...` (JAN-1145).
+if command -v cygpath >/dev/null 2>&1; then WORK="$(cygpath -m "$WORK")"; fi
 trap 'rm -rf "$WORK"' EXIT
 
 # A throwaway config and data home, because --paths reports where settings go

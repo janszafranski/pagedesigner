@@ -614,7 +614,8 @@ bool fill(QWidget *parent, Publication *publication, Doc::UndoStack *undo,
                 stops);
             item->setToolTip(Ink::spaceName(s.colour.space));
         }
-        stops->setCurrentRow(qBound(0, row, work.stops.size() - 1));
+        if (!work.stops.isEmpty())
+            stops->setCurrentRow(qBound(0, row, int(work.stops.size()) - 1));
         position->setValue(work.stops.isEmpty()
                                ? 0
                                : work.stops.at(qMax(0, stops->currentRow())).at * 100);

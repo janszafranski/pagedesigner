@@ -13,6 +13,17 @@ env:
 
 jobs:
   diag:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: release-symbols
+            flags: "/O2 /Ob2 /DNDEBUG /Zi"
+            tests: "tst_objects tst_text tst_window"
+          - name: asserts
+            flags: "/Zi /O1 /Ob0 /DNDEBUG /DQT_FORCE_ASSERTS"
+            tests: "tst_text tst_model tst_assets tst_pictures tst_publish tst_app tst_ai tst_window"
+    name: diag-${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 150
     steps:
@@ -32,24 +43,28 @@ jobs:
           & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install zlib:x64-windows
           "ZLIB_ROOT=$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows" >> $env:GITHUB_ENV
           "$env:VCPKG_INSTALLATION_ROOT\installed\x64-windows\bin" >> $env:GITHUB_PATH
+      - name: Fonts
+        shell: pwsh
+        run: ./packaging/windows/test-fonts.ps1 -Dir "$env:RUNNER_TEMP\fonts"
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Configure (RelWithDebInfo, no inlining, Q_ASSERT on)
+      - name: Configure
         shell: pwsh
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo `
-            "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=/Zi /O1 /Ob0 /DNDEBUG /DQT_FORCE_ASSERTS" `
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_CXX_FLAGS_RELEASE=${{ matrix.flags }}" `
+            "-DCMAKE_EXE_LINKER_FLAGS=/DEBUG /OPT:REF /OPT:ICF" `
             -DBUILD_TESTING=ON "-DZLIB_ROOT=$env:ZLIB_ROOT"
       - name: Build
         run: cmake --build build -- -k 0
-      - name: Run each failing test on its own
+      - name: Run each test on its own
         shell: pwsh
         continue-on-error: true
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          foreach ($t in 'tst_objects','tst_text','tst_model','tst_assets','tst_pictures','tst_publish','tst_app','tst_ai','tst_window') {
+          foreach ($t in -split '${{ matrix.tests }}') {
             "::group::$t"
             $env:JUSTA_THEME_FILE = "$env:RUNNER_TEMP\$t-theme.json"
             $p = Start-Process "build\app\$t.exe" -ArgumentList '-o',"$t.txt,txt",'-maxwarnings','0' `
@@ -61,6 +76,7 @@ jobs:
             "::endgroup::"
           }
       - name: ctest for the script tests, verbose
+        if: matrix.name == 'asserts'
         shell: pwsh
         continue-on-error: true
-        run: ctest --test-dir build -V -R "^(guides-html|workspace-reap|windowless-options|bare-test-invocation|install-scope)$"
+        run: ctest --test-dir build -V -R "^(windowless-options|bare-test-invocation)$"
