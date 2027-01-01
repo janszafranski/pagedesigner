@@ -3453,16 +3453,15 @@ bool CanvasView::onTextBoxEdge(const QPoint &vp) const
     const PageObject *o = m_publication->object(m_selection.constFirst());
     if (o->fixedInPlace())
         return false;
-    // The outline paintSelection() draws, a few pixels outside it and two
-    // inside: enough to take hold of, and not so far in that it takes the
-    // press meant for the first letter of a line.
+    // The outline paintSelection() draws and a few pixels outside it — none
+    // inside, because Artistic Text's box hugs its letters and a press at the
+    // start of the first one is a drag across the word, not a move.
     const QRectF box = toViewport(o->bounds());
     const double outside = qMax(3.0, Tokens::px(QStringLiteral("handle"), 7) / 2.0 + 1.0);
-    const double inside = 2.0;
     const QPointF at(vp);
     if (!box.adjusted(-outside, -outside, outside, outside).contains(at))
         return false;
-    return !box.adjusted(inside, inside, -inside, -inside).contains(at);
+    return !box.adjusted(0.5, 0.5, -0.5, -0.5).contains(at);
 }
 
 void CanvasView::handPointerClickToText(const QString &id, QMouseEvent *event)

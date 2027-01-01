@@ -3817,10 +3817,10 @@ void JanTextToolBugsRow::finishedTextMovesResizesAndTurns()
     s.click(QPointF(500, 700));
     QVERIFY(!s.canvas()->isEditingText());
 
-    // Moved by its outline: a quarter of the way along the top edge, clear of
-    // the handles and the knob.
+    // Moved by its outline: just above the top edge, a quarter of the way
+    // along, clear of the handles and the knob.
     const QRectF before = s.pub()->object(id)->box;
-    const QPointF edge(before.left() + before.width() / 4.0, before.top());
+    const QPointF edge(before.left() + before.width() / 4.0, before.top() - 1.0);
     s.drag(edge, edge + QPointF(60, 120));
     const QRectF moved = s.pub()->object(id)->box;
     QVERIFY2(QLineF(moved.topLeft(), before.topLeft() + QPointF(60, 120)).length() < 2.0,
@@ -4453,12 +4453,21 @@ void JanTextSelectionRow::aDragIsHighlightedAsItGoesEvenOnAFilledBox()
         }
         const QString storyId = s.pub()->object(id)->storyId;
         s.keys(QKeySequence(Qt::Key_End));
+        // Close enough that a line is tens of pixels tall, so one pixel of
+        // the box's outline or a font a pixel off cannot tip the measure.
+        // After End, whose reveal of the caret would scroll the start away.
+        s.canvas()->zoomToRect(s.pub()->object(id)->bounds().adjusted(-30, -30, 30, 30));
+        s.settle();
         TextFloatBar *bar = s.canvas()->textBar();
 
         QWidget *vp = s.canvas()->viewport();
         const Text::Result &laid = s.pub()->layoutFor(storyId);
-        // A pixel in from the first letter's left edge, as a hand does.
-        const QPoint from = s.at(Text::caretRect(laid, Text::Caret{0, 0}).center()) + QPoint(1, 0);
+        // A third of the way into the H: still before its middle, and clear
+        // of the box's side handle, which sits on a one-line box's first
+        // letter.
+        const QPointF h0 = Text::caretRect(laid, Text::Caret{0, 0}).center();
+        const QPointF h1 = Text::caretRect(laid, Text::Caret{0, 1}).center();
+        const QPoint from = s.at(h0 + (h1 - h0) / 3.0);
         const QPoint to = s.at(Text::caretRect(laid, Text::Caret{0, 4}).center());
         QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, from);
         for (int step = 1; step <= 6; ++step)
@@ -4484,9 +4493,15 @@ void JanTextSelectionRow::aDragIsHighlightedAsItGoesEvenOnAFilledBox()
         // The rest of the line is not.
         const QPointF restFrom = s.canvas()->toViewport(letterAt(s.pub(), storyId, 0, 6));
         const QPointF restTo = s.canvas()->toViewport(letterAt(s.pub(), storyId, 0, 10));
-        const QRectF rest(QPointF(restFrom.x(), lit.first().top()),
-                          QPointF(restTo.x(), lit.first().bottom()));
-        QVERIFY(washedShare(viewportImage(s), rest) < 0.1);
+        // The middle half of the line: clear of the box's outline above and
+        // below the letters.
+        const QRectF line = lit.first();
+        const QRectF rest(QPointF(restFrom.x(), line.top() + line.height() / 4),
+                          QPointF(restTo.x(), line.bottom() - line.height() / 4));
+        const double restShare = washedShare(viewportImage(s), rest);
+        QVERIFY2(restShare < 0.1,
+                 qPrintable(QStringLiteral("%1: %2 of the rest of the line is blue")
+                                    .arg(frame ? "frame" : "artistic").arg(restShare)));
         QVERIFY(bar->isVisible());
         QCOMPARE(selectedText(s.canvas(), s.pub()), QStringLiteral("Hell"));
     }
@@ -4603,7 +4618,7 @@ void JanTextSelectionRow::theBoxAndItsKnobStayWhileTheTextToolIsInHand()
     // The left edge, a quarter of the way down — clear of the handle in the
     // middle of it: a move, not a caret.
     const QRectF before = s.pub()->object(id)->box.normalized();
-    const QPointF edge(before.left(), before.top() + before.height() / 4);
+    const QPointF edge(before.left() - 1.0, before.top() + before.height() / 4);
     QCOMPARE(hoverAt(canvas, edge), QStringLiteral("move"));
     s.drag(edge, edge + QPointF(40, 30));
     const QRectF moved = s.pub()->object(id)->box.normalized();
