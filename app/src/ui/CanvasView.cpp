@@ -1031,10 +1031,15 @@ QString CanvasView::hoverCursorName(const QPoint &vp, const QPointF &page,
         || m_tool == QLatin1String("artistic-text");
     if (m_spacePanning)
         return toolCursorName(modifiers);
-    // The handles on the box being typed into resize it (JAN-1142).
+    // The handles on the box being typed into resize it (JAN-1142); its
+    // knob turns it and its edge moves it (JAN-1150).
     if (textTool) {
+        if (showsTurnHandle() && onTurnKnob(vp, selectionKnob()))
+            return QStringLiteral("rotate-handle");
         if (const Handle h = handleAt(vp); h != NoHandle)
             return cursorForHandle(h);
+        if (onTextBoxEdge(vp))
+            return QStringLiteral("move");
     }
     // Over the text being edited, the pointer and the text tools both place
     // the caret, which blinks in the text (TextEditor).
@@ -1529,7 +1534,7 @@ CanvasView::Handle CanvasView::handleAt(const QPoint &viewportPoint) const
     if (m_selection.isEmpty()
         || (m_tool != QLatin1String("pointer") && m_tool != QLatin1String("rotate")
             && m_tool != QLatin1String("square-crop")
-            && !(isTextTool(m_tool) && isEditingText() && selectionBoxShown())))
+            && !textToolBoxShown()))
         return NoHandle;
     const QRectF bounds = selectionBounds();
     if (bounds.isNull())
@@ -1610,6 +1615,7 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
     m_dragStartViewport = vp;
     m_dragStartPage = page;
     m_dragMoved = false;
+    m_pointerTextClick.clear();
 
     // Middle-drag pans whatever the tool is, as every drawing application does.
     if (event->button() == Qt::MiddleButton || m_spacePanning
@@ -1739,8 +1745,21 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         // moves the box (JAN-1055) — so it is asked before anything else,
         // bar the handles on the box being typed into (JAN-1142), which sit
         // outside the letters.
+        // JAN-1150: and bar the knob on its stalk, which turns it, and the
+        // box's own edge, which picks it up and moves it — both straight
+        // away, without going to the Pointer first.
+        if (turnPress(event, page))
+            return;
         if (const Handle handle = handleAt(vp); handle != NoHandle) {
             beginResize(handle);
+            return;
+        }
+        if (onTextBoxEdge(vp)) {
+            m_drag = Drag::Move;
+            m_dragOriginals.clear();
+            if (const PageObject *o = m_publication->object(m_selection.constFirst()))
+                m_dragOriginals.append(*o);
+            m_dragOriginalBounds = selectionBounds();
             return;
         }
         if (textPress(event, page, false))
@@ -1764,8 +1783,14 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         // A click away from the text being edited finishes it, as the hint
         // says. Only the next click draws a new object: otherwise every click
         // that meant "done" leaves an empty text object behind on the page.
+        //
+        // JAN-1150: the tool stays in hand and the text stays selected, its
+        // box and turn knob on show, for as long as the tool is the Text
+        // tool — so it can be moved, resized and turned from here. JAN-1142
+        // went back to the Pointer at this click for that, which Jan found
+        // took the box away instead.
         if (m_text && m_text->isActive()) {
-            finishTextToolEdit();
+            endTextEdit();
             m_drag = Drag::None;
             return;
         }
@@ -1859,6 +1884,12 @@ void CanvasView::mousePressEvent(QMouseEvent *event)
         setSelection(picked);
     }
     Q_EMIT objectClicked(hit, at);
+    // JAN-1150: a click on text with the Pointer — one that does not become
+    // a drag — hands over to the Text tool (mouseReleaseEvent()).
+    if (const PageObject *o = m_publication->object(hit);
+        !additive && picked == QStringList{hit} && m_selection == picked && o
+        && Doc::isTextual(o->type) && o->field == Doc::Field::None && !o->locked)
+        m_pointerTextClick = hit;
 
     m_drag = Drag::Move;
     m_dragOriginals.clear();
@@ -2367,7 +2398,10 @@ QVector<QRectF> CanvasView::textSelectionOnScreen() const
             if (!shown)
                 continue;
         }
-        const QRectF onScreen = toViewport(rect.translated(offset));
+        // On turned text, the box round the turned line (JAN-1150).
+        const PageObject *frame = m_publication->object(frameId);
+        const QRectF turned = frame ? frame->transform().mapRect(rect) : rect;
+        const QRectF onScreen = toViewport(turned.translated(offset));
         if (onScreen.intersects(visible))
             out.append(onScreen);
     }
@@ -2704,6 +2738,13 @@ void CanvasView::mouseReleaseEvent(QMouseEvent *event)
     }
 
     case Drag::Move:
+        // JAN-1150: the Pointer clicked text and did not drag it, so the Text
+        // tool takes over — its box comes back, the rail and the cursor say
+        // Text, and the caret goes where the click was.
+        if (const QString id = std::exchange(m_pointerTextClick, QString());
+            !id.isEmpty() && !m_dragMoved && m_tool == QLatin1String("pointer"))
+            handPointerClickToText(id, event);
+        [[fallthrough]];
     case Drag::Resize:
         // The drag is over, so the next one is its own undo entry even though
         // it carries the same merge key.
@@ -2744,12 +2785,12 @@ bool CanvasView::textPress(QMouseEvent *event, const QPointF &page, bool pointer
     // before anything else is decided — a third click is inside the word the
     // second one selected, so without this the press below reads it as the
     // start of a drag of that word and the release collapses it to a caret.
+    // JAN-1150: the third click is the whole text, as Jan asked — a
+    // double-click the word, a triple-click everything in the box (and the
+    // rest of its chain).
     const int step = textClickStep(event);
     if (!extend && step >= 3) {
-        if (step == 3)
-            m_text->selectParagraphAt(page);
-        else
-            m_text->selectAll();
+        m_text->selectAll();
         m_drag = Drag::None;
         return true;
     }
@@ -2770,6 +2811,7 @@ bool CanvasView::textPress(QMouseEvent *event, const QPointF &page, bool pointer
     const PageObject *o = m_publication->object(m_text->caretFrameId());
     if (pointer && !extend && o && o->type == ObjectType::ArtisticText && !o->locked) {
         setSelection({o->id});
+        m_pointerTextClick = o->id;
         m_drag = Drag::Move;
         m_dragOriginals = {*o};
         m_dragOriginalBounds = selectionBounds();
@@ -2864,18 +2906,14 @@ void CanvasView::mouseDoubleClickEvent(QMouseEvent *event)
         // not deliver, so the flag is never seen here at all (measured on
         // Qt 6.12 — reading it was this code's bug, not only its gap: with
         // the flag always false, a plain double-click selected the paragraph).
-        switch (textClickStep(event)) {
-        case 1:
-        case 2:
+        //
+        // JAN-1150: from the third click on it is the whole text — Jan's
+        // "double click a word, then the whole text is selected" — so the
+        // paragraph rung is gone from the page's ladder.
+        if (textClickStep(event) <= 2)
             m_text->selectWordAt(at);
-            break;
-        case 3:
-            m_text->selectParagraphAt(at);
-            break;
-        default:
+        else
             m_text->selectAll();
-            break;
-        }
         return;
     }
     // A double-click on the curve being edited adds a node where it landed,
@@ -3400,6 +3438,55 @@ void CanvasView::finishTextToolEdit()
         Q_EMIT toolFinished();
 }
 
+bool CanvasView::textToolBoxShown() const
+{
+    if (!isTextTool(m_tool) || m_selection.size() != 1 || !m_publication)
+        return false;
+    const PageObject *o = m_publication->object(m_selection.constFirst());
+    return o && Doc::isTextual(o->type) && selectionBoxShown();
+}
+
+bool CanvasView::onTextBoxEdge(const QPoint &vp) const
+{
+    if (!textToolBoxShown())
+        return false;
+    const PageObject *o = m_publication->object(m_selection.constFirst());
+    if (o->fixedInPlace())
+        return false;
+    // The outline paintSelection() draws, a few pixels outside it and two
+    // inside: enough to take hold of, and not so far in that it takes the
+    // press meant for the first letter of a line.
+    const QRectF box = toViewport(o->bounds());
+    const double outside = qMax(3.0, Tokens::px(QStringLiteral("handle"), 7) / 2.0 + 1.0);
+    const double inside = 2.0;
+    const QPointF at(vp);
+    if (!box.adjusted(-outside, -outside, outside, outside).contains(at))
+        return false;
+    return !box.adjusted(inside, inside, -inside, -inside).contains(at);
+}
+
+void CanvasView::handPointerClickToText(const QString &id, QMouseEvent *event)
+{
+    const PageObject *o = m_publication ? m_publication->object(id) : nullptr;
+    if (!o)
+        return;
+    const QString tool = o->type == ObjectType::ArtisticText ? QStringLiteral("artistic-text")
+                                                             : QStringLiteral("frame-text");
+    // The window maps the tool onto the rail and sets it here; a canvas with
+    // no window round it (the tests' bare one) sets it itself.
+    Q_EMIT toolRequested(tool);
+    if (m_tool != tool)
+        setTool(tool);
+    setSelection({id});
+    beginTextEdit(id);
+    if (!m_text || !m_text->isActive())
+        return;
+    // The first rung of the click ladder, so a double-click that follows
+    // selects the word and a triple-click the text.
+    textClickStep(event);
+    m_text->clickAt(toPage(event->position()), false);
+}
+
 void CanvasView::dropNewArtisticIfEmpty(const QString &frame)
 {
     // An undo or redo reloading the publication ends the edit too; that is
@@ -3607,11 +3694,6 @@ void CanvasView::paintEvent(QPaintEvent *event)
 
         p.save();
         p.setClipRect(v.adjusted(-1, -1, 1, 1));
-        // The selection goes under the text and the caret over it — the same
-        // order a text editor draws them in, and the reason the selection is
-        // a wash rather than a box.
-        if (m_text && m_text->isActive())
-            m_text->paintBehind(p, options, place.page);
         if (onMaster) {
             Render::paintMasterObjects(p, m_publication, m_publication->editingMaster(),
                                        options);
@@ -3619,6 +3701,8 @@ void CanvasView::paintEvent(QPaintEvent *event)
             options.masterTint = true;
             Render::paintPage(p, m_publication, place.page, options);
         }
+        // The selection's wash and the caret go over the text, where no
+        // frame's own fill can cover them (JAN-1150).
         if (m_text && m_text->isActive())
             m_text->paintOver(p, options, place.page);
         p.restore();
@@ -4012,7 +4096,7 @@ void CanvasView::paintSelection(QPainter &p)
     // JAN-1112: the stalk to the turn knob, under the handles, so the
     // top-middle one it passes through is drawn whole on top of it.
     if (showsTurnHandle())
-        paintTurnMarks(p, rotationCentre(), selectionKnob());
+        paintTurnMarks(p, rotationCentre(), selectionKnob(), m_tool == QLatin1String("pointer"));
 
     QRectF rects[HandleCount];
     handleRects(bounds, rects);

@@ -14,6 +14,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -192,6 +193,19 @@ TextFloatBar::TextFloatBar(CanvasView *canvas)
         connect(b, &QToolButton::clicked, this, [this, key] { toggleChar(key); });
     }
 
+    m_hoverOpen.setSingleShot(true);
+    m_hoverOpen.setInterval(kHoverOpenMs);
+    connect(&m_hoverOpen, &QTimer::timeout, this, [this] {
+        if (!m_hoverKey.isEmpty())
+            openHover(m_hoverKey);
+    });
+    m_hoverClose.setSingleShot(true);
+    m_hoverClose.setInterval(kHoverCloseMs);
+    connect(&m_hoverClose, &QTimer::timeout, this, [this] {
+        if (m_openMenu)
+            m_openMenu->close();
+    });
+
     buildStyleMenu();
     buildColourMenu();
     buildAlignMenu();
@@ -233,6 +247,22 @@ QMenu *TextFloatBar::addMenu(const QString &key, QToolButton *button)
     button->setMenu(menu);
     button->setPopupMode(QToolButton::InstantPopup);
     m_menus.insert(key, menu);
+    // JAN-1150: the pulldowns open on hover. The button says when the pointer
+    // arrives; the menu, which has the pointer to itself while it is open,
+    // says where it goes next.
+    button->setProperty("textBarMenu", key);
+    button->installEventFilter(this);
+    menu->installEventFilter(this);
+    connect(menu, &QMenu::aboutToShow, this, [this, menu] {
+        m_openMenu = menu;
+        m_hoverClose.stop();
+    });
+    connect(menu, &QMenu::aboutToHide, this, [this, menu, button] {
+        if (m_openMenu == menu)
+            m_openMenu = nullptr;
+        button->setDown(false);
+        m_hoverClose.stop();
+    });
     return menu;
 }
 
@@ -618,6 +648,81 @@ void TextFloatBar::paintIcons()
     }
 }
 
+void TextFloatBar::openHover(const QString &key)
+{
+    QMenu *menu = m_menus.value(key);
+    QToolButton *button = m_buttons.value(key);
+    if (!menu || !button || !isVisible())
+        return;
+    if (m_openMenu == menu && menu->isVisible())
+        return;
+    if (m_openMenu)
+        m_openMenu->close();
+    button->setDown(true);
+    menu->popup(button->mapToGlobal(QPoint(0, button->height())));
+}
+
+QString TextFloatBar::menuKeyAt(const QPoint &global) const
+{
+    for (auto it = m_menus.cbegin(); it != m_menus.cend(); ++it) {
+        const QToolButton *b = m_buttons.value(it.key());
+        if (b && b->isVisible() && b->rect().contains(b->mapFromGlobal(global)))
+            return it.key();
+    }
+    return {};
+}
+
+bool TextFloatBar::eventFilter(QObject *watched, QEvent *event)
+{
+    if (auto *button = qobject_cast<QToolButton *>(watched)) {
+        const QString key = button->property("textBarMenu").toString();
+        if (event->type() == QEvent::Enter && !key.isEmpty()) {
+            m_hoverKey = key;
+            m_hoverClose.stop();
+            m_hoverOpen.start();
+        } else if (event->type() == QEvent::Leave && m_hoverKey == key) {
+            m_hoverKey.clear();
+            m_hoverOpen.stop();
+        }
+        return QFrame::eventFilter(watched, event);
+    }
+    auto *menu = qobject_cast<QMenu *>(watched);
+    if (!menu || menu != m_openMenu)
+        return QFrame::eventFilter(watched, event);
+    switch (event->type()) {
+    case QEvent::MouseMove: {
+        // While a pulldown is open it is sent every move, wherever the pointer
+        // is in the window — which is what lets it follow the pointer along
+        // the bar and notice it going away.
+        const QPoint global = static_cast<QMouseEvent *>(event)->globalPosition().toPoint();
+        const bool onBar = rect().contains(mapFromGlobal(global));
+        if (menu->geometry().contains(global) || onBar) {
+            m_hoverClose.stop();
+            const QString key = menuKeyAt(global);
+            if (!key.isEmpty() && m_menus.value(key) != menu) {
+                m_hoverKey = key;
+                // Queued: this menu is still delivering the move.
+                QMetaObject::invokeMethod(this, [this, key] { openHover(key); },
+                                          Qt::QueuedConnection);
+            }
+        } else if (!m_hoverClose.isActive()) {
+            m_hoverClose.start();
+        }
+        break;
+    }
+    case QEvent::Enter:
+        m_hoverClose.stop();
+        break;
+    case QEvent::Leave:
+        if (!m_hoverClose.isActive())
+            m_hoverClose.start();
+        break;
+    default:
+        break;
+    }
+    return QFrame::eventFilter(watched, event);
+}
+
 bool TextFloatBar::event(QEvent *event)
 {
     if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange)
@@ -629,7 +734,7 @@ void TextFloatBar::refresh()
 {
     TextEditor *t = m_canvas->textEditor();
     const bool wanted = t && t->isActive() && t->hasSelection() && m_canvas->publication()
-            && !m_canvas->isPointerDown() && !m_canvas->textSelectionOnScreen().isEmpty();
+            && !m_canvas->textSelectionOnScreen().isEmpty();
     if (!wanted) {
         hide();
         return;
@@ -670,6 +775,19 @@ void TextFloatBar::place()
         y = qMax(area.top(), qFloor(selection.top()) - height() - gap);
     int x = qFloor(selection.left());
     x = qBound(area.left(), x, qMax(area.left(), area.right() - width()));
+    // JAN-1150: and clear of the turn knob, which a text tool now shows just
+    // above the box — over it when there is room, under the selection when
+    // there is not.
+    if (m_canvas->showsTurnHandle()) {
+        const QPointF knob = m_canvas->toViewport(m_canvas->turnKnob());
+        // The knob's own radius and a couple of pixels (CanvasTools.cpp).
+        const double reach = Tokens::px(QStringLiteral("handle"), 7) + 3.0;
+        const QRectF keepClear(knob - QPointF(reach, reach), knob + QPointF(reach, reach));
+        if (keepClear.intersects(QRectF(x, y, width(), height()))) {
+            const int above = qFloor(keepClear.top()) - height();
+            y = above >= area.top() ? above : qCeil(selection.bottom()) + gap;
+        }
+    }
     move(x, y);
 }
 

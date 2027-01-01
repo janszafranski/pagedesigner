@@ -24,12 +24,15 @@ namespace ToolCursors {
  *  the plain drawn crosshair, never a missing cursor. */
 QCursor cursor(const QString &name);
 
-/** The double curved arrow of the "rotate-handle" cursor (JAN-1103): a
- *  quarter circle of @a radius round @a corner, bulging down and to the right,
- *  with an arrowhead pointing up at one end and one pointing left at the
- *  other. It is the cursor over the turn knob on the selection's stalk
- *  (JAN-1112). */
-QPainterPath turnArrows(const QPointF &corner, qreal radius);
+/** The Rotate tool's arch (JAN-1035), the picture of every turn Jan meets —
+ *  the "rotate-handle" cursor over the turn knob and the knob itself
+ *  (JAN-1150): the top half of a circle of @a radius round @a centre, its
+ *  left end pointing to 7 o'clock and its right end to 4 o'clock.
+ *
+ *  @a arc is the half circle, to be stroked; @a heads the two arrowheads, to
+ *  be filled. Both are `tool-rotate.svg`'s own shapes, scaled from its 16-unit
+ *  grid, so the rail, the cursor and the knob cannot drift apart. */
+void turnArch(const QPointF &centre, qreal radius, QPainterPath *arc, QPainterPath *heads);
 
 /** Where @a name's click lands, in logical pixels from the cursor's top left. */
 QPoint hotSpot(const QString &name);

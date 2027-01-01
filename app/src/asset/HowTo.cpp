@@ -102,8 +102,11 @@ const Recipe kTopics[] = {
      "artistic text headline title heading font size path curve bend arc effects "
      "echo hollow neon glitch outline properties",
      {"Choose the Artistic Text tool. Drag a box and the capitals fill its height, "
-      "or click and type at the caret; the box shows when you click away. "
-      "Artistic text scales as artwork.",
+      "or click and type at the caret; the box shows when you click away, and "
+      "stays while the tool is in your hand: drag its outline to move it, its "
+      "handles to size it, and the round knob above it to turn it. With the "
+      "Pointer, a click on the text goes back to the Text tool. Artistic text "
+      "scales as artwork.",
       "Right-click the text and choose Properties… for its font, size, fill, "
       "outline colour and width; the Character panel and Swatches colour it too.",
       "On the Artistic Text bar, Text Effects gives one-click looks — Echo, "
@@ -117,13 +120,18 @@ const Recipe kTopics[] = {
      "1 tool:artistic-text;2 panel:character;2 panel:fonts;3 tool:artistic-text/curved-path-text"},
     {"text-bar", "Text", "Format highlighted text from the bar above it", "",
      "text bar floating toolbar highlight selection bold italic underline strikethrough "
-     "heading code callout quote colour highlight align indent list paste unformatted",
-     {"Highlight some words while you are typing: drag over them, or hold Shift "
-      "and press the arrow keys. A small bar comes up just above them. It works "
-      "the same in a text frame and in artistic text.",
+     "heading code callout quote colour highlight align indent list paste unformatted "
+     "select all double-click triple-click shift backspace hover",
+     {"Highlight some words while you are typing: drag over them and they turn "
+      "blue as you go, double-click a word, triple-click for the whole text, "
+      "press Shift+Backspace or Ctrl+A for all of it, or hold Shift and press "
+      "the arrow keys. A small bar comes up just above them straight away. It "
+      "works the same in a text frame and in artistic text.",
       "B, I, U and S make the letters bold, italic, underlined or struck "
-      "through. The first pulldown sets the paragraph's style: Normal, Heading 1 "
-      "to 4, Code, Callout or Quote.",
+      "through. Rest the pointer on a pulldown and it opens — move along the "
+      "bar and the next one opens instead; move away and it closes. The first "
+      "sets the paragraph's style: Normal, Heading 1 to 4, Code, Callout or "
+      "Quote.",
       "The A pulldown colours the letters, puts a highlight behind them, or does "
       "both at once with one of the Recommended pairs. The next one aligns and "
       "indents the paragraph.",
