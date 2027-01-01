@@ -420,8 +420,12 @@ void TextEditor::insertText(const QString &text)
     const Text::CharFormat pending = m_pending;
     edit(
         [&](Text::Story &story) {
-            Text::Caret at = range.isEmpty() ? story.clamp(range.from) : story.remove(range);
-            return story.insert(at, text, hadPending ? &pending : nullptr);
+            if (hadPending) {
+                const Text::Caret at =
+                    range.isEmpty() ? story.clamp(range.from) : story.remove(range);
+                return story.insert(at, text, &pending);
+            }
+            return story.replace(range, text);
         },
         QStringLiteral("Type Text"), QStringLiteral("type:") + m_storyId);
 }

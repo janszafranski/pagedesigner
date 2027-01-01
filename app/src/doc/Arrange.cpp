@@ -70,6 +70,8 @@ QJsonObject Group::toJson() const
         o[QStringLiteral("scaleLineWidths")] = false;
     if (!scaleText)
         o[QStringLiteral("scaleText")] = false;
+    if (keepProportions)
+        o[QStringLiteral("keepProportions")] = true;
     if (grid.isOn())
         o[QStringLiteral("grid")] = grid.toJson();
     return o;
@@ -83,6 +85,7 @@ Group Group::fromJson(const QJsonObject &o)
     g.parentId = o.value(QStringLiteral("parent")).toString();
     g.scaleLineWidths = o.value(QStringLiteral("scaleLineWidths")).toBool(true);
     g.scaleText = o.value(QStringLiteral("scaleText")).toBool(true);
+    g.keepProportions = o.value(QStringLiteral("keepProportions")).toBool();
     g.grid = PictureGrid::fromJson(o.value(QStringLiteral("grid")).toObject());
     return g;
 }
@@ -769,6 +772,28 @@ void Publication::setGroupProperties(const QString &groupId, bool scaleLineWidth
             return;
         g.scaleLineWidths = scaleLineWidths;
         g.scaleText = scaleText;
+        touch();
+        return;
+    }
+}
+
+void Publication::setGroupName(const QString &groupId, const QString &name)
+{
+    for (Group &g : mutableGroups()) {
+        if (g.id != groupId || g.name == name)
+            continue;
+        g.name = name;
+        touch();
+        return;
+    }
+}
+
+void Publication::setGroupKeepsProportions(const QString &groupId, bool keep)
+{
+    for (Group &g : mutableGroups()) {
+        if (g.id != groupId || g.keepProportions == keep)
+            continue;
+        g.keepProportions = keep;
         touch();
         return;
     }

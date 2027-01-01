@@ -788,6 +788,7 @@
     "help.welcome-screen": "Bring back the opening screen, with the templates and the recent files",
     "insert.anchor": "Mark this spot so links and references can point at it",
     "insert.asset": "Pick something from the asset browser and place it",
+    "insert.banner": "Put a “just a…” banner on the page — CREATORsuite or one of the apps’ — with words you can retype",
     "insert.column-break": "Push the text that follows into the next column",
     "insert.footnote": "Put a note at the foot of the page this spot lands on; it moves with the mark",
     "insert.endnote": "Put a note at the end of the document, numbered with the rest",

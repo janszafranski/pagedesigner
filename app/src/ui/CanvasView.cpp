@@ -2137,6 +2137,18 @@ void CanvasView::applyResize(const QPointF &pagePoint, bool keepProportions)
     }
     want = want.normalized();
 
+    // A banner is artwork: stretched, its words come away from its
+    // background. So it keeps its shape unless Shift is held, the other way
+    // round from everything else (JAN-1154).
+    for (const PageObject &original : m_dragOriginals) {
+        const Doc::Group *group =
+            m_publication->group(m_publication->outermostGroup(original.id));
+        if (group && group->keepProportions) {
+            keepProportions = !keepProportions;
+            break;
+        }
+    }
+
     if (keepProportions && m_dragOriginalBounds.height() > 0) {
         const double aspect = m_dragOriginalBounds.width() / m_dragOriginalBounds.height();
         // Let the larger change win, so the drag feels like it follows the

@@ -64,6 +64,12 @@ ResizeChoice resizePublication(QWidget *parent, const Doc::Publication *publicat
  *  returns its group's id, or empty when cancelled. */
 QString pictureGrid(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
 
+/** §14.54 Banner (JAN-1154): one of the suite's "just a…" banners, its three
+ *  words retyped if wanted, put at the top of the page's margins — as an
+ *  editable group, or as one flat picture. One undo entry. Returns the new
+ *  object ids, or empty when cancelled. */
+QStringList banner(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);
+
 /** §14.3 Layout Guides: the margin, row and column guides, and the two grids
  *  they are measured against. */
 bool layoutGuides(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo);

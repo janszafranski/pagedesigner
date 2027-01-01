@@ -1,5 +1,7 @@
 #include "Gallery.h"
 
+#include "Banner.h"
+
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -290,8 +292,8 @@ QString gallerySlug(const QString &name, const QStringList &taken)
 
 QVector<GalleryCategory> galleryCategories()
 {
-    return {GalleryCategory::Logos, GalleryCategory::Flashes, GalleryCategory::PictureFrames,
-            GalleryCategory::MyDesigns};
+    return {GalleryCategory::Logos, GalleryCategory::Banners, GalleryCategory::Flashes,
+            GalleryCategory::PictureFrames, GalleryCategory::MyDesigns};
 }
 
 bool isUserSupplied(GalleryCategory category)
@@ -300,6 +302,7 @@ bool isUserSupplied(GalleryCategory category)
     case GalleryCategory::MyDesigns:
         return true;
     case GalleryCategory::Logos:
+    case GalleryCategory::Banners:
     case GalleryCategory::Flashes:
     case GalleryCategory::PictureFrames:
         return false;
@@ -312,6 +315,8 @@ QString galleryCategoryName(GalleryCategory category)
     switch (category) {
     case GalleryCategory::Logos:
         return QStringLiteral("Logos");
+    case GalleryCategory::Banners:
+        return QStringLiteral("Banners");
     case GalleryCategory::Flashes:
         return QStringLiteral("Flashes");
     case GalleryCategory::PictureFrames:
@@ -327,6 +332,8 @@ QString galleryCategoryToken(GalleryCategory category)
     switch (category) {
     case GalleryCategory::Logos:
         return QStringLiteral("logos");
+    case GalleryCategory::Banners:
+        return QStringLiteral("banners");
     case GalleryCategory::Flashes:
         return QStringLiteral("flashes");
     case GalleryCategory::PictureFrames:
@@ -349,6 +356,19 @@ QVector<GalleryItem> galleryItems(GalleryCategory category)
             item.key = prefix + QLatin1String(recipe.key);
             item.name = QString::fromUtf8(recipe.name);
             item.keywords = QString::fromUtf8(recipe.keywords).split(QLatin1Char(' '));
+            out.append(item);
+        }
+        return out;
+    case GalleryCategory::Banners:
+        for (const BannerPreset &preset : bannerPresets()) {
+            GalleryItem item;
+            item.category = category;
+            item.key = prefix + preset.key;
+            item.name = preset.banner.tagline + QLatin1Char(' ') + preset.banner.name();
+            item.keywords = {QStringLiteral("banner"), QStringLiteral("just"),
+                             QStringLiteral("suite"), QStringLiteral("heading"),
+                             preset.banner.head.toLower(), preset.banner.tail.toLower(),
+                             preset.banner.name().toLower()};
             out.append(item);
         }
         return out;
@@ -428,6 +448,12 @@ Design galleryDesign(const GalleryItem &item)
         for (const LogoRecipe &recipe : kLogos) {
             if (slug == QLatin1String(recipe.key))
                 return logoDesign(recipe);
+        }
+        return {};
+    case GalleryCategory::Banners:
+        for (const BannerPreset &preset : bannerPresets()) {
+            if (slug == preset.key)
+                return bannerDesign(preset.banner);
         }
         return {};
     case GalleryCategory::Flashes:

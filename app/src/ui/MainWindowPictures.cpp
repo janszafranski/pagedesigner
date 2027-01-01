@@ -102,6 +102,7 @@ void MainWindow::connectPictureActions()
          [this] { createPictureWithAiDialog(); });
     wire(QStringLiteral("insert.qr-code"), [this] { insertQrCode(); });
     wire(QStringLiteral("insert.picture-grid"), [this] { insertPictureGrid(); });
+    wire(QStringLiteral("insert.banner"), [this] { insertBanner(); });
     wire(QStringLiteral("edit.edit-in-cutout"), [this] { editInCutout(); });
     wire(QStringLiteral("edit.edit-in-photo-filters"), [this] { editInPhotoFilters(); });
     wire(QStringLiteral("edit.magic-eraser"), [this] { magicEraser(); });
@@ -326,6 +327,16 @@ void MainWindow::insertPictureGrid()
     m_canvas->setSelection(m_publication->objectsInGroup(id));
     showHint(QStringLiteral("Drop a picture on a cell to fill it, or use Fill Cells for "
                             "several. Double-click a cell to pan or zoom its picture."));
+}
+
+void MainWindow::insertBanner()
+{
+    const QStringList ids = Dialogs::banner(this, m_publication, m_undo);
+    if (ids.isEmpty())
+        return;
+    m_canvas->setSelection(ids);
+    showHint(QStringLiteral("Double-click a word to retype it. Drag a corner to resize; "
+                            "it keeps its shape unless you hold Shift."));
 }
 
 void MainWindow::fillPictureGrid(const QString &groupId)

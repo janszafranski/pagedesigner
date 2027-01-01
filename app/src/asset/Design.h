@@ -47,6 +47,12 @@ struct Words
     QString text;
     Text::CharFormat character;
     Text::ParaFormat paragraph;
+    /** Formatting over parts of a one-line `text`, on top of `character` —
+     *  a banner's bold head word and light tail word in one object, so that
+     *  retyping the head keeps the tail right after it (JAN-1154). Lengths
+     *  are in characters and should add up to the text's. Empty is one run
+     *  of `character` over everything. */
+    QVector<Text::Run> runs;
 };
 
 struct Design
@@ -58,6 +64,12 @@ struct Design
      *  frame's words belong to a story and a story belongs to a publication,
      *  so they can only become real once there is one to put them in. */
     QHash<int, Words> text;
+    /** What the group it is placed as is called, when it is grouped — empty
+     *  is the ordinary "Group". */
+    QString groupName;
+    /** Whether that group keeps its proportions when it is resized, as a
+     *  banner must or its words come away from its background (JAN-1154). */
+    bool keepProportions = false;
 
     bool isEmpty() const { return objects.isEmpty(); }
 

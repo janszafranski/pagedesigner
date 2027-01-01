@@ -1,4 +1,5 @@
 #include "Dialogs.h"
+#include "../asset/Banner.h"
 
 #include "../doc/Hyperlink.h"
 #include "../doc/Publication.h"
@@ -25,6 +26,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QVBoxLayout>
@@ -654,6 +656,144 @@ QString pictureGrid(QWidget *parent, Doc::Publication *publication, Doc::UndoSta
     undo->commit(QStringLiteral("Insert Picture Grid"));
     undo->breakMerge();
     return id;
+}
+
+// ------------------------------------------------------------ §14.54 banner
+
+QStringList banner(QWidget *parent, Doc::Publication *publication, Doc::UndoStack *undo)
+{
+    if (!publication || !undo)
+        return {};
+
+    QDialog dialog(parent);
+    dialog.setObjectName(QStringLiteral("bannerDialog"));
+    dialog.setWindowTitle(QStringLiteral("Banner"));
+    auto *layout = new QVBoxLayout(&dialog);
+
+    const QSize iconSize(240, 64);
+    auto *list = new QListWidget(&dialog);
+    list->setObjectName(QStringLiteral("bannerPresets"));
+    list->setIconSize(iconSize);
+    list->setSpacing(2);
+    list->setMinimumSize(iconSize.width() + 190, 4 * (iconSize.height() + 8));
+    const QVector<Asset::BannerPreset> &presets = Asset::bannerPresets();
+    for (const Asset::BannerPreset &preset : presets) {
+        // The same picture for the selected row: left to itself the style
+        // tints a selected icon with the highlight, and a slate banner
+        // turned blue is not the banner that will be inserted.
+        const QPixmap picture =
+            QPixmap::fromImage(Asset::bannerImage(preset.banner, iconSize * 2));
+        QIcon icon(picture);
+        icon.addPixmap(picture, QIcon::Selected);
+        auto *item = new QListWidgetItem(icon, preset.banner.name(), list);
+        item->setData(Qt::UserRole, preset.key);
+    }
+
+    auto *tagline = new QLineEdit(&dialog);
+    auto *head = new QLineEdit(&dialog);
+    auto *tail = new QLineEdit(&dialog);
+    tagline->setObjectName(QStringLiteral("bannerTagline"));
+    head->setObjectName(QStringLiteral("bannerHead"));
+    tail->setObjectName(QStringLiteral("bannerTail"));
+
+    auto *preview = new QLabel(&dialog);
+    preview->setObjectName(QStringLiteral("bannerPreview"));
+    preview->setAlignment(Qt::AlignCenter);
+    const QSize previewSize(480, 128);
+    preview->setMinimumSize(previewSize);
+
+    const auto chosen = [&]() -> Asset::Banner {
+        Asset::Banner b = Asset::bannerPreset(
+            list->currentItem() ? list->currentItem()->data(Qt::UserRole).toString()
+                                : QString());
+        b.tagline = tagline->text();
+        b.head = head->text();
+        b.tail = tail->text();
+        return b;
+    };
+    const auto refreshPreview = [&] {
+        QPixmap pixmap = QPixmap::fromImage(Asset::bannerImage(chosen(), previewSize * 2));
+        pixmap.setDevicePixelRatio(2.0);
+        preview->setPixmap(pixmap);
+    };
+    // Choosing a banner puts its own words in the boxes; the colours are the
+    // banner's, whatever the words say.
+    const auto takePreset = [&] {
+        const Asset::Banner b = Asset::bannerPreset(
+            list->currentItem() ? list->currentItem()->data(Qt::UserRole).toString()
+                                : QString());
+        const QSignalBlocker b1(tagline), b2(head), b3(tail);
+        tagline->setText(b.tagline);
+        head->setText(b.head);
+        tail->setText(b.tail);
+        refreshPreview();
+    };
+    list->setCurrentRow(0);
+    takePreset();
+    QObject::connect(list, &QListWidget::currentItemChanged, &dialog, takePreset);
+    QObject::connect(list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
+    for (QLineEdit *edit : {tagline, head, tail})
+        QObject::connect(edit, &QLineEdit::textChanged, &dialog, refreshPreview);
+
+    layout->addWidget(new QLabel(QStringLiteral("Banner"), &dialog));
+    layout->addWidget(list);
+    auto *form = new QFormLayout;
+    form->addRow(QStringLiteral("Small words above"), tagline);
+    form->addRow(QStringLiteral("Bold word"), head);
+    form->addRow(QStringLiteral("Light word"), tail);
+    layout->addLayout(form);
+    layout->addWidget(preview);
+    auto *note = new QLabel(QStringLiteral("The banner goes at the top of the page as one "
+                                           "object. Its words stay editable: double-click "
+                                           "them to retype. It keeps its shape when resized; "
+                                           "hold Shift to stretch it."),
+                            &dialog);
+    note->setWordWrap(true);
+    layout->addWidget(note);
+
+    auto *buttons = new QDialogButtonBox(&dialog);
+    QPushButton *insert = buttons->addButton(QStringLiteral("Insert"),
+                                             QDialogButtonBox::AcceptRole);
+    QPushButton *picture = buttons->addButton(QStringLiteral("Insert as Picture"),
+                                              QDialogButtonBox::AcceptRole);
+    buttons->addButton(QDialogButtonBox::Cancel);
+    insert->setObjectName(QStringLiteral("bannerInsert"));
+    picture->setObjectName(QStringLiteral("bannerInsertPicture"));
+    insert->setDefault(true);
+    bool asPicture = false;
+    QObject::connect(picture, &QPushButton::clicked, &dialog, [&] { asPicture = true; });
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return {};
+
+    // Centred across the top of the margins — where a heading banner goes.
+    QRectF margins = publication->setup().marginRect();
+    if (margins.isEmpty())
+        margins = QRectF(QPointF(), publication->setup().size());
+    const QSizeF size = Asset::bannerSize();
+    const QPointF at(margins.center().x() - size.width() / 2.0, margins.top());
+
+    const Asset::Banner b = chosen();
+    undo->begin();
+    QStringList ids;
+    if (asPicture) {
+        const QString id = Asset::insertBannerPicture(publication, b, at);
+        if (!id.isEmpty())
+            ids.append(id);
+    } else {
+        ids = Asset::insertBanner(publication, b, at);
+    }
+    if (ids.isEmpty()) {
+        undo->abandon();
+        return {};
+    }
+    undo->commit(asPicture ? QStringLiteral("Insert Banner Picture")
+                           : QStringLiteral("Insert Banner"));
+    undo->breakMerge();
+    return ids;
 }
 
 // ---------------------------------------------------- §14.3 layout guides
