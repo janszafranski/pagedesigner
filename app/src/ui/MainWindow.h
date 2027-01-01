@@ -460,6 +460,8 @@ private:
     void insertQrCode();
     /** Insert ▸ Picture Grid… (§14.45, JAN-1083). */
     void insertPictureGrid();
+    /** Insert ▸ Banner… (§14.54, JAN-1154). */
+    void insertBanner();
     /** §9.40's Fill Cells: choose several files and put them into the grid's
      *  empty cells in reading order. */
     void fillPictureGrid(const QString &groupId);

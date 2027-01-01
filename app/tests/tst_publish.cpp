@@ -1,4 +1,5 @@
 #include "TestEnvironment.h"
+#include "asset/Banner.h"
 
 #include "colour/Pipeline.h"
 #include "doc/Publication.h"
@@ -117,6 +118,7 @@ private Q_SLOTS:
     void anEpsIsEncapsulatedAndGhostscriptReadsIt();
     void collectForOutputGathersEverythingAndRelinksIt();
     void theCanvaBridgeGoesBothWays();
+    void aBannerExportsAsVectorWordsOverItsGradient();
 };
 
 namespace {
@@ -2912,6 +2914,50 @@ void TestPublish::speakerNotesAreNeverPrintedOrPublished()
     const QString pngPlain = dir.filePath(QStringLiteral("plain.png"));
     QVERIFY(Out::exportPicture(p.get(), request, pngPlain).ok);
     QCOMPARE(QImage(png), QImage(pngPlain));
+}
+
+void TestPublish::aBannerExportsAsVectorWordsOverItsGradient()
+{
+    // JAN-1154: a banner in a PDF is its gradient as the one picture in the
+    // file and its words as outlines over it — so the letters are as sharp at
+    // any zoom as the rest of the page's type, not pixels of a picture.
+    std::unique_ptr<Publication> p(Publication::createDefault());
+    const QPointF at(36, 36);
+    const QStringList ids =
+        Asset::insertBanner(p.get(), Asset::bannerPreset(QStringLiteral("creator-suite")), at);
+    QCOMPARE(ids.size(), 3);
+
+    const QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString pdf = dir.filePath(QStringLiteral("banner.pdf"));
+    const Out::PdfResult made = Out::publishPdf(
+        p.get(), Out::Job(), Out::PdfOptions::forProfile(Out::PdfProfile::Standard), pdf);
+    QVERIFY2(made.ok, qPrintable(made.error));
+
+    QFile raw(pdf);
+    QVERIFY(raw.open(QIODevice::ReadOnly));
+    const QString bytes = QString::fromLatin1(raw.readAll());
+    QCOMPARE(bytes.count(QRegularExpression(QStringLiteral("/Subtype\\s*/Image"))), 1);
+
+    // Drawn, at four times a 72dpi page: the slate at the banner's corner and
+    // white letters in the name.
+    QPdfDocument document;
+    QCOMPARE(document.load(pdf), QPdfDocument::Error::None);
+    const double scale = 4.0;
+    const QSizeF page = document.pagePointSize(0);
+    const QImage image =
+        document.render(0, (page * scale).toSize()).convertToFormat(QImage::Format_RGB32);
+    const QColor corner = image.pixelColor(int((at.x() + 2) * scale), int((at.y() + 2) * scale));
+    QVERIFY2(qAbs(corner.red() - 38) <= 4 && qAbs(corner.green() - 42) <= 4
+                 && qAbs(corner.blue() - 50) <= 4,
+             qPrintable(corner.name()));
+    const QRectF name = p->object(ids.at(2))->box;
+    int white = 0;
+    for (int y = int(name.top() * scale); y < int(name.bottom() * scale); ++y)
+        for (int x = int(name.left() * scale); x < int(name.right() * scale); ++x)
+            if (qGray(image.pixel(x, y)) > 245)
+                ++white;
+    QVERIFY2(white > 2000, qPrintable(QString::number(white)));
 }
 
 QTEST_MAIN(TestPublish)

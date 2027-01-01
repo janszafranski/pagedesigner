@@ -301,7 +301,9 @@ on load: the object is then exactly what it was before it was warped, which is
 the right way for that to fail.
 
 **A group** is a row in a page's or master's `groups` list — `id`, `name`,
-`parent` for a nested group, and `scaleLineWidths` / `scaleText` — and an
+`parent` for a nested group, `scaleLineWidths` / `scaleText`, and
+`keepProportions`, written only when true, for a group that resizes in
+proportion unless Shift is held (a banner, JAN-1154) — and an
 object names the group it is in with `group`. A group is a *name for a set of
 objects*, not a container of them: the objects stay in the page's one flat list
 in paint order. That is what makes grouping four things leave the page looking

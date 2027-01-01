@@ -363,6 +363,22 @@ const Recipe kTopics[] = {
       nullptr},
      "1 tool:pointer/lasso;2 panel:transform;3 panel:align;3 menu:arrange.tidy-up;"
      "4 menu:arrange.group;5 menu:arrange.lock-position"},
+    {"add-banner", "Objects", "Add a banner to your page", "insert.banner",
+     "banner just a creator suite creative heading header title strip logo app name "
+     "pagedesigner graphicartist paintcanvas movieeditor webcreator digitalartist",
+     {"Insert ▸ Banner… and pick a banner — CREATORsuite is first, then each of the "
+      "suite's apps in its own colours.",
+      "Type your own words in the three boxes if you want them: the small words "
+      "above, the bold word and the light word. CREATIVE and suite, say. The "
+      "preview shows the result.",
+      "Press Insert. The banner goes across the top of the page as one object. "
+      "Double-click a word on the page to retype it later; enter the group and "
+      "select the background to change its colours in the Fill panel.",
+      "Drag a corner to make it bigger or smaller: it keeps its shape. Hold Shift "
+      "to stretch it. Insert as Picture puts in one flat picture instead, and the "
+      "Gallery's Banners has the same banners to drag in.",
+      nullptr},
+     "1 dialog:insert.banner"},
     {"tables-charts", "Objects", "Add a table, chart or calendar", "insert.table",
      "table tables chart graph calendar data rows columns cells",
      {"Choose the Table tool and drag to place a table, then pick a format.",

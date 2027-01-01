@@ -20,10 +20,12 @@
 // item, stored beside My Designs.
 namespace Asset {
 
-/** The Category tree in UI spec §11.3: Logos · Flashes · Picture Frames · My
- *  Designs. */
+/** The Category tree in UI spec §11.3: Logos · Banners · Flashes · Picture
+ *  Frames · My Designs. */
 enum class GalleryCategory {
     Logos,
+    /** The suite's own "just a…" banners (JAN-1154, `Banner.h`). */
+    Banners,
     Flashes,
     PictureFrames,
     MyDesigns,

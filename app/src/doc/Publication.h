@@ -560,6 +560,11 @@ struct Group
      *  (UI spec §9.33). */
     bool scaleLineWidths = true;
     bool scaleText = true;
+    /** Resize keeps the group's proportions unless Shift is held — the other
+     *  way round from everything else — because the group is artwork whose
+     *  words would come away from its background if it were stretched: a
+     *  banner (JAN-1154). */
+    bool keepProportions = false;
     /** Set when the group is a picture grid (JAN-1083). */
     PictureGrid grid;
 
@@ -1318,6 +1323,9 @@ public:
      *  empty — how Enter Group descends one level at a time. */
     QString groupWithin(const QString &objectId, const QString &within) const;
     void setGroupProperties(const QString &groupId, bool scaleLineWidths, bool scaleText);
+    /** What the Layers panel calls @a groupId. */
+    void setGroupName(const QString &groupId, const QString &name);
+    void setGroupKeepsProportions(const QString &groupId, bool keep);
     /** Put @a group on the page or master being edited, keeping its id — what
      *  pasting a grouped selection needs, and the only way a group arrives
      *  other than by grouping objects. */

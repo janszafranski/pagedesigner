@@ -1,4 +1,5 @@
 #include "TestEnvironment.h"
+#include "asset/Banner.h"
 #include "doc/PagcFile.h"
 #include "doc/Publication.h"
 
@@ -30,6 +31,7 @@ private Q_SLOTS:
     void everyKindOfObjectSurvivesTheFile_data();
     void everyKindOfObjectSurvivesTheFile();
     void jansCoverOpensAsSeparateObjects();
+    void aBannerComesBackAsOneEditableObject();
     void theWriteIsAtomic();
     void aLegacyFileOpens();
     void aLegacyFileConvertsPixelsToPoints();
@@ -611,6 +613,81 @@ void TestPagc::everyKindOfObjectSurvivesTheFile()
     // Nothing at all is lost or added: the reopened publication writes out
     // exactly what was read in.
     QCOMPARE(QJsonDocument(reopened.toJson()).toJson(), QJsonDocument(p.toJson()).toJson());
+}
+
+void TestPagc::aBannerComesBackAsOneEditableObject()
+{
+    // JAN-1154: Insert ▸ Banner puts the "just a… CREATORsuite" banner on the
+    // page as one group of editable objects. Saved and reopened it is still
+    // that — one group, named for what it says, kept in proportion, its
+    // background a four-colour fill and its words text — and the words
+    // retyped are what come back the next time.
+    Publication p;
+    const QStringList ids = Asset::insertBanner(
+        &p, Asset::bannerPreset(QStringLiteral("creator-suite")), QPointF(36, 36));
+    QCOMPARE(ids.size(), 3);
+
+    const auto check = [](const Publication &pub, const QStringList &members,
+                          const QString &head, const QString &tail) {
+        QCOMPARE(pub.groups().size(), 1);
+        const Group &g = pub.groups().first();
+        QCOMPARE(g.name, QStringLiteral("Banner — CREATORsuite"));
+        QVERIFY(g.keepProportions);
+        QCOMPARE(pub.objectsInGroup(g.id), members);
+        for (const QString &id : members)
+            QCOMPARE(pub.outermostGroup(id), g.id);
+
+        const PageObject *background = pub.object(members.at(0));
+        QCOMPARE(background->type, ObjectType::Rectangle);
+        QCOMPARE(background->fill.type, Ink::FillType::FourColour);
+        QCOMPARE(background->fill.stops.size(), 4);
+        QCOMPARE(background->fill.stops.at(0).colour, Ink::Colour::rgb8(38, 42, 50));
+        QCOMPARE(background->fill.stops.at(2).colour, Ink::Colour::rgb8(60, 66, 76));
+
+        const PageObject *tagline = pub.object(members.at(1));
+        QCOMPARE(tagline->type, ObjectType::ArtisticText);
+        QCOMPARE(pub.story(tagline->storyId)->plainText(), QStringLiteral("just a…"));
+
+        const PageObject *name = pub.object(members.at(2));
+        QCOMPARE(name->type, ObjectType::ArtisticText);
+        const Text::Story *story = pub.story(name->storyId);
+        QCOMPARE(story->plainText(), head + tail);
+        // The head and the tail are two runs of one text: bold white, then
+        // light and tinted.
+        const Text::Paragraph &para = story->paragraphs.first();
+        QCOMPARE(para.runs.size(), 2);
+        QCOMPARE(para.runs.at(0).length, int(head.size()));
+        QCOMPARE(para.runs.at(0).format.bold, std::optional<bool>(true));
+        QCOMPARE(para.runs.at(0).format.colour, std::optional<Ink::Colour>(
+                                                    Ink::Colour::rgb8(255, 255, 255)));
+        QCOMPARE(para.runs.at(1).length, int(tail.size()));
+        QCOMPARE(para.runs.at(1).format.bold, std::optional<bool>(false));
+        QCOMPARE(para.runs.at(1).format.colour, std::optional<Ink::Colour>(
+                                                    Ink::Colour::rgb8(176, 182, 192)));
+    };
+    check(p, ids, QStringLiteral("CREATOR"), QStringLiteral("suite"));
+
+    const QString file = path(QStringLiteral("banner.pagc"));
+    QString error;
+    QVERIFY2(PagcFile::write(file, &p, &error), qPrintable(error));
+    Publication reopened;
+    PagcFile::ReadResult r = PagcFile::read(file, &reopened);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    check(reopened, ids, QStringLiteral("CREATOR"), QStringLiteral("suite"));
+    QCOMPARE(QJsonDocument(reopened.toJson()).toJson(), QJsonDocument(p.toJson()).toJson());
+
+    // Retype the head, as Jan would: CREATIVE. The tail keeps its own run.
+    {
+        Text::Story story = *reopened.story(reopened.object(ids.at(2))->storyId);
+        story.replace(Text::Range(story.begin(), story.fromOffset(7)),
+                      QStringLiteral("CREATIVE"));
+        reopened.setStory(story);
+    }
+    QVERIFY2(PagcFile::write(file, &reopened, &error), qPrintable(error));
+    Publication again;
+    r = PagcFile::read(file, &again);
+    QVERIFY2(r.ok, qPrintable(r.error));
+    check(again, ids, QStringLiteral("CREATIVE"), QStringLiteral("suite"));
 }
 
 void TestPagc::jansCoverOpensAsSeparateObjects()

@@ -47,7 +47,12 @@ QVector<Text::Paragraph> paragraphsFor(const Words &words)
         Text::Paragraph p;
         p.text = line;
         p.format = words.paragraph;
-        if (!words.character.isEmpty()) {
+        if (!words.runs.isEmpty() && lines.size() == 1) {
+            for (Text::Run run : words.runs) {
+                run.format = words.character.mergedWith(run.format);
+                p.runs.append(run);
+            }
+        } else if (!words.character.isEmpty()) {
             Text::Run run;
             run.length = line.size();
             run.format = words.character;
@@ -160,8 +165,13 @@ QStringList place(Doc::Publication *publication, const Design &design, const QPo
         }
     }
 
-    if (group && ids.size() > 1)
-        publication->groupObjects(ids);
+    if (group && ids.size() > 1) {
+        const QString groupId = publication->groupObjects(ids);
+        if (!design.groupName.isEmpty())
+            publication->setGroupName(groupId, design.groupName);
+        if (design.keepProportions)
+            publication->setGroupKeepsProportions(groupId, true);
+    }
     return ids;
 }
 
@@ -255,6 +265,10 @@ QJsonObject toJson(const Design &design)
 {
     QJsonObject root;
     root[QStringLiteral("w")] = design.box.width();
+    if (!design.groupName.isEmpty())
+        root[QStringLiteral("groupName")] = design.groupName;
+    if (design.keepProportions)
+        root[QStringLiteral("keepProportions")] = true;
     root[QStringLiteral("h")] = design.box.height();
     QJsonArray objects;
     for (int i = 0; i < design.objects.size(); ++i) {
@@ -267,6 +281,12 @@ QJsonObject toJson(const Design &design)
                 w[QStringLiteral("character")] = words->character.toJson();
             if (!words->paragraph.isEmpty())
                 w[QStringLiteral("paragraph")] = words->paragraph.toJson();
+            if (!words->runs.isEmpty()) {
+                QJsonArray runs;
+                for (const Text::Run &run : words->runs)
+                    runs.append(run.toJson());
+                w[QStringLiteral("runs")] = runs;
+            }
             o[QStringLiteral("words")] = w;
         }
         objects.append(o);
@@ -280,6 +300,8 @@ Design fromJson(const QJsonObject &o)
     Design design;
     design.box = QSizeF(o.value(QStringLiteral("w")).toDouble(),
                         o.value(QStringLiteral("h")).toDouble());
+    design.groupName = o.value(QStringLiteral("groupName")).toString();
+    design.keepProportions = o.value(QStringLiteral("keepProportions")).toBool();
     const QJsonArray objects = o.value(QStringLiteral("objects")).toArray();
     for (const QJsonValue &v : objects) {
         const QJsonObject entry = v.toObject();
@@ -291,6 +313,8 @@ Design fromJson(const QJsonObject &o)
                 Text::CharFormat::fromJson(w.value(QStringLiteral("character")).toObject());
             words.paragraph =
                 Text::ParaFormat::fromJson(w.value(QStringLiteral("paragraph")).toObject());
+            for (const QJsonValue &run : w.value(QStringLiteral("runs")).toArray())
+                words.runs.append(Text::Run::fromJson(run.toObject()));
         }
         design.add(Doc::PageObject::fromJson(entry), words);
     }

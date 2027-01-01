@@ -3,6 +3,7 @@
 #include "asset/Assets.h"
 #include "asset/BrandKit.h"
 #include "asset/Design.h"
+#include "asset/Banner.h"
 #include "asset/Gallery.h"
 #include "asset/HowTo.h"
 #include "asset/Online.h"
@@ -87,6 +88,7 @@ private Q_SLOTS:
     // --- the Gallery ---
     void theGalleryOffersLogosFlashesAndFrames();
     void aGalleryItemIsSeveralObjectsGrouped();
+    void theSuitesBannersAreInTheGalleryAndInsertAsAPicture();
     void theUsersOwnGalleryItemsRoundTrip();
 
     // --- design templates ---
@@ -1036,7 +1038,7 @@ void TestAssets::aBrandKitIsUsedInTwoDifferentPublications()
 
 void TestAssets::theGalleryOffersLogosFlashesAndFrames()
 {
-    QCOMPARE(galleryCategories().size(), 4);
+    QCOMPARE(galleryCategories().size(), 5);
     for (GalleryCategory category : galleryCategories()) {
         QVERIFY(!galleryCategoryName(category).isEmpty());
         if (category == GalleryCategory::MyDesigns)
@@ -1068,6 +1070,55 @@ void TestAssets::aGalleryItemIsSeveralObjectsGrouped()
             ++emptyFrames;
     }
     QCOMPARE(emptyFrames, 1);
+}
+
+void TestAssets::theSuitesBannersAreInTheGalleryAndInsertAsAPicture()
+{
+    // JAN-1154: the Gallery's Banners are the suite's own, CREATORsuite first,
+    // and dropping one in is the same group Insert ▸ Banner makes.
+    const QVector<GalleryItem> banners = galleryItems(GalleryCategory::Banners);
+    QCOMPARE(banners.size(), Asset::bannerPresets().size());
+    QCOMPARE(banners.first().key, QStringLiteral("banners/creator-suite"));
+    QCOMPARE(banners.first().name, QStringLiteral("just a… CREATORsuite"));
+    QCOMPARE(searchGallery(QStringLiteral("creator")).first().key, banners.first().key);
+
+    Doc::Publication p;
+    const QStringList ids = insertGalleryItem(&p, banners.first(), QPointF(30, 30));
+    QCOMPARE(ids.size(), 3);
+    QCOMPARE(p.groups().size(), 1);
+    QCOMPARE(p.groups().first().name, QStringLiteral("Banner — CREATORsuite"));
+    QVERIFY(p.groups().first().keepProportions);
+    // The name is set at make-banner.py's size — 149px of a 1200px banner —
+    // and its box hugs it inside the banner.
+    const Doc::PageObject *name = p.object(ids.at(2));
+    const QRectF bannerBox = p.object(ids.at(0))->box;
+    QVERIFY(bannerBox.contains(name->box));
+    QCOMPARE(p.storyCharFormat(name->storyId).size, 149 * 0.3);
+
+    // A name too long for the banner is set smaller, as make-banner.py does.
+    Asset::Banner longer = Asset::bannerPreset(QStringLiteral("creator-suite"));
+    longer.head = QStringLiteral("COLLECTIONS");
+    longer.tail = QStringLiteral("ofeverything");
+    Doc::Publication q;
+    const QStringList longIds = Asset::insertBanner(&q, longer, QPointF(0, 0));
+    QVERIFY(q.storyCharFormat(q.object(longIds.at(2))->storyId).size < 149 * 0.3);
+    QVERIFY(q.object(longIds.at(0))->box.contains(q.object(longIds.at(2))->box));
+
+    // Insert as Picture: one embedded picture at the banners' own 1200 × 320,
+    // the same size on the page as the editable one.
+    const QImage flat = Asset::bannerImage(Asset::bannerPreset(QStringLiteral("creator-suite")));
+    QCOMPARE(flat.size(), QSize(1200, 320));
+    // The slate gradient at its corners, and white letters in the name.
+    const QColor corner = flat.pixelColor(2, 2);
+    QVERIFY2(qAbs(corner.red() - 38) <= 3 && qAbs(corner.blue() - 50) <= 3,
+             qPrintable(corner.name()));
+    const QString pictureId = Asset::insertBannerPicture(
+        &p, Asset::bannerPreset(QStringLiteral("creator-suite")), QPointF(30, 200));
+    QVERIFY(!pictureId.isEmpty());
+    const Doc::PageObject *picture = p.object(pictureId);
+    QCOMPARE(picture->type, Doc::ObjectType::Picture);
+    QVERIFY(picture->source.startsWith(QLatin1String("asset:")));
+    QCOMPARE(picture->box.size(), Asset::bannerSize());
 }
 
 void TestAssets::theUsersOwnGalleryItemsRoundTrip()
